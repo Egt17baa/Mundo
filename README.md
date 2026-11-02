@@ -1,2 +1,64 @@
-# Mundo
-Juego de Mundo de Imperios
+# Mundo de Imperios
+
+Juego de estrategia en tiempo real (RTS) gratuito para **Android** y **PC**: recoge recursos,
+construye tu ciudad, avanza de la **Edad de Piedra** a la **Edad Media** y destruye el
+Centro Urbano enemigo.
+
+Hecho con [Godot 4.3](https://godotengine.org) (gratis y de código abierto). Los gráficos
+se dibujan por código, así que no hace falta ningún recurso de pago.
+
+## Cómo jugar en el móvil (Android)
+
+1. Cada vez que se sube código, GitHub Actions compila el juego automáticamente.
+2. En el móvil, abre la página **Releases** del repositorio → **«Última versión»** y descarga
+   `MundoDeImperios.apk`.
+3. Ábrelo y permite «instalar apps de origen desconocido» cuando Android lo pida.
+
+En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desde la misma página.
+
+> El APK va firmado con una clave de depuración: sirve para jugar tú, no para publicarlo en Google Play.
+
+## Controles
+
+| Acción | Móvil | PC |
+|---|---|---|
+| Seleccionar | Tocar una unidad o edificio | Clic izquierdo |
+| Seleccionar varias | Botón **Área** + arrastrar · doble toque = todas las iguales en pantalla | Arrastrar con clic izquierdo · doble clic |
+| Mover / atacar / recoger / construir | Con algo seleccionado, tocar el suelo, un enemigo, un recurso o una obra | Clic derecho |
+| Mover cámara | Arrastrar con un dedo · tocar el minimapa | WASD / flechas · botón central · minimapa |
+| Zoom | Pellizcar | Rueda del ratón |
+| Pausa | Botón **Pausa** o botón Atrás | Botón **Pausa** |
+| Atajos | Botones laterales: Ociosos, Ejército, Centro, Alerta | `.` aldeano ocioso · `,` ejército · `H` centro · `Esc` cancelar |
+
+## Contenido del prototipo (v0.1)
+
+- **4 épocas**: Piedra → Bronce → Hierro → Media. Se avanza desde el Centro Urbano.
+- **4 recursos**: comida (bayas y granjas), madera (árboles), piedra y oro.
+- **10 unidades**: Aldeano, Garrotero, Hondero, Lancero, Arquero, Espadachín, Jinete, Caballero, Ballestero, Catapulta.
+- **8 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Torre, Establo, Taller de Asedio.
+- **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
+- **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
+- Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
+
+## Estructura
+
+```
+project.godot          Configuración (horizontal, táctil, renderizador compatible con móviles)
+scenes/main.tscn       Escena principal
+scripts/data.gd        Balance: épocas, unidades, edificios, costes y bonificaciones
+scripts/world.gd       Mapa, economía, épocas y búsquedas espaciales
+scripts/unit.gd        Unidades (movimiento, recolección, construcción, combate)
+scripts/building.gd    Edificios (construcción, entrenamiento, defensa)
+scripts/ai.gd          IA del enemigo
+scripts/player_controller.gd  Controles táctiles y de ratón
+scripts/hud.gd         Interfaz, minimapa y menús
+.github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
+```
+
+Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
+`godot --headless -- --autotest` juega una partida IA contra IA acelerada para comprobar que todo funciona.
+
+## Próximos pasos posibles
+
+Niebla de guerra, sonido y música, más épocas (pólvora, industrial, moderna...), héroes,
+mejoras tecnológicas, murallas, mapas con agua y barcos, guardar partida y multijugador.
