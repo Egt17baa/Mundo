@@ -25,6 +25,7 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 | Seleccionar | Tocar una unidad o edificio | Clic izquierdo |
 | Seleccionar varias | Botón **Área** + arrastrar · doble toque = todas las iguales en pantalla | Arrastrar con clic izquierdo · doble clic |
 | Mover / atacar / recoger / construir | Con algo seleccionado, tocar el suelo, un enemigo, un recurso o una obra | Clic derecho |
+| Deseleccionar | Botón **X** del panel · tocar otra vez la unidad · mantener pulsado el mapa · botón Atrás | `Esc` · clic en el suelo |
 | Mover cámara | Arrastrar con un dedo · tocar el minimapa | WASD / flechas · botón central · minimapa |
 | Zoom | Pellizcar | Rueda del ratón |
 | Pausa | Botón **Pausa** o botón Atrás | Botón **Pausa** |
@@ -41,6 +42,7 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 - **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
   Las zonas exploradas quedan oscurecidas y en ellas no ves las tropas enemigas.
 - **Sonido y música** generados por código (sin archivos de audio). Se pueden desactivar desde la pausa.
+- Personas animadas (caminan, trabajan y atacan) con ropa, armaduras y cascos que cambian con cada época.
 - Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
 
 ## Estructura

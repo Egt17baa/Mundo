@@ -27,6 +27,7 @@ var work_anim := 0.0
 var attack_anim := 0.0
 var facing := 1.0
 var sfx_timer := 0.0
+var is_walking := false
 
 
 func setup(w, t: int, k: String) -> void:
@@ -128,7 +129,8 @@ func _process(delta: float) -> void:
 			_do_build(delta)
 	_separate(delta)
 	var moved := position - before
-	if moved.length_squared() > 0.04:
+	is_walking = moved.length_squared() > 0.04 * delta * 60.0
+	if is_walking:
 		anim += delta
 		if absf(moved.x) > 0.05:
 			facing = signf(moved.x)
@@ -319,102 +321,292 @@ func _separate(delta: float) -> void:
 
 
 # ---------------------------------------------------------------- Dibujo
+# Las figuras se dibujan mirando a la derecha, a escala 1 (unos 30 px de alto),
+# y se voltean y escalan con draw_set_transform según facing y el radio.
+
+const SKIN_TONES := [Color(0.96, 0.8, 0.66), Color(0.86, 0.66, 0.5), Color(0.7, 0.5, 0.36), Color(0.55, 0.38, 0.26)]
+const HAIR_TONES := [Color(0.18, 0.12, 0.08), Color(0.35, 0.22, 0.12), Color(0.12, 0.1, 0.1), Color(0.55, 0.4, 0.2)]
+const OUTLINE := Color(0.08, 0.06, 0.05, 0.85)
+
+
+func _look_seed() -> int:
+	return get_instance_id() % 997
+
 
 func _draw() -> void:
-	var col: Color = GameData.TEAM_COLORS[team]
-	if hit_flash > 0.0:
-		col = col.lerp(Color.WHITE, 0.6)
-	var dark := col.darkened(0.35)
-	var skin := Color(0.93, 0.76, 0.6)
-	var bob := sin(anim * 14.0) * 1.2
-	# Sombra
-	draw_set_transform(Vector2(0, 4), 0.0, Vector2(1.0, 0.45))
-	draw_circle(Vector2.ZERO, radius, Color(0, 0, 0, 0.28))
+	var team_col: Color = GameData.TEAM_COLORS[team]
+	var k := radius / 10.0
+	# Sombra (sin voltear)
+	draw_set_transform(Vector2(0, 3), 0.0, Vector2(1.0, 0.4))
+	draw_circle(Vector2.ZERO, radius * (1.3 if cls == "cavalry" or cls == "siege" else 0.9), Color(0, 0, 0, 0.3))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	_draw_selection_ring()
-	var f := facing
-	match cls:
-		"cavalry":
-			_draw_horse(f, bob)
-			draw_circle(Vector2(0, -16 + bob), 6.0, col)
-			draw_circle(Vector2(0, -24 + bob), 3.8, skin)
-			_draw_helmet(Vector2(0, -24 + bob))
-			var lance := Vector2(14 * f, -26 + bob) if attack_anim <= 0.0 else Vector2(20 * f, -16 + bob)
-			draw_line(Vector2(2 * f, -16 + bob), lance, Color(0.55, 0.4, 0.2), 2.0)
-		"siege":
-			_draw_catapult(f, col)
-		_:
-			# Cuerpo y cabeza
-			draw_line(Vector2(-3, 0), Vector2(-3, 5 + bob * 0.5), dark, 2.5)
-			draw_line(Vector2(3, 0), Vector2(3, 5 - bob * 0.5), dark, 2.5)
-			draw_circle(Vector2(0, -6), radius * 0.62, col)
-			draw_circle(Vector2(0, -15), 4.2, skin)
-			_draw_helmet(Vector2(0, -15))
-			_draw_weapon(f, dark)
-	if carry > 0.0:
-		var rc: Color = GameData.RES_COLORS.get(carry_type, Color.WHITE)
-		draw_rect(Rect2(Vector2(-10 * f - 3, -10), Vector2(6, 6)), rc)
-	_draw_health(-radius - 22.0, maxf(20.0, radius * 2.2))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(facing * k, k))
+	if cls == "siege":
+		_draw_catapult(team_col)
+	elif cls == "cavalry":
+		_draw_horse()
+		_draw_person(team_col, Vector2(-1, -15), true)
+	else:
+		_draw_person(team_col, Vector2.ZERO, false)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if hit_flash > 0.0:
+		draw_circle(Vector2(0, -12), radius * 1.1, Color(1, 1, 1, 0.35))
+	var bar_y := -radius * 3.4 if cls != "cavalry" else -radius * 3.6
+	_draw_health(bar_y, maxf(22.0, radius * 2.4))
 
 
-func _draw_helmet(head: Vector2) -> void:
-	match epoch_tier:
-		1:
-			draw_arc(head, 4.6, PI, TAU, 10, Color(0.8, 0.55, 0.25), 2.5)
-		2:
-			draw_arc(head, 4.6, PI, TAU, 10, Color(0.6, 0.62, 0.65), 3.0)
-		3:
-			draw_arc(head, 4.6, PI, TAU, 10, Color(0.85, 0.87, 0.9), 3.0)
-			draw_line(head + Vector2(0, -4), head + Vector2(-3, -9), GameData.TEAM_COLORS[team], 2.0)
+## Persona: piernas, torso, brazos y cabeza con animación de caminar, trabajar y atacar.
+func _draw_person(team_col: Color, origin: Vector2, mounted: bool) -> void:
+	var seed_v := _look_seed()
+	var skin: Color = SKIN_TONES[seed_v % SKIN_TONES.size()]
+	var hair: Color = HAIR_TONES[(seed_v / 4) % HAIR_TONES.size()]
+	var walk := sin(anim * 11.0) if is_walking and not mounted else 0.0
+	var bob := absf(walk) * -0.8
+	var o := origin + Vector2(0, bob)
+
+	# Ropa según la época
+	var tunic := team_col
+	var pants := Color(0.36, 0.26, 0.16)
+	var boots := Color(0.2, 0.14, 0.09)
+	if cls == "villager":
+		tunic = team_col.lerp(Color(0.75, 0.65, 0.45), 0.35)
+	elif epoch_tier == 0:
+		pants = Color(0.45, 0.32, 0.18)
+		boots = skin.darkened(0.25)
+	elif epoch_tier >= 2:
+		pants = Color(0.3, 0.28, 0.3)
+
+	# Piernas
+	if not mounted:
+		var hip_b := o + Vector2(-1.2, -9)
+		var hip_f := o + Vector2(1.2, -9)
+		var foot_b := o + Vector2(-1.5 - walk * 3.5, 0)
+		var foot_f := o + Vector2(1.5 + walk * 3.5, 0)
+		draw_line(hip_b, foot_b, pants.darkened(0.25), 3.2)
+		draw_line(foot_b, foot_b + Vector2(2.4, 0), boots, 2.4)
+		draw_line(hip_f, foot_f, pants, 3.2)
+		draw_line(foot_f, foot_f + Vector2(2.4, 0), boots, 2.4)
+	else:
+		draw_line(o + Vector2(0, -9), o + Vector2(3, -3), pants, 3.2)
+		draw_line(o + Vector2(3, -3), o + Vector2(2, 2), boots, 2.6)
+
+	# Brazo trasero
+	var sh_b := o + Vector2(-2.6, -17)
+	var hand_b := o + Vector2(-3.5 + walk * 2.5, -10)
+	if cls == "ranged":
+		hand_b = o + Vector2(2.5, -15.5)
+	draw_line(sh_b, hand_b, tunic.darkened(0.3), 2.6)
+	draw_circle(hand_b, 1.3, skin.darkened(0.1))
+
+	# Torso (túnica) con sombreado y cinturón
+	var torso := PackedVector2Array([
+		o + Vector2(-3.8, -18.5), o + Vector2(3.6, -18.5), o + Vector2(4.4, -8.0), o + Vector2(-4.6, -8.0)])
+	draw_colored_polygon(torso, tunic)
+	draw_colored_polygon(PackedVector2Array([
+		o + Vector2(-3.8, -18.5), o + Vector2(-1.2, -18.5), o + Vector2(-1.6, -8.0), o + Vector2(-4.6, -8.0)]),
+		tunic.darkened(0.2))
+	if epoch_tier >= 2 and cls != "villager" and cls != "ranged":
+		# Coraza metálica
+		draw_colored_polygon(PackedVector2Array([
+			o + Vector2(-3.2, -18), o + Vector2(3.2, -18), o + Vector2(3.6, -11), o + Vector2(-3.8, -11)]),
+			Color(0.62, 0.64, 0.68) if epoch_tier == 2 else Color(0.78, 0.8, 0.84))
+		draw_line(o + Vector2(0, -18), o + Vector2(0, -11), Color(0.45, 0.46, 0.5), 1.0)
+	elif epoch_tier == 1 and cls != "villager":
+		draw_line(o + Vector2(-3.6, -17), o + Vector2(3.8, -10), Color(0.7, 0.5, 0.25), 1.6)
+	draw_line(o + Vector2(-4.4, -9.2), o + Vector2(4.2, -9.2), Color(0.3, 0.2, 0.1), 1.6)
+	var outline_pts := torso
+	outline_pts.append(torso[0])
+	draw_polyline(outline_pts, OUTLINE, 0.8)
+
+	# Cuello y cabeza
+	var head := o + Vector2(0.3, -22.5)
+	draw_line(o + Vector2(0, -18.5), head + Vector2(0, 2.5), skin.darkened(0.1), 2.2)
+	draw_circle(head, 3.9, skin)
+	draw_arc(head, 3.9, 0.0, TAU, 16, OUTLINE, 0.7)
+	# Pelo (por detrás y arriba)
+	draw_colored_polygon(PackedVector2Array([
+		head + Vector2(-4.0, 0.5), head + Vector2(-3.6, -2.6), head + Vector2(-1.0, -4.3),
+		head + Vector2(2.4, -3.9), head + Vector2(3.6, -2.0), head + Vector2(0.5, -2.2), head + Vector2(-1.6, 1.5)]), hair)
+	# Ojo, nariz y (si es de la Edad de Piedra) barba
+	draw_circle(head + Vector2(2.2, -0.6), 0.55, Color(0.1, 0.08, 0.06))
+	draw_line(head + Vector2(3.7, -0.2), head + Vector2(4.3, 0.9), skin.darkened(0.25), 0.9)
+	if seed_v % 3 == 0 and cls != "villager":
+		draw_arc(head + Vector2(0.8, 1.2), 2.6, 0.2, PI - 0.2, 8, hair, 1.4)
+	_draw_headgear(head, team_col, hair)
+
+	# Escudo (infantería pesada y lanceros) detrás del brazo delantero
+	if (cls == "infantry" and epoch_tier >= 1) or cls == "spear":
+		var sc := o + Vector2(4.5, -12.5)
+		draw_circle(sc, 4.6, Color(0.5, 0.33, 0.16) if epoch_tier < 2 else Color(0.55, 0.56, 0.6))
+		draw_arc(sc, 4.6, 0.0, TAU, 16, team_col, 1.6)
+		draw_circle(sc, 1.1, Color(0.8, 0.75, 0.5))
+
+	# Brazo delantero con arma o herramienta
+	_draw_front_arm(o, skin, tunic, team_col, walk)
 
 
-func _draw_weapon(f: float, dark: Color) -> void:
+func _draw_front_arm(o: Vector2, skin: Color, tunic: Color, team_col: Color, walk: float) -> void:
+	var sh := o + Vector2(2.4, -17)
 	var swing := attack_anim > 0.0
-	var hand := Vector2(6 * f, -6)
+	var working := state == State.GATHER or state == State.BUILD
+	var wood := Color(0.48, 0.32, 0.16)
+	var metal := Color(0.78, 0.8, 0.84)
 	match cls:
 		"villager":
-			var a := sin(work_anim * 10.0) * 0.8 if (state == State.GATHER or state == State.BUILD) else 0.0
-			var tip := hand + Vector2(7 * f, -7).rotated(a * f)
-			draw_line(hand, tip, Color(0.5, 0.35, 0.18), 2.0)
-			draw_line(tip, tip + Vector2(3 * f, 2), Color(0.7, 0.7, 0.72), 3.0)
+			var a := sin(work_anim * 9.0) * 1.1 if working else 0.3 - walk * 0.4
+			var hand := sh + Vector2(5.5, 0).rotated(0.9 - a)
+			draw_line(sh, hand, tunic.darkened(0.1), 2.6)
+			draw_circle(hand, 1.4, skin)
+			if working or carry <= 0.0:
+				var tip := hand + Vector2(0, -8).rotated(-a * 0.8 + 0.4)
+				draw_line(hand, tip, wood, 1.6)
+				if gather_type == "wood" or state == State.BUILD:
+					draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(3, 0.5), tip + Vector2(2.4, 3)]), metal)
+				else:
+					draw_line(tip + Vector2(-2.5, 1), tip + Vector2(2.8, -0.5), metal, 1.4)
+			if carry > 0.0:
+				var rc: Color = GameData.RES_COLORS.get(carry_type, Color.WHITE)
+				draw_rect(Rect2(o + Vector2(-8, -17), Vector2(4.5, 6)), rc)
+				draw_rect(Rect2(o + Vector2(-8, -17), Vector2(4.5, 6)), OUTLINE, false, 0.6)
 		"infantry":
-			var tip2 := hand + (Vector2(10 * f, 2) if swing else Vector2(5 * f, -10))
-			var wcol := Color(0.45, 0.3, 0.15) if epoch_tier == 0 else Color(0.8, 0.82, 0.86)
-			draw_line(hand, tip2, wcol, 3.0 if epoch_tier == 0 else 2.0)
-			if epoch_tier >= 2:
-				draw_circle(Vector2(-6 * f, -6), 4.5, dark)
+			var ang := -1.6 if not swing else 0.2
+			var hand2 := sh + Vector2(5, 0).rotated(0.8 + (0.0 if not swing else -0.6))
+			draw_line(sh, hand2, tunic.darkened(0.1), 2.6)
+			draw_circle(hand2, 1.4, skin)
+			if epoch_tier == 0:
+				# Garrote
+				var tip2 := hand2 + Vector2(9, 0).rotated(ang)
+				draw_line(hand2, tip2, wood, 2.4)
+				draw_circle(tip2, 2.0, wood.darkened(0.15))
+			else:
+				var tip3 := hand2 + Vector2(11, 0).rotated(ang)
+				draw_line(hand2, tip3, metal, 1.8)
+				draw_line(hand2 + Vector2(-1.5, 1.5).rotated(ang + 1.6), hand2 + Vector2(1.5, -1.5).rotated(ang + 1.6), Color(0.6, 0.5, 0.2), 1.6)
 		"spear":
-			var off := Vector2(6 * f, 0) if swing else Vector2.ZERO
-			draw_line(Vector2(-4 * f, 2) + off, Vector2(14 * f, -18) + off, Color(0.5, 0.35, 0.18), 2.0)
-			draw_line(Vector2(14 * f, -18) + off, Vector2(17 * f, -22) + off, Color(0.85, 0.85, 0.85), 3.0)
+			var push := 4.0 if swing else 0.0
+			var hand3 := sh + Vector2(4 + push * 0.5, 3)
+			draw_line(sh, hand3, tunic.darkened(0.1), 2.6)
+			draw_circle(hand3, 1.4, skin)
+			var dir := Vector2(1, -0.55).normalized() if not swing else Vector2(1, -0.1).normalized()
+			draw_line(hand3 - dir * 9.0, hand3 + dir * 14.0, wood, 1.6)
+			var head_p := hand3 + dir * 14.0
+			draw_colored_polygon(PackedVector2Array([head_p + dir.orthogonal() * 1.5, head_p + dir * 4.0, head_p - dir.orthogonal() * 1.5]), metal)
 		"ranged":
-			var start_ang := -PI * 0.5 if f > 0.0 else PI * 0.5
-			draw_arc(hand, 7.0, start_ang, start_ang + PI, 10, Color(0.5, 0.33, 0.15), 2.0)
-			if swing:
-				draw_line(hand, hand + Vector2(8 * f, 0), Color.WHITE, 1.0)
+			var bow_c := o + Vector2(6.5, -15.5)
+			draw_line(sh, bow_c, tunic.darkened(0.1), 2.6)
+			draw_circle(bow_c, 1.4, skin)
+			if kind == "hondero":
+				var spin := anim * 4.0 + attack_anim * 30.0
+				draw_line(bow_c, bow_c + Vector2(4, 0).rotated(spin), Color(0.4, 0.3, 0.2), 1.0)
+				draw_circle(bow_c + Vector2(4, 0).rotated(spin), 1.2, Color(0.5, 0.5, 0.5))
+			elif kind == "ballestero":
+				draw_line(bow_c + Vector2(-4, 0), bow_c + Vector2(6, 0), wood, 2.0)
+				draw_arc(bow_c + Vector2(4, 0), 5.0, -PI * 0.5, PI * 0.5, 8, metal, 1.4)
+			else:
+				draw_arc(bow_c, 8.0, -PI * 0.42, PI * 0.42, 12, wood, 1.6)
+				var pull := -3.0 if not swing else 0.0
+				draw_line(bow_c + Vector2(8, 0).rotated(-PI * 0.42), bow_c + Vector2(pull, 0), Color(0.9, 0.9, 0.85), 0.6)
+				draw_line(bow_c + Vector2(8, 0).rotated(PI * 0.42), bow_c + Vector2(pull, 0), Color(0.9, 0.9, 0.85), 0.6)
+			# Carcaj a la espalda
+			draw_line(o + Vector2(-4, -19), o + Vector2(-2, -11), Color(0.45, 0.28, 0.12), 2.2)
+		"cavalry":
+			var lance_dir := Vector2(1, -0.7).normalized() if not swing else Vector2(1, 0.05).normalized()
+			var hand4 := sh + Vector2(4, 2)
+			draw_line(sh, hand4, tunic.darkened(0.1), 2.6)
+			draw_circle(hand4, 1.4, skin)
+			draw_line(hand4 - lance_dir * 6.0, hand4 + lance_dir * 18.0, wood, 1.8)
+			draw_colored_polygon(PackedVector2Array([
+				hand4 + lance_dir * 18.0 + lance_dir.orthogonal() * 1.4, hand4 + lance_dir * 22.0,
+				hand4 + lance_dir * 18.0 - lance_dir.orthogonal() * 1.4]), metal)
+			if epoch_tier >= 3:
+				draw_colored_polygon(PackedVector2Array([
+					hand4 + lance_dir * 12.0, hand4 + lance_dir * 16.0, hand4 + lance_dir * 13.0 + Vector2(0, 4)]), team_col)
 
 
-func _draw_horse(f: float, bob: float) -> void:
-	var horse := Color(0.45, 0.3, 0.18) if epoch_tier < 3 else Color(0.3, 0.3, 0.32)
-	draw_set_transform(Vector2(0, -6 + bob), 0.0, Vector2(1.0, 0.55))
-	draw_circle(Vector2.ZERO, 12.0, horse)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	draw_line(Vector2(9 * f, -8 + bob), Vector2(15 * f, -16 + bob), horse, 5.0)
-	draw_circle(Vector2(16 * f, -17 + bob), 3.5, horse)
-	for x in [-8.0, -4.0, 5.0, 9.0]:
-		var leg: float = x
-		draw_line(Vector2(leg, -2), Vector2(leg + sin(anim * 14.0 + leg) * 2.0, 6), horse.darkened(0.3), 2.0)
+func _draw_headgear(head: Vector2, team_col: Color, hair: Color) -> void:
+	if cls == "villager":
+		# Gorro de tela
+		draw_colored_polygon(PackedVector2Array([
+			head + Vector2(-4.2, -1.2), head + Vector2(-2.5, -4.6), head + Vector2(2.6, -4.6), head + Vector2(4.2, -1.6)]),
+			Color(0.62, 0.5, 0.3))
+		return
+	match epoch_tier:
+		0:
+			# Cinta de cuero con pluma
+			draw_line(head + Vector2(-4, -1.8), head + Vector2(3.9, -1.8), team_col, 1.4)
+			if cls == "ranged":
+				draw_line(head + Vector2(-3.5, -2), head + Vector2(-6, -7), Color(0.95, 0.95, 0.9), 1.2)
+		1:
+			# Casco de bronce con cresta
+			draw_arc(head + Vector2(0, -0.4), 4.3, PI, TAU, 12, Color(0.78, 0.55, 0.25), 2.6)
+			draw_line(head + Vector2(-3.5, -4.8), head + Vector2(3, -4.8), team_col, 2.0)
+		2:
+			# Casco cónico de hierro con nasal
+			draw_colored_polygon(PackedVector2Array([
+				head + Vector2(-4.3, -1.0), head + Vector2(0, -7.0), head + Vector2(4.3, -1.0)]), Color(0.6, 0.62, 0.66))
+			draw_line(head + Vector2(3.0, -1.2), head + Vector2(3.0, 1.6), Color(0.6, 0.62, 0.66), 1.2)
+		_:
+			# Yelmo con penacho
+			draw_rect(Rect2(head + Vector2(-4.3, -4.8), Vector2(8.6, 6.2)), Color(0.8, 0.82, 0.86))
+			draw_line(head + Vector2(0.5, -0.8), head + Vector2(4.3, -0.8), Color(0.15, 0.15, 0.18), 1.2)
+			draw_colored_polygon(PackedVector2Array([
+				head + Vector2(-1, -4.8), head + Vector2(-6, -9), head + Vector2(-2, -6.5), head + Vector2(1, -4.8)]), team_col)
+
+
+func _draw_horse() -> void:
+	var gallop := anim * 13.0 if is_walking else 0.0
+	var body := Color(0.45, 0.3, 0.17) if epoch_tier < 3 else Color(0.32, 0.3, 0.3)
+	var dark := body.darkened(0.3)
+	var bob := sin(gallop) * 0.8
+	# Patas (dos traseras, dos delanteras) con galope
+	var legs := [Vector2(-7, -8), Vector2(-5, -8), Vector2(6, -8), Vector2(8, -8)]
+	for i in 4:
+		var top: Vector2 = legs[i] + Vector2(0, bob)
+		var sw := sin(gallop + float(i) * 1.7) * 2.5
+		var knee := top + Vector2(sw * 0.5, 4)
+		var hoof := knee + Vector2(sw, 4)
+		var c := dark if i % 2 == 0 else body
+		draw_line(top, knee, c, 2.2)
+		draw_line(knee, hoof, c, 1.8)
+		draw_line(hoof, hoof + Vector2(1.2, 0), Color(0.1, 0.08, 0.06), 1.8)
+	# Cuerpo
+	draw_set_transform(Vector2(0, -11 + bob) * Vector2(facing * radius / 10.0, radius / 10.0), 0.0,
+		Vector2(facing * radius / 10.0 * 1.0, radius / 10.0 * 0.55))
+	draw_circle(Vector2.ZERO, 10.0, body)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(facing * radius / 10.0, radius / 10.0))
+	# Cola
+	draw_line(Vector2(-9.5, -12 + bob), Vector2(-12.5, -6 + bob + sin(gallop * 0.5)), dark, 2.0)
+	# Cuello y cabeza
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(6, -14 + bob), Vector2(9, -21 + bob), Vector2(12, -20 + bob), Vector2(10, -11 + bob)]), body)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(9, -21 + bob), Vector2(15, -19 + bob), Vector2(15.5, -17 + bob), Vector2(11, -17 + bob)]), body)
+	draw_line(Vector2(8.5, -21 + bob), Vector2(6, -14 + bob), dark, 1.6)
+	draw_circle(Vector2(12.5, -19.5 + bob), 0.5, Color(0.05, 0.05, 0.05))
+	# Silla con color del equipo (y gualdrapa en la Edad Media)
+	draw_rect(Rect2(Vector2(-3, -16 + bob), Vector2(6, 3)), GameData.TEAM_COLORS[team])
 	if epoch_tier >= 3:
-		draw_line(Vector2(-10, -8 + bob), Vector2(10, -8 + bob), GameData.TEAM_COLORS[team], 3.0)
+		draw_rect(Rect2(Vector2(-8, -13 + bob), Vector2(16, 5)), GameData.TEAM_COLORS[team].darkened(0.2))
 
 
-func _draw_catapult(f: float, col: Color) -> void:
+func _draw_catapult(col: Color) -> void:
 	var wood := Color(0.5, 0.35, 0.18)
-	draw_rect(Rect2(-14, -8, 28, 8), wood)
-	draw_circle(Vector2(-9, 2), 4.0, wood.darkened(0.3))
-	draw_circle(Vector2(9, 2), 4.0, wood.darkened(0.3))
-	var ang := -0.4 if attack_anim > 0.0 else -1.2
-	var arm_end := Vector2(-6 * f, -6) + Vector2(18 * f, 0).rotated(ang * f)
-	draw_line(Vector2(-6 * f, -6), arm_end, wood.lightened(0.2), 3.0)
-	draw_circle(arm_end, 3.0, Color(0.4, 0.4, 0.4))
-	draw_rect(Rect2(-14, -10, 28, 3), col)
+	var fire := attack_anim > 0.0
+	draw_rect(Rect2(-14, -8, 28, 5), wood)
+	draw_rect(Rect2(-14, -8, 28, 5), OUTLINE, false, 0.8)
+	draw_line(Vector2(-2, -8), Vector2(2, -20), wood.darkened(0.2), 2.5)
+	draw_line(Vector2(6, -8), Vector2(2, -20), wood.darkened(0.2), 2.5)
+	for wx in [-9.0, 9.0]:
+		var wheel_x: float = wx
+		draw_circle(Vector2(wheel_x, -2), 4.0, wood.darkened(0.35))
+		draw_arc(Vector2(wheel_x, -2), 4.0, 0.0, TAU, 12, OUTLINE, 0.8)
+		draw_line(Vector2(wheel_x - 3, -2), Vector2(wheel_x + 3, -2), wood, 1.0)
+	var ang := -0.5 if fire else -2.4
+	var pivot := Vector2(2, -14)
+	var arm_end := pivot + Vector2(15, 0).rotated(ang)
+	draw_line(pivot - Vector2(6, 0).rotated(ang), arm_end, wood.lightened(0.15), 2.5)
+	draw_arc(arm_end, 2.5, 0.0, PI, 6, Color(0.35, 0.25, 0.12), 1.4)
+	if not fire:
+		draw_circle(arm_end + Vector2(0, -1), 2.0, Color(0.45, 0.45, 0.45))
+	draw_rect(Rect2(-14, -9.5, 28, 1.6), col)

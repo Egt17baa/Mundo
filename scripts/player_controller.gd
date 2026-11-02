@@ -12,6 +12,7 @@ const ZOOM_MIN := 0.35
 const ZOOM_MAX := 2.2
 const TAP_SLOP := 14.0
 const DOUBLE_TAP_MS := 350
+const LONG_PRESS_MS := 550
 
 var world
 var cam: Camera2D
@@ -25,6 +26,8 @@ var overlay: Node2D
 var touches := {}
 var touch_start := Vector2.ZERO
 var touch_moved := false
+var touch_start_ms := 0
+var long_press_done := false
 var multi_touch := false
 var pinch_dist := 1.0
 var pinch_zoom := 1.0
@@ -71,10 +74,27 @@ func _process(delta: float) -> void:
 	if pan != Vector2.ZERO:
 		cam.position += pan.normalized() * 700.0 * delta / cam.zoom.x
 		_clamp_cam()
+	_check_long_press()
 	if mouse_left and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		mouse_left = false
 		box_active = false
 	overlay.queue_redraw()
+
+
+## Mantener pulsado sobre el mapa (sin mover el dedo) quita la selección.
+func _check_long_press() -> void:
+	if touches.size() != 1 or touch_moved or multi_touch or long_press_done:
+		return
+	if Time.get_ticks_msec() - touch_start_ms < LONG_PRESS_MS:
+		return
+	long_press_done = true
+	box_active = false
+	if place_kind != "":
+		cancel_place()
+	if not selection.is_empty():
+		clear_selection()
+		Input.vibrate_handheld(40)
+		world.sound("click")
 
 
 func _clean_selection() -> void:
@@ -304,6 +324,10 @@ func _tap(screen_pos: Vector2) -> void:
 		var now := Time.get_ticks_msec()
 		if e is Unit and now - last_tap_ms < DOUBLE_TAP_MS and last_tap_kind == e.kind:
 			_select_same_kind_on_screen(e.kind)
+		elif selection.size() == 1 and selection[0] == e:
+			# Tocar otra vez lo seleccionado lo deselecciona
+			clear_selection()
+			now = 0
 		else:
 			select([e])
 		last_tap_ms = now
@@ -372,6 +396,8 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 		touches[e.index] = e.position
 		if touches.size() == 1:
 			touch_start = e.position
+			touch_start_ms = Time.get_ticks_msec()
+			long_press_done = false
 			touch_moved = false
 			multi_touch = false
 			if box_mode:
@@ -391,7 +417,9 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 			return
 		touches.erase(e.index)
 		if touches.is_empty():
-			if box_active:
+			if long_press_done:
+				pass
+			elif box_active:
 				box_active = false
 				if touch_moved:
 					_box_select(box_from, box_to, false)

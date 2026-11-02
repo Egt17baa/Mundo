@@ -566,7 +566,7 @@ func pick(p: Vector2, tol: float):
 	for u in units:
 		if not u.visible:
 			continue
-		var up: Vector2 = u.position + Vector2(0, -8)
+		var up: Vector2 = u.position + Vector2(0, -12)
 		var ur: float = u.radius
 		var d := p.distance_to(up)
 		if d <= ur + tol and d < bd:

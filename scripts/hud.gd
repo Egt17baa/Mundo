@@ -71,7 +71,13 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if world != null and world.started and not world.game_over:
+		if world == null or not world.started or world.game_over:
+			return
+		if not get_tree().paused and controller.place_kind != "":
+			controller.cancel_place()
+		elif not get_tree().paused and not controller.selection.is_empty():
+			controller.clear_selection()
+		else:
 			_set_paused(not get_tree().paused)
 
 
@@ -181,7 +187,7 @@ func _build_side_buttons() -> void:
 	vb.add_child(_button("Ejército", func(): controller.select_army()))
 	vb.add_child(_button("Centro", func(): controller.select_town_center()))
 	vb.add_child(_button("Alerta", func(): controller.focus(world.last_alert_pos)))
-	vb.add_child(_button("Quitar sel.", func(): controller.clear_selection()))
+	vb.add_child(_button("Deseleccionar", func(): controller.clear_selection(), Vector2(128, 56), 16))
 	blocking.append(vb)
 	game_ui.append(vb)
 
@@ -206,9 +212,13 @@ func _build_selection_panel() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 6)
 	sel_panel.add_child(vb)
+	var title_row := HBoxContainer.new()
+	vb.add_child(title_row)
 	sel_title = Label.new()
 	sel_title.add_theme_font_size_override("font_size", 22)
-	vb.add_child(sel_title)
+	sel_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(sel_title)
+	title_row.add_child(_button("X", func(): controller.clear_selection(), Vector2(52, 40), 22))
 	sel_info = Label.new()
 	sel_info.add_theme_font_size_override("font_size", 16)
 	sel_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -319,7 +329,7 @@ func _build_menu() -> void:
 	help.add_theme_font_size_override("font_size", 15)
 	help.text = "Móvil: toca para seleccionar · toca el suelo, un recurso o un enemigo para dar órdenes\n" \
 		+ "arrastra para mover la cámara · pellizca para hacer zoom · doble toque = todas las unidades iguales\n" \
-		+ "activa «Área» para seleccionar arrastrando · el botón Atrás pausa la partida\n" \
+		+ "activa «Área» para seleccionar arrastrando · para deseleccionar: X, tocar de nuevo o mantener pulsado\n" \
 		+ "PC: clic izq. seleccionar (arrastrar = recuadro) · clic der. ordenar · rueda zoom · WASD cámara\n" \
 		+ "H = centro urbano · . = aldeano ocioso · , = ejército · Esc = cancelar"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -472,7 +482,7 @@ func _process(delta: float) -> void:
 	var ep: int = world.epoch(GameData.PLAYER)
 	var et := GameData.epoch_name(ep)
 	if world.is_advancing(GameData.PLAYER):
-		et += "  → %d%%" % int(world.advance_progress(GameData.PLAYER) * 100.0)
+		et += "  (avanzando %d%%)" % int(world.advance_progress(GameData.PLAYER) * 100.0)
 	epoch_label.text = et
 	if msg_timer > 0.0:
 		msg_timer -= delta
