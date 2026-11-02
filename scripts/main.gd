@@ -13,11 +13,16 @@ var sfx: Sfx
 var autotest := false
 var test_time := 0.0
 var started := false
+var shot_path := ""
+var shot_done := false
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	autotest = OS.get_cmdline_user_args().has("--autotest")
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--screenshot="):
+			shot_path = a.substr(13)
 	world = World.new()
 	world.name = "World"
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -45,7 +50,7 @@ func _ready() -> void:
 	hud.setup(world, controller, cam)
 	hud.start_requested.connect(_start_game)
 	world.game_finished.connect(_on_game_finished)
-	if autotest:
+	if autotest or shot_path != "":
 		_start_game(1)
 	else:
 		hud.show_menu()
@@ -67,13 +72,13 @@ func _start_game(diff: int) -> void:
 	cam.zoom = Vector2(1.0, 1.0)
 	controller.active = true
 	hud.on_game_started()
-	if autotest:
+	if autotest or shot_path != "":
 		ai_player = EnemyAI.new()
 		ai_player.name = "PlayerAI"
 		ai_player.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(ai_player)
 		ai_player.setup(world, GameData.PLAYER, 1)
-		Engine.time_scale = 6.0
+		Engine.time_scale = 6.0 if autotest else 3.0
 		print("AUTOTEST: partida iniciada")
 
 
@@ -87,13 +92,54 @@ func _on_game_finished(victory: bool) -> void:
 
 
 func _process(delta: float) -> void:
-	if not autotest or not started:
+	if not started:
+		return
+	if shot_path != "":
+		test_time += delta
+		if not shot_done and test_time >= 50.0:
+			shot_done = true
+			_take_screenshots()
+		return
+	if not autotest:
 		return
 	test_time += delta
 	if int(test_time) % 120 == 0 and int(test_time - delta) % 120 != 0:
 		_print_status()
 	if test_time >= 1500.0:
 		_finish_autotest("tiempo límite")
+
+
+## Modo captura (CI): guarda imágenes del juego para comprobar cómo se ve.
+func _take_screenshots() -> void:
+	Engine.time_scale = 1.0
+	var tc = world.get_tc(GameData.PLAYER)
+	if tc != null:
+		cam.position = tc.position + Vector2(120, -20)
+	cam.zoom = Vector2(1.7, 1.7)
+	for u in world.team_units(GameData.PLAYER):
+		if u.is_villager():
+			controller.select([u])
+			break
+	await get_tree().create_timer(1.0, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(shot_path)
+	print("CAPTURA guardada: ", shot_path)
+	controller.clear_selection()
+	cam.zoom = Vector2(0.5, 0.5)
+	if tc != null:
+		cam.position = tc.position + Vector2(500, -350)
+	await get_tree().create_timer(0.5, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var p2 := shot_path.replace(".png", "_mapa.png")
+	get_viewport().get_texture().get_image().save_png(p2)
+	print("CAPTURA guardada: ", p2)
+	hud._set_paused(true)
+	await get_tree().create_timer(0.3, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var p3 := shot_path.replace(".png", "_pausa.png")
+	get_viewport().get_texture().get_image().save_png(p3)
+	print("CAPTURA guardada: ", p3)
+	get_tree().quit(0)
 
 
 func _print_status() -> void:

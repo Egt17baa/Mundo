@@ -17,6 +17,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Poner número de versión (0.1.<número de compilación>)
+        run: |
+          v="0.1.${GITHUB_RUN_NUMBER}"
+          sed -i "s/^version\/code=.*/version\/code=${GITHUB_RUN_NUMBER}/; s/^version\/name=.*/version\/name=\"$v\"/" export_presets.cfg
+          sed -i "s/^config\/version=.*/config\/version=\"$v\"/" project.godot
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          grep -n "version" export_presets.cfg project.godot
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -46,11 +54,17 @@ jobs:
           fi
           grep -q "AUTOTEST OK" autotest.log || { echo "::error::La prueba automática no terminó"; exit 1; }
 
-      - name: Configurar firma de Android (clave de depuración)
+      - name: Capturas de pantalla del juego
         run: |
-          keytool -genkeypair -v -keystore "$RUNNER_TEMP/debug.keystore" -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          sudo apt-get install -y -qq xvfb > /dev/null 2>&1 || true
+          mkdir -p build/capturas
+          timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
+            -- --screenshot="$PWD/build/capturas/partida.png" 2>&1 | grep -v "^$" | tail -n 30 || true
+          ls -la build/capturas || true
+
+      - name: Configurar firma de Android (clave fija del repositorio)
+        run: |
+          cp android/debug.keystore "$RUNNER_TEMP/debug.keystore"
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           for f in editor_settings-4.tres editor_settings-${GODOT_VERSION}.tres; do
             mkdir -p "$HOME/.config/godot"
@@ -98,6 +112,7 @@ jobs:
             build/android/MundoDeImperios.apk \
             build/MundoDeImperios-Windows.zip \
             build/MundoDeImperios-Linux.zip \
+            $(ls build/capturas/*.png 2>/dev/null) \
             --prerelease --target "$GITHUB_SHA" \
-            --title "Última versión (${GITHUB_REF_NAME})" \
-            --notes "Compilación automática del commit ${GITHUB_SHA}. Descarga el APK desde el móvil e instálalo."
+            --title "Mundo de Imperios v${APP_VERSION}" \
+            --notes "Versión ${APP_VERSION} (commit ${GITHUB_SHA}). Descarga el APK desde el móvil e instálalo. La versión aparece en el menú principal del juego."

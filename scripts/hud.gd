@@ -314,6 +314,12 @@ func _build_menu() -> void:
 	title.add_theme_font_size_override("font_size", 46)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
 	vb.add_child(title)
+	var ver := Label.new()
+	ver.text = "versión %s" % String(ProjectSettings.get_setting("application/config/version", "?"))
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver.add_theme_font_size_override("font_size", 16)
+	ver.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
+	vb.add_child(ver)
 	var sub := Label.new()
 	sub.text = "Lleva a tu pueblo de la Edad de Piedra a la Edad Media\ny destruye el Centro Urbano enemigo."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -361,7 +367,7 @@ func _build_pause_panel() -> void:
 	pause_panel = parts[0]
 	var vb: VBoxContainer = parts[1]
 	var t := Label.new()
-	t.text = "Pausa"
+	t.text = "Pausa  (v%s)" % String(ProjectSettings.get_setting("application/config/version", "?"))
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.add_theme_font_size_override("font_size", 40)
 	vb.add_child(t)
