@@ -9,6 +9,7 @@ var ai: EnemyAI
 var ai_player: EnemyAI
 var controller: PlayerController
 var hud: Hud
+var sfx: Sfx
 var autotest := false
 var test_time := 0.0
 var started := false
@@ -30,8 +31,15 @@ func _ready() -> void:
 	controller.name = "Controller"
 	controller.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(controller)
+	sfx = Sfx.new()
+	sfx.name = "Sfx"
+	add_child(sfx)
+	sfx.cam = cam
+	sfx.world = world
+	world.sfx = sfx
 	hud = Hud.new()
 	hud.name = "Hud"
+	hud.sfx = sfx
 	add_child(hud)
 	controller.setup(world, cam, hud)
 	hud.setup(world, controller, cam)
@@ -72,6 +80,7 @@ func _start_game(diff: int) -> void:
 func _on_game_finished(victory: bool) -> void:
 	controller.cancel_place()
 	get_tree().paused = true
+	sfx.play("victory" if victory else "defeat")
 	hud.show_end(victory)
 	if autotest:
 		_finish_autotest("terminada (%s)" % ("gana jugador" if victory else "gana enemigo"))

@@ -8,6 +8,7 @@ const STATE_NAMES := ["Ocioso", "Moviéndose", "Atacando", "Recogiendo", "Llevan
 
 var world
 var controller
+var sfx
 var cam: Camera2D
 var root: Control
 var blocking: Array = []
@@ -34,6 +35,8 @@ var end_panel: Control
 var end_title: Label
 var end_stats: Label
 var pause_panel: Control
+var sound_btn: Button
+var music_btn: Button
 
 
 func setup(w, c, camera: Camera2D) -> void:
@@ -112,8 +115,20 @@ func _button(text: String, cb: Callable, min_size: Vector2 = Vector2(128, 56), f
 	b.custom_minimum_size = min_size
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", font_size)
+	b.pressed.connect(_click)
 	b.pressed.connect(cb)
 	return b
+
+
+func _click() -> void:
+	if sfx != null:
+		sfx.play("click")
+
+
+func _error(text: String) -> void:
+	show_message(text)
+	if sfx != null:
+		sfx.play("error")
 
 
 func _build_top_bar() -> void:
@@ -341,6 +356,10 @@ func _build_pause_panel() -> void:
 	t.add_theme_font_size_override("font_size", 40)
 	vb.add_child(t)
 	vb.add_child(_button("Continuar", func(): _set_paused(false), Vector2(240, 60), 22))
+	sound_btn = _button("Sonido: Sí", func(): _toggle_sound(), Vector2(240, 60), 22)
+	vb.add_child(sound_btn)
+	music_btn = _button("Música: Sí", func(): _toggle_music(), Vector2(240, 60), 22)
+	vb.add_child(music_btn)
 	vb.add_child(_button("Reiniciar partida", func(): _restart(), Vector2(240, 60), 22))
 	vb.add_child(_button("Salir del juego", func(): get_tree().quit(), Vector2(240, 60), 22))
 	pause_panel.visible = false
@@ -386,6 +405,26 @@ func _set_game_ui_visible(v: bool) -> void:
 func _set_paused(p: bool) -> void:
 	get_tree().paused = p
 	pause_panel.visible = p
+	_update_audio_buttons()
+
+
+func _update_audio_buttons() -> void:
+	if sfx == null:
+		return
+	sound_btn.text = "Sonido: Sí" if sfx.sound_on else "Sonido: No"
+	music_btn.text = "Música: Sí" if sfx.music_on else "Música: No"
+
+
+func _toggle_sound() -> void:
+	if sfx != null:
+		sfx.set_sound(not sfx.sound_on)
+		_update_audio_buttons()
+
+
+func _toggle_music() -> void:
+	if sfx != null:
+		sfx.set_music(not sfx.music_on)
+		_update_audio_buttons()
 
 
 func _restart() -> void:
@@ -534,13 +573,13 @@ func _train(b, k: String) -> void:
 		return
 	var err: String = b.enqueue(k)
 	if err != "":
-		show_message(err)
+		_error(err)
 
 
 func _advance() -> void:
 	var err: String = world.start_advance(GameData.PLAYER)
 	if err != "":
-		show_message(err)
+		_error(err)
 
 
 func _update_info(sel: Array) -> void:
@@ -617,10 +656,16 @@ func _draw_minimap() -> void:
 	for r in world.resources:
 		var rp: Vector2 = r.position
 		minimap.draw_rect(Rect2(rp * k - Vector2(1, 1), Vector2(2, 2)), GameData.RES_COLORS[r.res_type])
+	if world.fog != null:
+		minimap.draw_texture_rect(world.fog.tex, Rect2(Vector2.ZERO, sz), false)
 	for b in world.buildings:
+		if not b.visible:
+			continue
 		var bp: Vector2 = b.position
 		minimap.draw_rect(Rect2(bp * k - Vector2(3, 3), Vector2(6, 6)), GameData.TEAM_COLORS[b.team])
 	for u in world.units:
+		if not u.visible:
+			continue
 		var up: Vector2 = u.position
 		var c: Color = GameData.TEAM_COLORS[u.team]
 		minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))

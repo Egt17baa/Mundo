@@ -26,6 +26,7 @@ var anim := 0.0
 var work_anim := 0.0
 var attack_anim := 0.0
 var facing := 1.0
+var sfx_timer := 0.0
 
 
 func setup(w, t: int, k: String) -> void:
@@ -189,7 +190,9 @@ func _strike(e) -> void:
 	var dmg: float = atk * GameData.damage_mult(cls, tcls)
 	if attack_range > 40.0:
 		world.spawn_projectile(self, e, dmg, cls == "siege")
+		world.sound_at("catapult" if cls == "siege" else "bow", position)
 	else:
+		world.sound_at("hit", position)
 		e.take_damage(dmg, self)
 
 
@@ -210,6 +213,7 @@ func _do_gather(delta: float) -> void:
 		var rate: float = float(GameData.GATHER_RATE[gather_type]) * world.gather_mult(team)
 		carry += target.take(rate * delta)
 		work_anim += delta
+		_work_sound(delta, "chop" if gather_type == "wood" else ("gather" if gather_type == "food" else "mine"), 0.9)
 		facing = signf(rpos.x - position.x) if absf(rpos.x - position.x) > 1.0 else facing
 	else:
 		_step_to(rpos, delta, rrad + radius + 2.0)
@@ -253,8 +257,16 @@ func _do_build(delta: float) -> void:
 	if _in_reach(target, 5.0):
 		target.add_progress(delta * world.build_mult(team))
 		work_anim += delta
+		_work_sound(delta, "hammer", 0.6)
 	else:
 		_step_to(target.position, delta, 0.0, target)
+
+
+func _work_sound(delta: float, sound_name: String, every: float) -> void:
+	sfx_timer += delta
+	if sfx_timer >= every:
+		sfx_timer = randf() * 0.2
+		world.sound_at(sound_name, position)
 
 
 # ---------------------------------------------------------------- Movimiento

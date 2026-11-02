@@ -2,6 +2,7 @@ class_name Projectile
 extends Node2D
 ## Flecha, piedra de honda o proyectil de catapulta que persigue a su objetivo.
 
+var world
 var target
 var source
 var damage := 0.0
@@ -31,6 +32,8 @@ func _process(delta: float) -> void:
 	var step := speed * delta
 	if d <= step + 4.0:
 		var src = source if Entity.alive(source) else null
+		if siege and world != null:
+			world.sound_at("boom", tpos)
 		target.take_damage(damage, src)
 		queue_free()
 		return

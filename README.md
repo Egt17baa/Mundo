@@ -38,6 +38,9 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 - **8 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Torre, Establo, Taller de Asedio.
 - **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
 - **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
+- **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
+  Las zonas exploradas quedan oscurecidas y en ellas no ves las tropas enemigas.
+- **Sonido y música** generados por código (sin archivos de audio). Se pueden desactivar desde la pausa.
 - Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
 
 ## Estructura
@@ -52,6 +55,8 @@ scripts/building.gd    Edificios (construcción, entrenamiento, defensa)
 scripts/ai.gd          IA del enemigo
 scripts/player_controller.gd  Controles táctiles y de ratón
 scripts/hud.gd         Interfaz, minimapa y menús
+scripts/fog.gd         Niebla de guerra
+scripts/sfx.gd         Efectos de sonido y música sintetizados
 .github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
 ```
 
@@ -60,5 +65,5 @@ Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
 
 ## Próximos pasos posibles
 
-Niebla de guerra, sonido y música, más épocas (pólvora, industrial, moderna...), héroes,
+Más épocas (pólvora, industrial, moderna...), héroes,
 mejoras tecnológicas, murallas, mapas con agua y barcos, guardar partida y multijugador.

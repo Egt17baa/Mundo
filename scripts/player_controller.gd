@@ -81,7 +81,7 @@ func _clean_selection() -> void:
 	var changed := false
 	var keep: Array = []
 	for s in selection:
-		if is_instance_valid(s) and not s.dead:
+		if is_instance_valid(s) and not s.dead and s.visible:
 			keep.append(s)
 		else:
 			changed = true
@@ -101,6 +101,8 @@ func select(arr: Array) -> void:
 		if is_instance_valid(s) and not s.dead:
 			selection.append(s)
 			s.set_selected(true)
+	if not selection.is_empty():
+		world.sound("select")
 	selection_changed.emit()
 
 
@@ -211,6 +213,7 @@ func _try_place(wp: Vector2) -> void:
 	var reason: String = world.check_place(GameData.PLAYER, place_kind, wp)
 	if reason != "":
 		world.notify(reason)
+		world.sound("error")
 		world.spawn_marker(wp, Color(1, 0.2, 0.2), 30.0)
 		return
 	var b = world.place_building(GameData.PLAYER, place_kind, wp)
@@ -246,7 +249,9 @@ func _command(e, wp: Vector2) -> void:
 			b.rally = wp
 			b.has_rally = true
 			world.spawn_marker(wp, Color(0.4, 0.8, 1.0))
+			world.sound("ack")
 		return
+	world.sound("ack")
 	if e is Entity and e.team != GameData.PLAYER:
 		for u in us:
 			u.order_attack(e)

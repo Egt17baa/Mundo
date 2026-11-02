@@ -19,6 +19,8 @@ var game_over := false
 var elapsed := 0.0
 var objects: Node2D
 var fx: Node2D
+var fog: Fog
+var sfx = null
 var ground_spots: Array = []
 var grid := {}
 var notified := {}
@@ -54,6 +56,10 @@ func start(diff: int, seed_value: int = 0) -> void:
 	_make_ground()
 	_generate_map()
 	_recompute_caps()
+	fog = Fog.new()
+	fog.name = "Fog"
+	add_child(fog)
+	fog.setup(self, GameData.PLAYER)
 	started = true
 	queue_redraw()
 
@@ -74,6 +80,7 @@ func _process(delta: float) -> void:
 				var ename := GameData.epoch_name(int(td["epoch"]))
 				if t == GameData.PLAYER:
 					message.emit("¡Has entrado en la %s!" % ename)
+					sound("fanfare")
 				else:
 					message.emit("El enemigo ha avanzado a la %s" % ename)
 				for b in buildings:
@@ -181,6 +188,8 @@ func spawn_unit(t: int, k: String, p: Vector2) -> Unit:
 	var u := Unit.new()
 	u.setup(self, t, k)
 	u.position = clamp_pos(p)
+	if fog != null and t != GameData.PLAYER:
+		u.visible = fog.is_visible_at(u.position)
 	objects.add_child(u)
 	units.append(u)
 	pop_count[t] += 1
@@ -192,6 +201,8 @@ func spawn_building(t: int, k: String, p: Vector2, built: bool) -> Building:
 	var b := Building.new()
 	b.setup(self, t, k, built)
 	b.position = p
+	if fog != null and t != GameData.PLAYER:
+		b.visible = fog.is_explored_at(p)
 	objects.add_child(b)
 	buildings.append(b)
 	return b
@@ -208,6 +219,7 @@ func spawn_resource(type: String, p: Vector2, amount: float, farm: bool = false,
 
 func spawn_projectile(src, tgt, dmg: float, siege: bool) -> void:
 	var pr := Projectile.new()
+	pr.world = self
 	pr.setup(src, tgt, dmg, siege)
 	fx.add_child(pr)
 
@@ -224,6 +236,7 @@ func spawn_marker(p: Vector2, c: Color, size: float = 18.0, dur: float = 0.5) ->
 
 func on_entity_died(e) -> void:
 	spawn_marker(e.position, Color(1, 0.5, 0.2), e.radius + 10.0, 0.6)
+	sound_at("collapse" if e is Building else "death", e.position)
 	var t: int = e.team
 	stats[t]["lost"] += 1
 	stats[1 - t]["kills"] += 1
@@ -255,6 +268,7 @@ func on_building_completed(b) -> void:
 	_recompute_caps()
 	if b.team == GameData.PLAYER:
 		message.emit("%s terminado" % b.display_name())
+		sound("complete")
 
 
 func _recompute_caps() -> void:
@@ -276,7 +290,19 @@ func notify_once(key: String, text: String, cooldown: float, pos: Vector2 = Vect
 	notified[key] = elapsed
 	if pos != Vector2.INF:
 		last_alert_pos = pos
+	if key == "attacked" or key == "wave":
+		sound("alert")
 	message.emit(text)
+
+
+func sound(sound_name: String) -> void:
+	if sfx != null:
+		sfx.play(sound_name)
+
+
+func sound_at(sound_name: String, pos: Vector2) -> void:
+	if sfx != null:
+		sfx.play_at(sound_name, pos)
 
 
 # ---------------------------------------------------------------- Economía
@@ -381,6 +407,8 @@ func check_place(t: int, k: String, p: Vector2) -> String:
 		return "Recursos insuficientes"
 	if not can_place(k, p):
 		return "No se puede construir ahí"
+	if t == GameData.PLAYER and fog != null and not fog.is_explored_at(p):
+		return "No puedes construir en una zona sin explorar"
 	return ""
 
 
@@ -536,6 +564,8 @@ func pick(p: Vector2, tol: float):
 	var best = null
 	var bd := INF
 	for u in units:
+		if not u.visible:
+			continue
 		var up: Vector2 = u.position + Vector2(0, -8)
 		var ur: float = u.radius
 		var d := p.distance_to(up)
@@ -545,6 +575,8 @@ func pick(p: Vector2, tol: float):
 	if best != null:
 		return best
 	for b in buildings:
+		if not b.visible:
+			continue
 		var bp: Vector2 = b.position
 		var br: float = b.radius
 		var d2 := p.distance_to(bp)

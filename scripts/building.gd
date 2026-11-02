@@ -126,6 +126,8 @@ func _train(delta: float) -> void:
 		queue.pop_front()
 		var spawn := position + Vector2(randf_range(-radius, radius) * 0.6, radius + 14.0)
 		var u = world.spawn_unit(team, k, spawn)
+		if team == GameData.PLAYER:
+			world.sound("ready")
 		if has_rally:
 			var r = world.pick_resource(rally, 20.0)
 			if r != null and u.is_villager():
