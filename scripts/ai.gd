@@ -59,9 +59,8 @@ func _think() -> void:
 	# 3. Edificios clave
 	if villagers.size() >= 6 and _count("cuartel") == 0:
 		_build("cuartel", villagers, tc.position)
-	if world.find_resource("food", tc.position, 650.0, team) == null and _count("granja") < 10 \
-			and not _building_in_progress("granja"):
-		_build("granja", villagers, tc.position, 90.0, 260.0)
+	if _food_nodes_near(tc.position, 550.0) < 4 + ep and not _building_in_progress("granja"):
+		_build("granja", villagers, tc.position, 90.0, 280.0)
 	if ep >= 2 and _count("establo") == 0:
 		_build("establo", villagers, tc.position)
 	if ep >= 3 and _count("taller") == 0:
@@ -83,7 +82,10 @@ func _think() -> void:
 		world.start_advance(team)
 
 	# 5. Ejército (solo cuando la economía es razonable)
-	if villagers.size() >= 6 and not world.is_advancing(team) or villagers.size() >= 14:
+	# Ahorra para la siguiente época salvo que ya tenga un ejército mínimo o le ataquen.
+	var saving: bool = world.can_advance(team) and villagers.size() >= 8 + ep * 3 \
+		and army.size() >= 4 and world.find_enemy_near(team, tc.position, 700.0) == null
+	if villagers.size() >= 6 and not saving:
 		for b in world.team_buildings(team):
 			if b.kind == "centro" or not b.complete or b.queue.size() >= 2:
 				continue
@@ -131,6 +133,19 @@ func _attack_target():
 		return tc
 	var bs: Array = world.team_buildings(enemy_team)
 	return bs[0] if not bs.is_empty() else null
+
+
+func _food_nodes_near(p: Vector2, r: float) -> int:
+	var n := 0
+	for res_node in world.resources:
+		if res_node.res_type != "food" or res_node.dead:
+			continue
+		if res_node.is_farm and res_node.team != team:
+			continue
+		var rp: Vector2 = res_node.position
+		if rp.distance_to(p) <= r:
+			n += 1
+	return n
 
 
 func _count(k: String) -> int:
