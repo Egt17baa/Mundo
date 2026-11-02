@@ -39,11 +39,14 @@ func _think() -> void:
 	var ep: int = world.epoch(team)
 	var villagers: Array = []
 	var army: Array = []
+	var religious := 0
 	for u in world.team_units(team):
 		if u.is_villager():
 			villagers.append(u)
 		else:
 			army.append(u)
+			if u.is_religious():
+				religious += 1
 	var pop: int = world.pop(team)
 	var cap: int = world.pop_cap(team)
 
@@ -61,6 +64,8 @@ func _think() -> void:
 		_build("cuartel", villagers, tc.position)
 	if _food_nodes_near(tc.position, 550.0) < 4 + ep and not _building_in_progress("granja"):
 		_build("granja", villagers, tc.position, 90.0, 280.0)
+	if villagers.size() >= 10 and _count("cuartel") > 0 and _count("templo") == 0:
+		_build("templo", villagers, tc.position)
 	if ep >= 2 and _count("establo") == 0:
 		_build("establo", villagers, tc.position)
 	if ep >= 3 and _count("taller") == 0:
@@ -88,6 +93,8 @@ func _think() -> void:
 	if villagers.size() >= 6 and not saving:
 		for b in world.team_buildings(team):
 			if b.kind == "centro" or not b.complete or b.queue.size() >= 2:
+				continue
+			if b.kind == "templo" and religious + b.queue.size() >= 1 + difficulty:
 				continue
 			var options: Array = b.trainable_units()
 			if options.is_empty():

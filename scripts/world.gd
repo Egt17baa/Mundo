@@ -14,6 +14,8 @@ var buildings: Array = []
 var resources: Array = []
 var teams: Array = []
 var difficulty := 1
+var start_epoch := 0
+var epoch_locked := false
 var started := false
 var game_over := false
 var elapsed := 0.0
@@ -33,8 +35,10 @@ var stats := [
 ]
 
 
-func start(diff: int, seed_value: int = 0) -> void:
+func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false) -> void:
 	difficulty = diff
+	start_epoch = clampi(era, 0, GameData.EPOCHS.size() - 1)
+	epoch_locked = lock_era
 	if seed_value != 0:
 		seed(seed_value)
 	else:
@@ -49,9 +53,9 @@ func start(diff: int, seed_value: int = 0) -> void:
 	add_child(fx)
 	teams = []
 	for i in 2:
-		var t := {"epoch": 0, "advancing": false, "advance_timer": 0.0}
+		var t := {"epoch": start_epoch, "advancing": false, "advance_timer": 0.0}
 		for r in GameData.RES_TYPES:
-			t[r] = float(GameData.START_RES[r])
+			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
 		teams.append(t)
 	_make_ground()
 	_generate_map()
@@ -137,9 +141,14 @@ func _generate_map() -> void:
 
 func _spawn_base(t: int, base: Vector2) -> void:
 	spawn_building(t, "centro", base, true)
-	for i in 4:
-		spawn_unit(t, "aldeano", base + Vector2.from_angle(float(i) * TAU / 4.0 + 0.4) * 85.0)
 	var away := (MAP_SIZE * 0.5 - base).normalized()
+	var n_vill := 4 + GameData.ERA_BONUS_VILLAGERS * start_epoch
+	for i in n_vill:
+		spawn_unit(t, "aldeano", base + Vector2.from_angle(float(i) * TAU / float(n_vill) + 0.4) * 85.0)
+	# Casas iniciales si se empieza en una época avanzada
+	for h in start_epoch:
+		var ang := (-away).angle() + (float(h) - float(start_epoch - 1) * 0.5) * 0.6
+		spawn_building(t, "casa", base + Vector2.from_angle(ang) * 135.0, true)
 	var side := Vector2(-away.y, away.x)
 	_cluster("food", base + side * 210.0 + away * 40.0, 8, 50.0, 200.0)
 	_cluster("food", base - side * 230.0 + away * 160.0, 5, 40.0, 150.0)
@@ -249,6 +258,32 @@ func on_entity_died(e) -> void:
 		if e.kind == "centro" and get_tc(t) == null and not game_over:
 			game_over = true
 			game_finished.emit(t != GameData.PLAYER)
+
+
+## Un religioso ha convertido a la unidad u: pasa al equipo new_team.
+func convert_unit(u, new_team: int) -> void:
+	if not Entity.alive(u) or u.team == new_team:
+		return
+	var old: int = u.team
+	pop_count[old] -= 1
+	pop_count[new_team] += 1
+	stats[new_team]["kills"] += 1
+	u.team = new_team
+	u.auto_convert = new_team != GameData.PLAYER
+	u.stop()
+	u.gather_type = ""
+	u.carry = 0.0
+	u.set_selected(false)
+	u.visible = new_team == GameData.PLAYER or fog == null or fog.is_visible_at(u.position)
+	u.queue_redraw()
+	spawn_marker(u.position, Color(1, 0.95, 0.6), 26.0, 0.9)
+	if new_team == GameData.PLAYER:
+		message.emit("¡Has convertido a un %s enemigo!" % u.display_name())
+		sound("complete")
+	elif old == GameData.PLAYER:
+		last_alert_pos = u.position
+		message.emit("¡El enemigo ha convertido a tu %s!" % u.display_name())
+		sound("alert")
 
 
 func on_resource_depleted(r) -> void:
@@ -374,6 +409,8 @@ func advance_progress(t: int) -> float:
 
 
 func can_advance(t: int) -> bool:
+	if epoch_locked:
+		return false
 	return epoch(t) < GameData.EPOCHS.size() - 1 and not is_advancing(t)
 
 

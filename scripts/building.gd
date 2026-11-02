@@ -105,6 +105,8 @@ func _process(delta: float) -> void:
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta)
 		queue_redraw()
+	elif kind == "templo" and visible and world.epoch(team) == 0:
+		queue_redraw()  # hoguera animada
 	if not complete:
 		return
 	if not queue.is_empty():
@@ -140,6 +142,8 @@ func _train(delta: float) -> void:
 func _defend(delta: float) -> void:
 	cd_timer -= delta
 	scan_timer -= delta
+	if Entity.alive(attack_target) and attack_target.team == team:
+		attack_target = null
 	if Entity.alive(attack_target):
 		var tpos: Vector2 = attack_target.position
 		var trad: float = attack_target.radius
@@ -202,6 +206,8 @@ func _draw() -> void:
 			_box(Rect2(-r * 0.85, -r * 0.45, r * 1.7, r * 0.85), wall, roof, r * 0.35)
 			draw_arc(Vector2(0, r * 0.1), 9.0, 0.0, TAU, 14, Color(0.35, 0.25, 0.12, alpha), 3.0)
 			_flag(Vector2(-r * 0.7, -r * 0.9), col)
+		"templo":
+			_draw_temple(r, alpha, col)
 		"torre":
 			draw_rect(Rect2(-r * 0.6, -r * 2.2, r * 1.2, r * 2.6), wall)
 			for i in 3:
@@ -224,6 +230,63 @@ func _draw() -> void:
 		draw_rect(Rect2(-w2 * 0.5, r * 0.55, w2, 5), Color(0, 0, 0, 0.7))
 		draw_rect(Rect2(-w2 * 0.5, r * 0.55, w2 * train_progress(), 5), Color(0.4, 0.8, 1.0))
 	_draw_health(-r * (2.6 if kind == "torre" else 1.3) - 8.0, r * 1.6)
+
+
+## Templo: círculo de menhires (Piedra), templo de columnas (Bronce/Hierro) o templo con cúpula (Media).
+func _draw_temple(r: float, alpha: float, col: Color) -> void:
+	var ep: int = world.epoch(team) if world != null else 0
+	var stone := Color(0.62, 0.6, 0.56, alpha)
+	var light := Color(0.9, 0.88, 0.82, alpha)
+	if ep == 0:
+		draw_set_transform(Vector2(0, 0), 0.0, Vector2(1.0, 0.55))
+		draw_circle(Vector2.ZERO, r * 0.95, Color(0.45, 0.4, 0.3, alpha * 0.6))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# Menhires alrededor (los de atrás primero)
+		var n := 8
+		var order: Array = []
+		for i in n:
+			order.append(i)
+		order.sort_custom(func(a, b): return sin(float(a) * TAU / n) < sin(float(b) * TAU / n))
+		for i in order:
+			var ang := float(i) * TAU / float(n)
+			var p := Vector2(cos(ang) * r * 0.8, sin(ang) * r * 0.42)
+			var hgt := 16.0 + float(i % 3) * 3.0
+			draw_rect(Rect2(p + Vector2(-3.5, -hgt), Vector2(7, hgt)), stone.darkened(0.05 * float(i % 2)))
+			draw_rect(Rect2(p + Vector2(-3.5, -hgt), Vector2(7, hgt)), Color(0.2, 0.18, 0.15, alpha), false, 1.0)
+		# Hoguera central
+		var flick := sin(Time.get_ticks_msec() * 0.012) * 1.5
+		draw_colored_polygon(PackedVector2Array([Vector2(-5, 0), Vector2(0, -14 + flick), Vector2(5, 0)]), Color(1.0, 0.5, 0.1, alpha))
+		draw_colored_polygon(PackedVector2Array([Vector2(-2.5, 0), Vector2(0, -8 - flick), Vector2(2.5, 0)]), Color(1.0, 0.9, 0.3, alpha))
+		draw_line(Vector2(-6, 1), Vector2(6, 1), Color(0.35, 0.22, 0.1, alpha), 2.0)
+	elif ep <= 2:
+		# Escalinata, columnas y frontón
+		draw_rect(Rect2(-r, r * 0.05, r * 2.0, r * 0.3), stone)
+		draw_rect(Rect2(-r * 0.9, -r * 0.05, r * 1.8, r * 0.15), light)
+		var cols := 5
+		for i in cols:
+			var x := -r * 0.75 + float(i) * (r * 1.5 / float(cols - 1))
+			draw_rect(Rect2(x - 2.5, -r * 0.95, 5, r * 0.92), light)
+			draw_line(Vector2(x - 2.5, -r * 0.95), Vector2(x - 2.5, -r * 0.03), Color(0.55, 0.53, 0.5, alpha), 1.0)
+		draw_rect(Rect2(-r * 0.95, -r * 1.12, r * 1.9, r * 0.18), light)
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(-r, -r * 1.12), Vector2(0, -r * 1.6), Vector2(r, -r * 1.12)]),
+			Color(0.8, 0.6, 0.35, alpha) if ep == 1 else Color(0.7, 0.68, 0.64, alpha))
+		draw_circle(Vector2(0, -r * 1.3), 3.0, col)
+	else:
+		# Templo con cúpula y torre
+		draw_rect(Rect2(-r * 0.85, -r * 0.6, r * 1.7, r * 0.95), light)
+		draw_rect(Rect2(-r * 0.85, -r * 0.6, r * 1.7, r * 0.95), Color(0.4, 0.38, 0.35, alpha), false, 1.2)
+		draw_circle(Vector2(0, -r * 0.6), r * 0.5, Color(0.55, 0.62, 0.7, alpha))
+		draw_rect(Rect2(-r * 0.5, -r * 0.6, r, r * 0.5), light)
+		draw_rect(Rect2(r * 0.45, -r * 1.5, r * 0.32, r * 1.0), light)
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(r * 0.42, -r * 1.5), Vector2(r * 0.61, -r * 1.95), Vector2(r * 0.8, -r * 1.5)]), Color(0.45, 0.3, 0.25, alpha))
+		draw_arc(Vector2(0, r * 0.12), 6.0, PI, TAU, 10, Color(0.3, 0.2, 0.12, alpha), 4.0)
+		draw_rect(Rect2(-6, r * 0.12, 12, r * 0.22), Color(0.3, 0.2, 0.12, alpha))
+		for wx in [-r * 0.6, r * 0.25]:
+			var wxx: float = wx
+			draw_rect(Rect2(wxx, -r * 0.35, 6, 9), Color(0.35, 0.55, 0.85, alpha))
+		_flag(Vector2(r * 0.61, -r * 2.5), col)
 
 
 func _box(rect: Rect2, wall: Color, roof: Color, roof_h: float) -> void:

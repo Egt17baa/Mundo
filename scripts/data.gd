@@ -78,6 +78,28 @@ const UNITS := {
 		"cost": {"wood": 50, "gold": 40}, "time": 14, "cls": "ranged", "epoch": 3, "radius": 9, "sight": 250,
 		"desc": "Tirador de gran alcance.",
 	},
+	# Religiosos: no atacan; curan a los aliados cercanos y convierten enemigos.
+	# range = alcance de conversión/curación, heal = vida por segundo, convert = segundos para convertir.
+	"chaman": {
+		"name": "Chamán", "hp": 35, "atk": 0, "range": 120, "cd": 1.0, "speed": 62, "armor": 0,
+		"cost": {"food": 50, "wood": 30}, "time": 16, "cls": "religious", "epoch": 0, "radius": 9, "sight": 220,
+		"heal": 2.0, "convert": 11.0, "desc": "Cura a los tuyos y convierte enemigos con sus rituales.",
+	},
+	"sacerdote": {
+		"name": "Sacerdote", "hp": 45, "atk": 0, "range": 140, "cd": 1.0, "speed": 64, "armor": 0,
+		"cost": {"food": 50, "gold": 50}, "time": 18, "cls": "religious", "epoch": 1, "radius": 9, "sight": 230,
+		"heal": 3.0, "convert": 9.0, "desc": "Cura a los tuyos y convierte enemigos.",
+	},
+	"profeta": {
+		"name": "Profeta", "hp": 55, "atk": 0, "range": 160, "cd": 1.0, "speed": 66, "armor": 1,
+		"cost": {"food": 60, "gold": 70}, "time": 20, "cls": "religious", "epoch": 2, "radius": 9, "sight": 240,
+		"heal": 4.0, "convert": 7.5, "desc": "Sus palabras convierten enemigos desde lejos.",
+	},
+	"monje": {
+		"name": "Monje", "hp": 65, "atk": 0, "range": 180, "cd": 1.0, "speed": 66, "armor": 1,
+		"cost": {"food": 70, "gold": 90}, "time": 22, "cls": "religious", "epoch": 3, "radius": 9, "sight": 250,
+		"heal": 5.0, "convert": 6.0, "desc": "Gran sanador; convierte enemigos con rapidez.",
+	},
 	"catapulta": {
 		"name": "Catapulta", "hp": 120, "atk": 40, "range": 260, "cd": 4.0, "speed": 45, "armor": 2,
 		"cost": {"wood": 150, "gold": 100}, "time": 22, "cls": "siege", "epoch": 3, "radius": 15, "sight": 280,
@@ -108,6 +130,11 @@ const BUILDINGS := {
 		"trains": ["garrotero", "hondero", "lancero", "arquero", "espadachin", "ballestero"],
 		"dropoff": false, "epoch": 0, "armor": 2, "desc": "Entrena infantería y tiradores.",
 	},
+	"templo": {
+		"name": "Templo", "hp": 600, "cost": {"wood": 120, "stone": 80}, "time": 35, "radius": 34, "pop": 0,
+		"trains": ["chaman", "sacerdote", "profeta", "monje"], "dropoff": false, "epoch": 0, "armor": 2,
+		"desc": "Forma chamanes, sacerdotes, profetas y monjes según la época.",
+	},
 	"torre": {
 		"name": "Torre", "hp": 700, "cost": {"wood": 50, "stone": 120}, "time": 25, "radius": 18, "pop": 0,
 		"trains": [], "dropoff": false, "atk": 10, "range": 230, "cd": 1.6, "epoch": 1, "armor": 3,
@@ -126,7 +153,14 @@ const BUILDINGS := {
 }
 
 ## Orden de los botones de construcción del aldeano.
-const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "torre", "establo", "taller"]
+const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller"]
+
+## Recursos, aldeanos y casas extra al empezar en una época más avanzada (por cada época).
+const ERA_BONUS_RES := {"food": 300.0, "wood": 250.0, "stone": 150.0, "gold": 200.0}
+const ERA_BONUS_VILLAGERS := 2
+
+## Cuánto más (o menos) tarda en convertirse cada tipo de unidad.
+const CONVERT_RESIST := {"villager": 0.8, "cavalry": 1.3, "siege": 0.8, "religious": 1.6}
 
 ## Multiplicador de daño "atacante:defensor" (piedra-papel-tijera).
 const BONUS := {

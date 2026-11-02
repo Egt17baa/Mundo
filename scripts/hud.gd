@@ -36,6 +36,9 @@ var end_title: Label
 var end_stats: Label
 var pause_panel: Control
 var sound_btn: Button
+var selected_era := 0
+var lock_era := false
+var lock_btn: Button
 var music_btn: Button
 
 
@@ -311,7 +314,7 @@ func _build_menu() -> void:
 	var title := Label.new()
 	title.text = "Mundo de Imperios"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 46)
+	title.add_theme_font_size_override("font_size", 40)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
 	vb.add_child(title)
 	var ver := Label.new()
@@ -321,27 +324,63 @@ func _build_menu() -> void:
 	ver.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
 	vb.add_child(ver)
 	var sub := Label.new()
-	sub.text = "Lleva a tu pueblo de la Edad de Piedra a la Edad Media\ny destruye el Centro Urbano enemigo."
+	sub.text = "Haz crecer tu pueblo y destruye el Centro Urbano enemigo."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 18)
 	vb.add_child(sub)
+	vb.add_theme_constant_override("separation", 8)
+	# Época inicial
+	vb.add_child(_menu_label("Época en la que quieres jugar:"))
+	var era_row := HBoxContainer.new()
+	era_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	era_row.add_theme_constant_override("separation", 10)
+	vb.add_child(era_row)
+	var group := ButtonGroup.new()
+	var era_names := ["Piedra", "Bronce", "Hierro", "Media"]
+	for e in era_names.size():
+		var era: int = e
+		var eb := _button(era_names[e], func(): selected_era = era, Vector2(140, 52), 20)
+		eb.toggle_mode = true
+		eb.button_group = group
+		eb.button_pressed = e == 0
+		era_row.add_child(eb)
+	lock_btn = _button("Avance de épocas: Libre", func(): _toggle_lock(), Vector2(380, 48), 18)
+	var lock_row := HBoxContainer.new()
+	lock_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	lock_row.add_child(lock_btn)
+	vb.add_child(lock_row)
+	# Dificultad: al tocarla empieza la partida
+	vb.add_child(_menu_label("Dificultad (toca para empezar):"))
 	var hb := HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 14)
 	vb.add_child(hb)
 	for d in 3:
 		var diff: int = d
-		hb.add_child(_button(GameData.DIFFICULTY_NAMES[d], func(): _on_start(diff), Vector2(170, 70), 24))
+		hb.add_child(_button(GameData.DIFFICULTY_NAMES[d], func(): _on_start(diff), Vector2(170, 62), 24))
 	var help := Label.new()
-	help.add_theme_font_size_override("font_size", 15)
-	help.text = "Móvil: toca para seleccionar · toca el suelo, un recurso o un enemigo para dar órdenes\n" \
-		+ "arrastra para mover la cámara · pellizca para hacer zoom · doble toque = todas las unidades iguales\n" \
-		+ "activa «Área» para seleccionar arrastrando · para deseleccionar: X, tocar de nuevo o mantener pulsado\n" \
-		+ "PC: clic izq. seleccionar (arrastrar = recuadro) · clic der. ordenar · rueda zoom · WASD cámara\n" \
-		+ "H = centro urbano · . = aldeano ocioso · , = ejército · Esc = cancelar"
+	help.add_theme_font_size_override("font_size", 13)
+	help.text = "Toca para seleccionar y toca el suelo, un recurso o un enemigo para dar órdenes · arrastra = cámara · pellizca = zoom\n" \
+		+ "Doble toque = todas las unidades iguales · «Área» = seleccionar arrastrando · X o mantener pulsado = deseleccionar\n" \
+		+ "Religiosos (Templo): curan a los tuyos y, si tocas un enemigo, lo convierten a tu bando"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_color_override("font_color", Color(0.85, 0.85, 0.8))
 	vb.add_child(help)
 	menu_panel.visible = false
+
+
+func _menu_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 17)
+	l.add_theme_color_override("font_color", Color(0.95, 0.85, 0.6))
+	return l
+
+
+func _toggle_lock() -> void:
+	lock_era = not lock_era
+	lock_btn.text = "Avance de épocas: Solo esta época" if lock_era else "Avance de épocas: Libre"
 
 
 func _build_end_panel() -> void:
@@ -618,7 +657,16 @@ func _update_info(sel: Array) -> void:
 	var enemy: bool = s.team != GameData.PLAYER
 	sel_title.text = s.display_name() + ("  (enemigo)" if enemy else "")
 	var lines: Array = []
-	if s is Unit:
+	if s is Unit and s.is_religious():
+		lines.append("Vida %d/%d · Cura %d por segundo · Convierte en %d s · Alcance %d" % [
+			int(s.hp), int(s.max_hp), int(s.heal_rate), int(s.convert_time), int(s.attack_range)])
+		if not enemy:
+			if s.convert_fraction() > 0.0:
+				lines.append("Convirtiendo: %d%%" % int(s.convert_fraction() * 100.0))
+			else:
+				lines.append("Toca una unidad enemiga para convertirla")
+		lines.append(String(s.def.get("desc", "")))
+	elif s is Unit:
 		lines.append("Vida %d/%d · Ataque %d · Armadura %d · Alcance %d" % [
 			int(s.hp), int(s.max_hp), int(s.atk), int(s.armor), int(s.attack_range)])
 		if not enemy:

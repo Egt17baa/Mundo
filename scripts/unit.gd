@@ -1,6 +1,7 @@
 class_name Unit
 extends Entity
-## Unidad móvil: aldeanos (recolectan y construyen) y militares (combaten).
+## Unidad móvil: aldeanos (recolectan y construyen), militares (combaten)
+## y religiosos (curan a los aliados y convierten enemigos).
 
 enum State { IDLE, MOVE, ATTACK, GATHER, RETURN, BUILD }
 
@@ -28,6 +29,14 @@ var attack_anim := 0.0
 var facing := 1.0
 var sfx_timer := 0.0
 var is_walking := false
+# Religiosos
+var heal_rate := 0.0
+var convert_time := 0.0
+var convert_progress := 0.0
+var auto_convert := false
+var heal_timer := 0.0
+var heal_fx_pos := Vector2.ZERO
+var heal_fx_t := 0.0
 
 
 func setup(w, t: int, k: String) -> void:
@@ -46,6 +55,9 @@ func setup(w, t: int, k: String) -> void:
 	sight = float(def["sight"])
 	cls = String(def["cls"])
 	epoch_tier = int(def["epoch"])
+	heal_rate = float(def.get("heal", 0.0))
+	convert_time = float(def.get("convert", 0.0))
+	auto_convert = t != GameData.PLAYER
 	scan_timer = randf() * 0.5
 
 
@@ -55,6 +67,10 @@ func is_villager() -> bool:
 
 func is_idle() -> bool:
 	return state == State.IDLE
+
+
+func is_religious() -> bool:
+	return cls == "religious"
 
 
 # ---------------------------------------------------------------- Órdenes
@@ -69,6 +85,10 @@ func order_move(p: Vector2, aggressive: bool = false) -> void:
 func order_attack(e) -> void:
 	if not Entity.alive(e):
 		return
+	if is_religious() and not (e is Unit):
+		order_move(e.position)
+		return
+	convert_progress = 0.0
 	state = State.ATTACK
 	target = e
 	attack_move = false
@@ -120,13 +140,18 @@ func _process(delta: float) -> void:
 		State.MOVE:
 			_do_move(delta)
 		State.ATTACK:
-			_do_attack(delta)
+			if is_religious():
+				_do_convert(delta)
+			else:
+				_do_attack(delta)
 		State.GATHER:
 			_do_gather(delta)
 		State.RETURN:
 			_do_return(delta)
 		State.BUILD:
 			_do_build(delta)
+	if is_religious():
+		_heal_nearby(delta)
 	_separate(delta)
 	var moved := position - before
 	is_walking = moved.length_squared() > 0.04 * delta * 60.0
@@ -142,6 +167,8 @@ func _on_damaged(attacker) -> void:
 		return
 	if is_villager():
 		return
+	if is_religious() and (not auto_convert or not (attacker is Unit)):
+		return
 	if state == State.IDLE or (state == State.MOVE and attack_move):
 		order_attack(attacker)
 
@@ -150,7 +177,9 @@ func _scan_for_enemy() -> bool:
 	if scan_timer > 0.0:
 		return false
 	scan_timer = 0.4
-	var e = world.find_enemy_near(team, position, sight)
+	if is_religious() and not auto_convert:
+		return false
+	var e = world.find_enemy_near(team, position, sight, is_religious())
 	if e != null:
 		target = e
 		state = State.ATTACK
@@ -171,6 +200,8 @@ func _do_move(delta: float) -> void:
 
 
 func _do_attack(delta: float) -> void:
+	if Entity.alive(target) and target.team == team:
+		target = null
 	if not Entity.alive(target):
 		target = null
 		state = State.MOVE if attack_move else State.IDLE
@@ -183,6 +214,61 @@ func _do_attack(delta: float) -> void:
 			_strike(target)
 	else:
 		_step_to(target.position, delta, 0.0, target)
+
+
+## Conversión: el religioso "predica" junto al enemigo; al completarse, cambia de bando.
+func _do_convert(delta: float) -> void:
+	if not Entity.alive(target) or target.team == team or not (target is Unit):
+		target = null
+		convert_progress = 0.0
+		state = State.MOVE if attack_move else State.IDLE
+		return
+	if _in_reach(target, attack_range):
+		var tx: float = target.position.x
+		if absf(tx - position.x) > 1.0:
+			facing = signf(tx - position.x)
+		convert_progress += delta
+		attack_anim = 0.3
+		var resist: float = float(GameData.CONVERT_RESIST.get(target.cls, 1.0))
+		if convert_progress >= convert_time * resist:
+			world.convert_unit(target, team)
+			convert_progress = 0.0
+			target = null
+			state = State.IDLE
+	else:
+		convert_progress = maxf(0.0, convert_progress - delta * 0.5)
+		_step_to(target.position, delta, 0.0, target)
+
+
+func convert_fraction() -> float:
+	if state != State.ATTACK or not Entity.alive(target) or convert_time <= 0.0:
+		return 0.0
+	var resist: float = float(GameData.CONVERT_RESIST.get(target.cls, 1.0))
+	return clampf(convert_progress / (convert_time * resist), 0.0, 1.0)
+
+
+## Curación pasiva: cada segundo cura al aliado herido más cercano dentro del alcance.
+func _heal_nearby(delta: float) -> void:
+	heal_fx_t = maxf(0.0, heal_fx_t - delta)
+	heal_timer -= delta
+	if heal_timer > 0.0 or (state == State.ATTACK and convert_progress > 0.0):
+		return
+	heal_timer = 1.0
+	var best = null
+	var bd := INF
+	for u in world.units:
+		if u.team != team or u.dead or u == self or u.hp >= u.max_hp:
+			continue
+		var up: Vector2 = u.position
+		var d := position.distance_to(up)
+		if d <= attack_range and d < bd:
+			bd = d
+			best = u
+	if best != null:
+		best.hp = minf(best.max_hp, best.hp + heal_rate)
+		best.queue_redraw()
+		heal_fx_pos = best.position
+		heal_fx_t = 0.6
 
 
 func _strike(e) -> void:
@@ -344,6 +430,8 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(facing * k, k))
 	if cls == "siege":
 		_draw_catapult(team_col)
+	elif cls == "religious":
+		_draw_priest(team_col)
 	elif cls == "cavalry":
 		_draw_horse()
 		_draw_person(team_col, Vector2(-1, -15), true)
@@ -352,6 +440,8 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if hit_flash > 0.0:
 		draw_circle(Vector2(0, -12), radius * 1.1, Color(1, 1, 1, 0.35))
+	if cls == "religious":
+		_draw_religious_fx(team_col)
 	var bar_y := -radius * 3.4 if cls != "cavalry" else -radius * 3.6
 	_draw_health(bar_y, maxf(22.0, radius * 2.4))
 
@@ -552,6 +642,127 @@ func _draw_headgear(head: Vector2, team_col: Color, hair: Color) -> void:
 			draw_line(head + Vector2(0.5, -0.8), head + Vector2(4.3, -0.8), Color(0.15, 0.15, 0.18), 1.2)
 			draw_colored_polygon(PackedVector2Array([
 				head + Vector2(-1, -4.8), head + Vector2(-6, -9), head + Vector2(-2, -6.5), head + Vector2(1, -4.8)]), team_col)
+
+
+## Efectos del religioso: rayo de conversión pulsante y "+" verde al curar.
+func _draw_religious_fx(team_col: Color) -> void:
+	var frac := convert_fraction()
+	if frac > 0.0 and Entity.alive(target):
+		var tp: Vector2 = target.position - position + Vector2(0, -14)
+		var src := Vector2(6 * facing, -26) * (radius / 10.0)
+		var pulse := 0.5 + 0.5 * sin(anim * 10.0 + frac * 20.0)
+		var c := Color(1.0, 0.95, 0.6).lerp(team_col, frac)
+		c.a = 0.35 + 0.4 * pulse
+		draw_line(src, tp, c, 2.0 + 2.0 * frac)
+		draw_arc(tp, 10.0 + 4.0 * pulse, 0.0, TAU * frac, 24, c, 2.0)
+	if heal_fx_t > 0.0:
+		var hp_pos := heal_fx_pos - position + Vector2(0, -34 - (0.6 - heal_fx_t) * 20.0)
+		var gc := Color(0.4, 1.0, 0.4, heal_fx_t / 0.6)
+		draw_line(hp_pos + Vector2(-4, 0), hp_pos + Vector2(4, 0), gc, 2.5)
+		draw_line(hp_pos + Vector2(0, -4), hp_pos + Vector2(0, 4), gc, 2.5)
+
+
+## Religiosos: túnica larga y báculo; vestimenta distinta en cada época.
+func _draw_priest(team_col: Color) -> void:
+	var seed_v := _look_seed()
+	var skin: Color = SKIN_TONES[seed_v % SKIN_TONES.size()]
+	var hair: Color = HAIR_TONES[(seed_v / 4) % HAIR_TONES.size()]
+	var walk := sin(anim * 9.0) if is_walking else 0.0
+	var preaching := attack_anim > 0.0
+	var robe := Color(0.5, 0.36, 0.2)
+	var trim := team_col
+	match epoch_tier:
+		1:
+			robe = Color(0.93, 0.91, 0.85)
+		2:
+			robe = Color(0.45, 0.27, 0.52)
+		3:
+			robe = Color(0.4, 0.28, 0.18)
+	var o := Vector2(0, absf(walk) * -0.6)
+	# Pies bajo la túnica
+	draw_line(o + Vector2(-1.5 - walk * 2.0, 0), o + Vector2(1.0 - walk * 2.0, 0), Color(0.2, 0.14, 0.09), 2.2)
+	draw_line(o + Vector2(1.5 + walk * 2.0, 0), o + Vector2(4.0 + walk * 2.0, 0), Color(0.25, 0.18, 0.1), 2.2)
+	# Brazo trasero (manga)
+	var sh_b := o + Vector2(-2.6, -17)
+	var hand_b := o + Vector2(-4.0 + walk * 2.0, -10) if not preaching else o + Vector2(-5.5, -22)
+	draw_line(sh_b, hand_b, robe.darkened(0.3), 3.0)
+	draw_circle(hand_b, 1.3, skin.darkened(0.1))
+	# Túnica hasta los pies
+	var sway := walk * 1.2
+	var body := PackedVector2Array([
+		o + Vector2(-3.8, -18.5), o + Vector2(3.6, -18.5), o + Vector2(5.6 + sway, -0.5), o + Vector2(-5.6 + sway, -0.5)])
+	draw_colored_polygon(body, robe)
+	draw_colored_polygon(PackedVector2Array([
+		o + Vector2(-3.8, -18.5), o + Vector2(-1.4, -18.5), o + Vector2(-2.2 + sway, -0.5), o + Vector2(-5.6 + sway, -0.5)]),
+		robe.darkened(0.18))
+	# Adornos con el color del equipo: franja central y bajo
+	draw_line(o + Vector2(0.8, -18), o + Vector2(1.4 + sway, -0.8), trim, 1.8)
+	draw_line(o + Vector2(-5.4 + sway, -1.4), o + Vector2(5.4 + sway, -1.4), trim, 1.6)
+	if epoch_tier == 3:
+		draw_line(o + Vector2(-4.3, -10), o + Vector2(4.4, -10), Color(0.85, 0.78, 0.55), 1.4)
+	elif epoch_tier == 0:
+		# Collar de huesos/dientes
+		for i in 4:
+			draw_circle(o + Vector2(-2.2 + float(i) * 1.5, -17.2 + absf(float(i) - 1.5) * 0.4), 0.7, Color(0.95, 0.93, 0.85))
+	var outline_pts := body
+	outline_pts.append(body[0])
+	draw_polyline(outline_pts, OUTLINE, 0.8)
+	# Cabeza
+	var head := o + Vector2(0.3, -22.5)
+	draw_line(o + Vector2(0, -18.5), head + Vector2(0, 2.5), skin.darkened(0.1), 2.2)
+	draw_circle(head, 3.9, skin)
+	draw_arc(head, 3.9, 0.0, TAU, 16, OUTLINE, 0.7)
+	draw_circle(head + Vector2(2.2, -0.6), 0.55, Color(0.1, 0.08, 0.06))
+	draw_line(head + Vector2(3.7, -0.2), head + Vector2(4.3, 0.9), skin.darkened(0.25), 0.9)
+	match epoch_tier:
+		0:
+			# Pintura facial y tocado de plumas
+			draw_line(head + Vector2(1.0, 0.8), head + Vector2(3.4, 0.8), Color(0.85, 0.2, 0.15), 0.9)
+			draw_line(head + Vector2(-4, -1.6), head + Vector2(3.9, -1.6), Color(0.45, 0.3, 0.15), 1.6)
+			for j in 4:
+				var base := head + Vector2(-3.0 + float(j) * 1.6, -2.4)
+				draw_line(base, base + Vector2(-1.5 + float(j) * 0.6, -6.0), Color(0.95, 0.9, 0.8) if j % 2 == 0 else trim, 1.3)
+		1:
+			# Tocado alto blanco con franja del equipo
+			draw_colored_polygon(PackedVector2Array([
+				head + Vector2(-3.6, -2.4), head + Vector2(-2.4, -9.5), head + Vector2(2.4, -9.5), head + Vector2(3.6, -2.4)]),
+				Color(0.97, 0.96, 0.92))
+			draw_line(head + Vector2(-3.2, -4.0), head + Vector2(3.2, -4.0), trim, 1.4)
+			draw_arc(head + Vector2(0.8, 1.4), 2.4, 0.2, PI - 0.2, 8, Color(0.85, 0.85, 0.85), 1.4)
+		2:
+			# Capucha y barba larga
+			draw_arc(head, 4.6, PI * 0.75, PI * 2.1, 14, robe.darkened(0.15), 2.6)
+			draw_colored_polygon(PackedVector2Array([
+				head + Vector2(0.0, 1.0), head + Vector2(3.8, 1.2), head + Vector2(1.6, 6.5)]), Color(0.85, 0.85, 0.85))
+		_:
+			# Hábito con capucha y tonsura
+			draw_arc(head + Vector2(-0.2, 0.3), 4.6, PI * 0.6, PI * 1.45, 12, robe.darkened(0.15), 2.8)
+			draw_arc(head, 3.6, PI * 1.15, PI * 1.85, 8, hair, 1.4)
+	# Brazo delantero con báculo (levantado al predicar)
+	var sh := o + Vector2(2.4, -17)
+	var hand := o + Vector2(5.5, -13) if not preaching else o + Vector2(6.0, -21)
+	draw_line(sh, hand, robe.darkened(0.08), 3.0)
+	draw_circle(hand, 1.4, skin)
+	var staff_top := hand + Vector2(0.6, -12)
+	var staff_bot := hand + Vector2(-0.4, 12) if not preaching else hand + Vector2(-0.2, 6)
+	var staff_col := Color(0.45, 0.3, 0.15)
+	if epoch_tier == 1:
+		staff_col = Color(0.85, 0.7, 0.3)
+	draw_line(staff_bot, staff_top, staff_col, 1.6)
+	match epoch_tier:
+		0:
+			draw_circle(staff_top, 2.0, Color(0.95, 0.93, 0.85))
+			draw_circle(staff_top + Vector2(0.6, -0.3), 0.6, Color(0.1, 0.1, 0.1))
+		1:
+			draw_arc(staff_top + Vector2(0, -1.5), 2.2, 0.0, TAU, 10, Color(0.95, 0.8, 0.3), 1.3)
+		2:
+			var glow := 0.6 + 0.4 * sin(anim * 6.0 + float(seed_v))
+			draw_circle(staff_top, 2.6, Color(0.6, 0.85, 1.0, glow))
+		_:
+			draw_line(staff_top + Vector2(-2.5, 2.0), staff_top + Vector2(2.5, 2.0), staff_col, 1.4)
+			draw_rect(Rect2(staff_top + Vector2(-1.5, 2.6), Vector2(3, 3.4)), Color(1.0, 0.85, 0.4))
+	if preaching:
+		draw_arc(staff_top, 5.0 + sin(anim * 12.0) * 1.5, 0.0, TAU, 14, Color(1, 0.95, 0.6, 0.6), 1.2)
 
 
 func _draw_horse() -> void:

@@ -60,7 +60,10 @@ func _start_game(diff: int) -> void:
 	if started:
 		return
 	started = true
-	world.start(diff, 12345 if autotest else 0)
+	var era: int = hud.selected_era
+	if shot_path != "":
+		era = 1
+	world.start(diff, 12345 if autotest else 0, era, hud.lock_era)
 	ai = EnemyAI.new()
 	ai.name = "EnemyAI"
 	ai.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -110,16 +113,30 @@ func _process(delta: float) -> void:
 
 
 ## Modo captura (CI): guarda imágenes del juego para comprobar cómo se ve.
+## Coloca un templo y unidades de todas las épocas junto al centro urbano para verlas.
 func _take_screenshots() -> void:
 	Engine.time_scale = 1.0
+	if ai_player != null:
+		ai_player.queue_free()
+		ai_player = null
+	ai.set_process(false)
 	var tc = world.get_tc(GameData.PLAYER)
-	if tc != null:
-		cam.position = tc.position + Vector2(120, -20)
-	cam.zoom = Vector2(1.7, 1.7)
-	for u in world.team_units(GameData.PLAYER):
-		if u.is_villager():
-			controller.select([u])
-			break
+	var base: Vector2 = tc.position if tc != null else World.MAP_SIZE * 0.5
+	var show_at := base + Vector2(170, -210)
+	world.spawn_building(GameData.PLAYER, "templo", show_at + Vector2(-60, -10), true)
+	var kinds := ["chaman", "sacerdote", "profeta", "monje", "aldeano", "garrotero", "lancero", "espadachin", "caballero", "ballestero"]
+	var shown: Array = []
+	for i in kinds.size():
+		var u = world.spawn_unit(GameData.PLAYER, kinds[i], show_at + Vector2(10 + (i % 5) * 30, 40 + (i / 5) * 42))
+		u.scan_timer = 999.0
+		shown.append(u)
+	var enemy = world.spawn_unit(GameData.ENEMY, "garrotero", show_at + Vector2(170, 60))
+	shown[3].order_attack(enemy)
+	shown[6].hp = 30.0
+	cam.position = show_at + Vector2(40, 30)
+	cam.zoom = Vector2(2.2, 2.2)
+	controller.select([shown[3]])
+	await get_tree().create_timer(2.5, true, false, true).timeout
 	await get_tree().create_timer(1.0, true, false, true).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(shot_path)
