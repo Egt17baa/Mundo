@@ -52,9 +52,19 @@ func trainable_units() -> Array:
 	var out: Array = []
 	if not complete:
 		return out
+	# Solo las unidades de la época actual y la anterior (las antiguas quedan obsoletas);
+	# si no hay ninguna, las más modernas disponibles.
 	var ep: int = world.epoch(team)
+	var available: Array = []
+	var newest := -1
 	for k in def.get("trains", []):
-		if int(GameData.UNITS[k]["epoch"]) <= ep:
+		var ue := int(GameData.UNITS[k]["epoch"])
+		if ue <= ep:
+			available.append(k)
+			newest = maxi(newest, ue)
+	for k in available:
+		var ue2 := int(GameData.UNITS[k]["epoch"])
+		if ue2 >= ep - 1 or ue2 == newest:
 			out.append(k)
 	return out
 
@@ -105,6 +115,8 @@ func _process(delta: float) -> void:
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta)
 		queue_redraw()
+	elif kind == "fabrica" and visible and complete:
+		queue_redraw()  # humo de las chimeneas
 	elif kind == "templo" and visible and world.epoch(team) == 0:
 		queue_redraw()  # hoguera animada
 	if not complete:
@@ -167,7 +179,17 @@ func _draw() -> void:
 	var alpha := 1.0 if complete else 0.55
 	var wall := Color(0.78, 0.68, 0.5, alpha)
 	var roof := Color(0.55, 0.3, 0.2, alpha)
-	if world != null and world.epoch(team) >= 2:
+	var bep: int = world.epoch(team) if world != null else 0
+	if bep >= 6:
+		wall = Color(0.74, 0.74, 0.72, alpha)  # hormigón
+		roof = Color(0.3, 0.32, 0.35, alpha)
+	elif bep == 5:
+		wall = Color(0.64, 0.32, 0.24, alpha)  # ladrillo
+		roof = Color(0.26, 0.27, 0.3, alpha)
+	elif bep == 4:
+		wall = Color(0.86, 0.8, 0.66, alpha)  # estuco
+		roof = Color(0.66, 0.28, 0.18, alpha)
+	elif bep >= 2:
 		wall = Color(0.72, 0.72, 0.7, alpha)
 		roof = Color(0.35, 0.35, 0.45, alpha)
 	if hit_flash > 0.0:
@@ -208,6 +230,8 @@ func _draw() -> void:
 			_flag(Vector2(-r * 0.7, -r * 0.9), col)
 		"templo":
 			_draw_temple(r, alpha, col)
+		"fabrica":
+			_draw_factory(r, wall, roof, alpha, col)
 		"torre":
 			draw_rect(Rect2(-r * 0.6, -r * 2.2, r * 1.2, r * 2.6), wall)
 			for i in 3:
@@ -287,6 +311,29 @@ func _draw_temple(r: float, alpha: float, col: Color) -> void:
 			var wxx: float = wx
 			draw_rect(Rect2(wxx, -r * 0.35, 6, 9), Color(0.35, 0.55, 0.85, alpha))
 		_flag(Vector2(r * 0.61, -r * 2.5), col)
+
+
+## Fábrica: nave con tejado en dientes de sierra y chimeneas humeantes.
+func _draw_factory(r: float, wall: Color, roof: Color, alpha: float, col: Color) -> void:
+	draw_rect(Rect2(-r * 0.95, -r * 0.55, r * 1.9, r * 0.9), wall)
+	draw_rect(Rect2(-r * 0.95, -r * 0.55, r * 1.9, r * 0.9), Color(0.2, 0.2, 0.2, alpha), false, 1.2)
+	for i in 4:
+		var x0 := -r * 0.95 + float(i) * r * 0.475
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(x0, -r * 0.55), Vector2(x0 + r * 0.475, -r * 0.55), Vector2(x0 + r * 0.475, -r * 0.85)]), roof)
+		draw_line(Vector2(x0 + r * 0.475, -r * 0.55), Vector2(x0 + r * 0.475, -r * 0.85), Color(0.6, 0.75, 0.85, alpha), 2.0)
+	for cx in [-r * 0.6, -r * 0.3]:
+		var chx: float = cx
+		draw_rect(Rect2(chx, -r * 1.45, 7, r * 0.9), Color(0.5, 0.28, 0.22, alpha))
+		if complete:
+			var t := Time.get_ticks_msec() * 0.001
+			for j in 3:
+				var ph := fmod(t * 0.6 + float(j) * 0.33 + chx * 0.01, 1.0)
+				draw_circle(Vector2(chx + 3.5 + ph * 10.0, -r * 1.5 - ph * 22.0), 3.0 + ph * 5.0, Color(0.55, 0.55, 0.55, 0.6 * (1.0 - ph)))
+	draw_rect(Rect2(r * 0.25, -r * 0.1, r * 0.5, r * 0.45), Color(0.25, 0.25, 0.28, alpha))
+	for k in 3:
+		draw_line(Vector2(r * 0.25, -r * 0.1 + k * r * 0.15), Vector2(r * 0.75, -r * 0.1 + k * r * 0.15), Color(0.4, 0.4, 0.42, alpha), 1.0)
+	draw_rect(Rect2(-r * 0.8, -r * 0.3, r * 0.8, 6), col)
 
 
 func _box(rect: Rect2, wall: Color, roof: Color, roof_h: float) -> void:

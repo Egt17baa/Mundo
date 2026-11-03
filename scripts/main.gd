@@ -62,7 +62,7 @@ func _start_game(diff: int) -> void:
 	started = true
 	var era: int = hud.selected_era
 	if shot_path != "":
-		era = 1
+		era = 6
 	world.start(diff, 12345 if autotest else 0, era, hud.lock_era)
 	ai = EnemyAI.new()
 	ai.name = "EnemyAI"
@@ -124,20 +124,26 @@ func _take_screenshots() -> void:
 	var base: Vector2 = tc.position if tc != null else World.MAP_SIZE * 0.5
 	var show_at := base + Vector2(170, -210)
 	world.spawn_building(GameData.PLAYER, "templo", show_at + Vector2(-60, -10), true)
-	var kinds := ["chaman", "sacerdote", "profeta", "monje", "aldeano", "garrotero", "lancero", "espadachin", "caballero", "ballestero"]
+	world.spawn_building(GameData.PLAYER, "fabrica", show_at + Vector2(-60, 120), true)
+	var kinds := ["rodelero", "piquero", "arcabucero", "coracero", "canon", "predicador",
+		"granadero", "fusilero", "husar", "artilleria", "misionero", "aldeano",
+		"soldado", "ametrallador", "antitanque", "tanque", "obus", "capellan",
+		"comando", "bazuca", "tanque_moderno", "lanzamisiles", "guia", "monje"]
 	var shown: Array = []
 	for i in kinds.size():
-		var u = world.spawn_unit(GameData.PLAYER, kinds[i], show_at + Vector2(10 + (i % 5) * 30, 40 + (i / 5) * 42))
+		var u = world.spawn_unit(GameData.PLAYER, kinds[i], show_at + Vector2(30 + (i % 6) * 40, 20 + (i / 6) * 46))
 		u.scan_timer = 999.0
 		shown.append(u)
-	var enemy = world.spawn_unit(GameData.ENEMY, "garrotero", show_at + Vector2(170, 60))
-	shown[3].order_attack(enemy)
-	shown[6].hp = 30.0
-	cam.position = show_at + Vector2(40, 30)
-	cam.zoom = Vector2(2.2, 2.2)
-	controller.select([shown[3]])
+	var enemy = world.spawn_unit(GameData.ENEMY, "garrotero", show_at + Vector2(300, 70))
+	shown[22].order_attack(enemy)
+	shown[1].hp = 40.0
+	cam.position = show_at + Vector2(120, 80)
+	cam.zoom = Vector2(2.0, 2.0)
+	controller.select([shown[15]])
 	await get_tree().create_timer(2.5, true, false, true).timeout
-	await get_tree().create_timer(1.0, true, false, true).timeout
+	for idx in [2, 7, 12, 13, 15, 20, 21]:
+		shown[idx].attack_anim = 0.3
+	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(shot_path)
 	print("CAPTURA guardada: ", shot_path)

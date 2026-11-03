@@ -324,26 +324,29 @@ func _build_menu() -> void:
 	ver.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
 	vb.add_child(ver)
 	var sub := Label.new()
-	sub.text = "Haz crecer tu pueblo y destruye el Centro Urbano enemigo."
+	sub.text = "De la Edad de Piedra a la Edad Atómica: destruye el Centro Urbano enemigo."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 18)
 	vb.add_child(sub)
 	vb.add_theme_constant_override("separation", 8)
 	# Época inicial
 	vb.add_child(_menu_label("Época en la que quieres jugar:"))
-	var era_row := HBoxContainer.new()
-	era_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	era_row.add_theme_constant_override("separation", 10)
-	vb.add_child(era_row)
+	var era_grid := GridContainer.new()
+	era_grid.columns = 4
+	era_grid.add_theme_constant_override("h_separation", 10)
+	era_grid.add_theme_constant_override("v_separation", 8)
+	var era_center := CenterContainer.new()
+	era_center.add_child(era_grid)
+	vb.add_child(era_center)
 	var group := ButtonGroup.new()
-	var era_names := ["Piedra", "Bronce", "Hierro", "Media"]
+	var era_names: Array = GameData.EPOCH_SHORT
 	for e in era_names.size():
 		var era: int = e
-		var eb := _button(era_names[e], func(): selected_era = era, Vector2(140, 52), 20)
+		var eb := _button(era_names[e], func(): selected_era = era, Vector2(150, 46), 19)
 		eb.toggle_mode = true
 		eb.button_group = group
 		eb.button_pressed = e == 0
-		era_row.add_child(eb)
+		era_grid.add_child(eb)
 	lock_btn = _button("Avance de épocas: Libre", func(): _toggle_lock(), Vector2(380, 48), 18)
 	var lock_row := HBoxContainer.new()
 	lock_row.alignment = BoxContainer.ALIGNMENT_CENTER

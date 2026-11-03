@@ -28,7 +28,12 @@ const EPOCHS := [
 	{"name": "Edad de Bronce", "cost": {"food": 300, "wood": 150}},
 	{"name": "Edad de Hierro", "cost": {"food": 500, "wood": 300, "gold": 150}},
 	{"name": "Edad Media", "cost": {"food": 800, "gold": 400, "stone": 200}},
+	{"name": "Edad de la Pólvora", "cost": {"food": 1000, "wood": 600, "gold": 600, "stone": 300}},
+	{"name": "Edad Industrial", "cost": {"food": 1200, "wood": 800, "gold": 800, "stone": 400}},
+	{"name": "Edad Moderna", "cost": {"food": 1500, "wood": 800, "gold": 1000, "stone": 500}},
+	{"name": "Edad Atómica", "cost": {"food": 1800, "wood": 900, "gold": 1300, "stone": 600}},
 ]
+const EPOCH_SHORT := ["Piedra", "Bronce", "Hierro", "Media", "Pólvora", "Industrial", "Moderna", "Atómica"]
 const EPOCH_TIME := 30.0
 
 ## cls: villager, infantry, spear, ranged, cavalry, siege
@@ -100,6 +105,120 @@ const UNITS := {
 		"cost": {"food": 70, "gold": 90}, "time": 22, "cls": "religious", "epoch": 3, "radius": 9, "sight": 250,
 		"heal": 5.0, "convert": 6.0, "desc": "Gran sanador; convierte enemigos con rapidez.",
 	},
+	# ---- Edad de la Pólvora (4)
+	"rodelero": {
+		"name": "Rodelero", "hp": 140, "atk": 15, "range": 6, "cd": 1.0, "speed": 76, "armor": 4,
+		"cost": {"food": 70, "gold": 40}, "time": 15, "cls": "infantry", "epoch": 4, "radius": 10, "sight": 200,
+		"desc": "Espada y rodela. Infantería resistente.",
+	},
+	"piquero": {
+		"name": "Piquero", "hp": 120, "atk": 12, "range": 14, "cd": 1.2, "speed": 70, "armor": 3,
+		"cost": {"food": 60, "wood": 40}, "time": 14, "cls": "spear", "epoch": 4, "radius": 10, "sight": 200,
+		"desc": "Pica larga. Muy fuerte contra caballería.",
+	},
+	"arcabucero": {
+		"name": "Arcabucero", "hp": 70, "atk": 18, "range": 180, "cd": 2.4, "speed": 70, "armor": 1,
+		"cost": {"food": 60, "gold": 50}, "time": 16, "cls": "ranged", "epoch": 4, "radius": 9, "sight": 240,
+		"desc": "Arma de fuego lenta pero potente.",
+	},
+	"coracero": {
+		"name": "Coracero", "hp": 220, "atk": 18, "range": 8, "cd": 1.2, "speed": 115, "armor": 5,
+		"cost": {"food": 120, "gold": 90}, "time": 20, "cls": "cavalry", "epoch": 4, "radius": 13, "sight": 240,
+		"desc": "Caballería acorazada con sable.",
+	},
+	"canon": {
+		"name": "Cañón", "hp": 180, "atk": 60, "range": 280, "cd": 4.0, "speed": 42, "armor": 3,
+		"cost": {"wood": 200, "gold": 150}, "time": 26, "cls": "siege", "epoch": 4, "radius": 15, "sight": 300,
+		"desc": "Artillería de bronce. Derriba edificios.",
+	},
+	"predicador": {
+		"name": "Predicador", "hp": 70, "atk": 0, "range": 185, "cd": 1.0, "speed": 66, "armor": 1,
+		"cost": {"food": 80, "gold": 100}, "time": 22, "cls": "religious", "epoch": 4, "radius": 9, "sight": 250,
+		"heal": 5.5, "convert": 6.0, "desc": "Cura a los tuyos y convierte enemigos con sus sermones.",
+	},
+	# ---- Edad Industrial (5)
+	"granadero": {
+		"name": "Granadero", "hp": 170, "atk": 18, "range": 10, "cd": 1.0, "speed": 78, "armor": 5,
+		"cost": {"food": 80, "gold": 50}, "time": 16, "cls": "infantry", "epoch": 5, "radius": 10, "sight": 210,
+		"desc": "Fusil con bayoneta para el cuerpo a cuerpo.",
+	},
+	"fusilero": {
+		"name": "Fusilero", "hp": 85, "atk": 20, "range": 200, "cd": 2.0, "speed": 74, "armor": 2,
+		"cost": {"food": 70, "gold": 60}, "time": 16, "cls": "ranged", "epoch": 5, "radius": 9, "sight": 250,
+		"desc": "Tirador con fusil de largo alcance.",
+	},
+	"husar": {
+		"name": "Húsar", "hp": 240, "atk": 20, "range": 8, "cd": 1.1, "speed": 125, "armor": 5,
+		"cost": {"food": 130, "gold": 100}, "time": 20, "cls": "cavalry", "epoch": 5, "radius": 13, "sight": 250,
+		"desc": "Caballería ligera muy rápida.",
+	},
+	"artilleria": {
+		"name": "Artillería", "hp": 200, "atk": 75, "range": 300, "cd": 3.6, "speed": 45, "armor": 4,
+		"cost": {"wood": 220, "gold": 180}, "time": 26, "cls": "siege", "epoch": 5, "radius": 15, "sight": 310,
+		"desc": "Cañón de campaña de acero.",
+	},
+	"misionero": {
+		"name": "Misionero", "hp": 80, "atk": 0, "range": 190, "cd": 1.0, "speed": 68, "armor": 1,
+		"cost": {"food": 90, "gold": 110}, "time": 22, "cls": "religious", "epoch": 5, "radius": 9, "sight": 250,
+		"heal": 6.0, "convert": 5.5, "desc": "Cura a los tuyos y convierte enemigos.",
+	},
+	# ---- Edad Moderna (6)
+	"soldado": {
+		"name": "Soldado", "hp": 110, "atk": 22, "range": 210, "cd": 1.5, "speed": 76, "armor": 3,
+		"cost": {"food": 80, "gold": 60}, "time": 15, "cls": "ranged", "epoch": 6, "radius": 9, "sight": 260,
+		"desc": "Infantería con fusil de cerrojo.",
+	},
+	"ametrallador": {
+		"name": "Ametrallador", "hp": 120, "atk": 9, "range": 190, "cd": 0.35, "speed": 64, "armor": 3,
+		"cost": {"food": 90, "gold": 90}, "time": 18, "cls": "ranged", "epoch": 6, "radius": 9, "sight": 250,
+		"desc": "Fuego continuo. Arrasa a la infantería.",
+	},
+	"antitanque": {
+		"name": "Antitanque", "hp": 110, "atk": 30, "range": 170, "cd": 2.6, "speed": 70, "armor": 2,
+		"cost": {"food": 80, "gold": 90}, "time": 18, "cls": "spear", "epoch": 6, "radius": 9, "sight": 240,
+		"desc": "Lanzagranadas. Muy fuerte contra tanques.",
+	},
+	"tanque": {
+		"name": "Tanque", "hp": 450, "atk": 35, "range": 170, "cd": 2.2, "speed": 95, "armor": 10,
+		"cost": {"wood": 100, "gold": 250, "stone": 100}, "time": 28, "cls": "cavalry", "epoch": 6, "radius": 16, "sight": 260,
+		"desc": "Blindado con cañón. Débil contra antitanques.",
+	},
+	"obus": {
+		"name": "Obús", "hp": 220, "atk": 100, "range": 330, "cd": 4.0, "speed": 40, "armor": 4,
+		"cost": {"wood": 200, "gold": 250}, "time": 28, "cls": "siege", "epoch": 6, "radius": 15, "sight": 320,
+		"desc": "Artillería pesada de largo alcance.",
+	},
+	"capellan": {
+		"name": "Capellán", "hp": 90, "atk": 0, "range": 195, "cd": 1.0, "speed": 70, "armor": 2,
+		"cost": {"food": 100, "gold": 120}, "time": 22, "cls": "religious", "epoch": 6, "radius": 9, "sight": 260,
+		"heal": 7.0, "convert": 5.0, "desc": "Cura a los tuyos y convierte enemigos.",
+	},
+	# ---- Edad Atómica (7)
+	"comando": {
+		"name": "Comando", "hp": 140, "atk": 28, "range": 220, "cd": 1.3, "speed": 82, "armor": 4,
+		"cost": {"food": 90, "gold": 80}, "time": 15, "cls": "ranged", "epoch": 7, "radius": 9, "sight": 270,
+		"desc": "Soldado de élite con fusil de asalto.",
+	},
+	"bazuca": {
+		"name": "Bazuca", "hp": 130, "atk": 45, "range": 190, "cd": 2.4, "speed": 74, "armor": 3,
+		"cost": {"food": 90, "gold": 110}, "time": 18, "cls": "spear", "epoch": 7, "radius": 9, "sight": 250,
+		"desc": "Cohetes antitanque. Destroza blindados.",
+	},
+	"tanque_moderno": {
+		"name": "Tanque moderno", "hp": 650, "atk": 50, "range": 200, "cd": 2.0, "speed": 110, "armor": 14,
+		"cost": {"wood": 100, "gold": 350, "stone": 150}, "time": 30, "cls": "cavalry", "epoch": 7, "radius": 17, "sight": 280,
+		"desc": "Carro de combate rápido y muy blindado.",
+	},
+	"lanzamisiles": {
+		"name": "Lanzamisiles", "hp": 260, "atk": 140, "range": 380, "cd": 4.5, "speed": 50, "armor": 5,
+		"cost": {"wood": 200, "gold": 350}, "time": 30, "cls": "siege", "epoch": 7, "radius": 16, "sight": 340,
+		"desc": "Misiles de largo alcance contra edificios.",
+	},
+	"guia": {
+		"name": "Guía espiritual", "hp": 100, "atk": 0, "range": 200, "cd": 1.0, "speed": 72, "armor": 2,
+		"cost": {"food": 110, "gold": 140}, "time": 22, "cls": "religious", "epoch": 7, "radius": 9, "sight": 270,
+		"heal": 8.0, "convert": 4.5, "desc": "Gran sanador; convierte enemigos muy deprisa.",
+	},
 	"catapulta": {
 		"name": "Catapulta", "hp": 120, "atk": 40, "range": 260, "cd": 4.0, "speed": 45, "armor": 2,
 		"cost": {"wood": 150, "gold": 100}, "time": 22, "cls": "siege", "epoch": 3, "radius": 15, "sight": 280,
@@ -127,13 +246,19 @@ const BUILDINGS := {
 	},
 	"cuartel": {
 		"name": "Cuartel", "hp": 700, "cost": {"wood": 150}, "time": 30, "radius": 36, "pop": 0,
-		"trains": ["garrotero", "hondero", "lancero", "arquero", "espadachin", "ballestero"],
+		"trains": ["garrotero", "hondero", "lancero", "arquero", "espadachin", "ballestero", "rodelero", "piquero",
+			"arcabucero", "granadero", "fusilero", "soldado", "ametrallador", "antitanque", "comando", "bazuca"],
 		"dropoff": false, "epoch": 0, "armor": 2, "desc": "Entrena infantería y tiradores.",
 	},
 	"templo": {
 		"name": "Templo", "hp": 600, "cost": {"wood": 120, "stone": 80}, "time": 35, "radius": 34, "pop": 0,
-		"trains": ["chaman", "sacerdote", "profeta", "monje"], "dropoff": false, "epoch": 0, "armor": 2,
+		"trains": ["chaman", "sacerdote", "profeta", "monje", "predicador", "misionero", "capellan", "guia"], "dropoff": false, "epoch": 0, "armor": 2,
 		"desc": "Forma chamanes, sacerdotes, profetas y monjes según la época.",
+	},
+	"fabrica": {
+		"name": "Fábrica", "hp": 1000, "cost": {"wood": 300, "stone": 200, "gold": 100}, "time": 40, "radius": 40,
+		"pop": 0, "trains": ["tanque", "tanque_moderno"], "dropoff": false, "epoch": 6, "armor": 4,
+		"desc": "Construye tanques.",
 	},
 	"torre": {
 		"name": "Torre", "hp": 700, "cost": {"wood": 50, "stone": 120}, "time": 25, "radius": 18, "pop": 0,
@@ -142,18 +267,18 @@ const BUILDINGS := {
 	},
 	"establo": {
 		"name": "Establo", "hp": 700, "cost": {"wood": 200, "gold": 50}, "time": 30, "radius": 36, "pop": 0,
-		"trains": ["jinete", "caballero"], "dropoff": false, "epoch": 2, "armor": 2,
+		"trains": ["jinete", "caballero", "coracero", "husar"], "dropoff": false, "epoch": 2, "armor": 2,
 		"desc": "Entrena caballería.",
 	},
 	"taller": {
 		"name": "Taller de Asedio", "hp": 700, "cost": {"wood": 250, "gold": 100}, "time": 35, "radius": 36,
-		"pop": 0, "trains": ["catapulta"], "dropoff": false, "epoch": 3, "armor": 2,
+		"pop": 0, "trains": ["catapulta", "canon", "artilleria", "obus", "lanzamisiles"], "dropoff": false, "epoch": 3, "armor": 2,
 		"desc": "Construye armas de asedio.",
 	},
 }
 
 ## Orden de los botones de construcción del aldeano.
-const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller"]
+const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica"]
 
 ## Recursos, aldeanos y casas extra al empezar en una época más avanzada (por cada época).
 const ERA_BONUS_RES := {"food": 300.0, "wood": 250.0, "stone": 150.0, "gold": 200.0}

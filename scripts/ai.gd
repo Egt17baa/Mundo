@@ -51,7 +51,7 @@ func _think() -> void:
 	var cap: int = world.pop_cap(team)
 
 	# 1. Aldeanos
-	var want_vill := 12 + ep * 4 + difficulty * 2
+	var want_vill := mini(12 + ep * 4 + difficulty * 2, 40)
 	if villagers.size() < want_vill and tc.queue.size() < 2:
 		tc.enqueue("aldeano")
 
@@ -70,6 +70,8 @@ func _think() -> void:
 		_build("establo", villagers, tc.position)
 	if ep >= 3 and _count("taller") == 0:
 		_build("taller", villagers, tc.position)
+	if ep >= 6 and _count("fabrica") == 0:
+		_build("fabrica", villagers, tc.position)
 	if ep >= 1 and _count("torre") < 1 + difficulty and villagers.size() >= 10:
 		_build("torre", villagers, tc.position, 150.0, 300.0)
 	if _count("almacen") < 3 and not _building_in_progress("almacen"):

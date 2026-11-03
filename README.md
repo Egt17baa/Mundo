@@ -33,12 +33,16 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 
 ## Contenido del prototipo (v0.1)
 
-- **4 épocas**: Piedra → Bronce → Hierro → Media. Se avanza desde el Centro Urbano.
+- **8 épocas**: Piedra → Bronce → Hierro → Media → Pólvora → Industrial → Moderna → Atómica.
+  Se avanza desde el Centro Urbano.
   En el menú eliges la **época en la que quieres jugar** y si se puede avanzar o te quedas en ella.
 - **4 recursos**: comida (bayas y granjas), madera (árboles), piedra y oro.
-- **14 unidades**: Aldeano, Garrotero, Hondero, Lancero, Arquero, Espadachín, Jinete, Caballero, Ballestero, Catapulta
-  y los religiosos del **Templo**: Chamán, Sacerdote, Profeta y Monje (curan a los tuyos y convierten enemigos).
-- **9 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio.
+- **33 unidades**: desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
+  ametralladoras, tanques, bazucas y lanzamisiles. Los menús solo muestran las de la época actual y la anterior.
+- Religiosos del **Templo** en cada época: Chamán, Sacerdote, Profeta, Monje, Predicador, Misionero,
+  Capellán y Guía espiritual (curan a los tuyos y convierten enemigos).
+- **10 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio y Fábrica (tanques).
+  Los edificios cambian de aspecto con la época (piedra, estuco, ladrillo, hormigón).
 - **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
 - **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
 - **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
@@ -69,5 +73,5 @@ Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
 
 ## Próximos pasos posibles
 
-Más épocas (pólvora, industrial, moderna...), héroes,
+Héroes, aviones y barcos,
 mejoras tecnológicas, murallas, mapas con agua y barcos, guardar partida y multijugador.

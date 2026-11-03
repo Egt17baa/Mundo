@@ -9,6 +9,7 @@ const SETTINGS_PATH := "user://ajustes.cfg"
 const COOLDOWN := {
 	"chop": 0.12, "mine": 0.12, "gather": 0.3, "hammer": 0.15, "hit": 0.06, "bow": 0.08,
 	"death": 0.08, "select": 0.05, "ack": 0.1, "click": 0.04, "boom": 0.1, "catapult": 0.15,
+	"shot": 0.05, "cannon": 0.12,
 	"collapse": 0.2, "alert": 1.0, "error": 0.2,
 }
 # Formas de onda
@@ -207,6 +208,10 @@ func _generate_effects() -> void:
 		_synth(0.08, 900, 400, TRIANGLE, 0.0, 0.0, 0.001, 2.0, 0.12), 0.0))
 	sounds["catapult"] = _to_wav(_mix(_synth(0.35, 110, 50, SINE, 0.0, 0.0, 0.005, 2.0, 0.5),
 		_synth(0.2, 0, 0, SINE, 1.0, 0.3, 0.01, 2.0, 0.3), 0.0))
+	sounds["shot"] = _to_wav(_mix(_synth(0.14, 0, 0, SINE, 1.0, 0.85, 0.001, 4.0, 0.5),
+		_synth(0.07, 160, 60, SINE, 0.0, 0.0, 0.001, 2.0, 0.35), 0.0))
+	sounds["cannon"] = _to_wav(_mix(_synth(0.45, 0, 0, SINE, 1.0, 0.35, 0.001, 2.0, 0.55),
+		_synth(0.35, 100, 38, SINE, 0.0, 0.0, 0.001, 1.6, 0.55), 0.0))
 	sounds["boom"] = _to_wav(_mix(_synth(0.6, 0, 0, SINE, 1.0, 0.22, 0.002, 1.5, 0.55),
 		_synth(0.5, 80, 35, SINE, 0.0, 0.0, 0.002, 1.5, 0.5), 0.0))
 	sounds["death"] = _to_wav(_mix(_synth(0.25, 320, 110, SAW, 0.0, 0.0, 0.005, 1.5, 0.12),
