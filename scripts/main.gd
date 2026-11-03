@@ -50,6 +50,7 @@ func _ready() -> void:
 	hud.setup(world, controller, cam)
 	hud.start_requested.connect(_start_game)
 	world.game_finished.connect(_on_game_finished)
+	world.epoch_changed.connect(_on_epoch_changed)
 	if autotest or shot_path != "":
 		_start_game(1)
 	else:
@@ -64,6 +65,7 @@ func _start_game(diff: int) -> void:
 	if shot_path != "":
 		era = 6
 	world.start(diff, 12345 if autotest else 0, era, hud.lock_era)
+	sfx.set_music_era(era)
 	ai = EnemyAI.new()
 	ai.name = "EnemyAI"
 	ai.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -83,6 +85,11 @@ func _start_game(diff: int) -> void:
 		ai_player.setup(world, GameData.PLAYER, 1)
 		Engine.time_scale = 6.0 if autotest else 3.0
 		print("AUTOTEST: partida iniciada")
+
+
+func _on_epoch_changed(t: int, e: int) -> void:
+	if t == GameData.PLAYER:
+		sfx.set_music_era(e)
 
 
 func _on_game_finished(victory: bool) -> void:

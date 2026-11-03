@@ -170,6 +170,7 @@ func _defend(delta: float) -> void:
 		cd_timer = cooldown
 		var tcls: String = attack_target.cls
 		world.spawn_projectile(self, attack_target, atk * GameData.damage_mult("building", tcls), false)
+		world.sound_at("rifle" if world.epoch(team) >= 4 else "bow", position)
 
 
 # ---------------------------------------------------------------- Dibujo

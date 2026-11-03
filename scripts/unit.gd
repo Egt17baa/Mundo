@@ -278,14 +278,9 @@ func _strike(e) -> void:
 	var dmg: float = atk * GameData.damage_mult(cls, tcls)
 	if attack_range > 40.0:
 		world.spawn_projectile(self, e, dmg, cls == "siege")
-		var snd := "bow"
-		if cls == "siege":
-			snd = "cannon" if epoch_tier >= 4 else "catapult"
-		elif epoch_tier >= 4:
-			snd = "cannon" if cls == "cavalry" or cls == "spear" else "shot"
-		world.sound_at(snd, position)
+		world.sound_at(Sfx.attack_sound(kind, cls, epoch_tier, true), position)
 	else:
-		world.sound_at("hit", position)
+		world.sound_at(Sfx.attack_sound(kind, cls, epoch_tier, false), position)
 		e.take_damage(dmg, self)
 
 

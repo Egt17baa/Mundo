@@ -84,7 +84,7 @@ func _process(delta: float) -> void:
 				var ename := GameData.epoch_name(int(td["epoch"]))
 				if t == GameData.PLAYER:
 					message.emit("¡Has entrado en la %s!" % ename)
-					sound("fanfare")
+					sound("fanfare%d" % int(td["epoch"]))
 				else:
 					message.emit("El enemigo ha avanzado a la %s" % ename)
 				for b in buildings:

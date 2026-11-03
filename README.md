@@ -47,7 +47,10 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 - **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
 - **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
   Las zonas exploradas quedan oscurecidas y en ellas no ves las tropas enemigas.
-- **Sonido y música** generados por código (sin archivos de audio). Se pueden desactivar desde la pausa.
+- **Sonido y música** generados por código (sin archivos de audio), **distintos en cada época**:
+  música tribal, de lira, de arpa, medieval, de clave, de banda militar, de tambores y horns, y electrónica;
+  armas que suenan según su época (garrote, bronce, acero, mosquete, fusil, ametralladora, tanque, misil...)
+  y una fanfarria propia al avanzar de época. Se pueden desactivar desde la pausa.
 - Personas animadas (caminan, trabajan y atacan) con ropa, armaduras y cascos que cambian con cada época.
 - Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
 
