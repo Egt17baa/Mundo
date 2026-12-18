@@ -145,7 +145,7 @@ func _start_game(diff: int) -> void:
 		ai_player.setup(world, GameData.PLAYER, 1)
 		Engine.time_scale = 6.0 if autotest else 3.0
 		print("AUTOTEST: partida iniciada")
-		if autotest:
+		if autotest and not OS.get_cmdline_user_args().has("--no-nav-test"):
 			_nav_test_setup()
 
 
