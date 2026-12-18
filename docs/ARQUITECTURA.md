@@ -1,61 +1,70 @@
-# Arquitectura técnica — Mundo de Imperios
+# Arquitectura técnica — Mundo de Imperios 3D
 
-Estado: propuesta inicial. Las mecánicas concretas del juego (recursos, unidades, mapa, victoria) están pendientes de definir con el usuario; esta arquitectura no las presupone.
+RTS en **Godot 4.3** (GDScript) para Android y PC. Todo se genera por código: no hay recursos de pago ni ficheros de modelos o de audio.
 
-## 1. Principios
-1. **Simulación separada de la presentación.** Toda la lógica del juego vive en un módulo Kotlin puro, testeable en JVM sin emulador.
-2. **Determinismo.** `estado + comando + semilla ⇒ nuevo estado`, siempre igual. Permite tests reproducibles, repeticiones, guardado compacto y, en el futuro, multijugador por intercambio de comandos.
-3. **Flujo de datos unidireccional (UDF).** La UI envía intenciones; el ViewModel las traduce a comandos; el motor devuelve un estado nuevo e inmutable; la UI lo pinta.
-4. **Módulos pequeños** para compilar rápido y mantener el contexto de cada tarea acotado (también reduce tokens).
+## 1. Principio: simulación en 2D, presentación en 3D
+Es el patrón clásico de los RTS: la lógica vive en un plano lógico 2D y la escena 3D solo la representa.
 
-## 2. Módulos
+- **Simulación (sin cambios de reglas):** `World`, `Unit`, `Building`, `ResourceNode`, `Projectile` y `Fog` siguen siendo nodos lógicos con `position: Vector2` en píxeles lógicos (mapa de 3200 × 3200). La IA, el combate, la economía y las búsquedas espaciales no cambian.
+- El `World` (Node2D) y sus hijos **no se dibujan**: `World.visible = false` y ninguna entidad tiene `_draw()`. Así no hay coste de dibujo 2D, pero `_process` sigue ejecutándose.
+- **Presentación 3D:** cada entidad lógica tiene una vista 3D (`EntityView3D`) bajo `View3D`. La vista lee el estado de la entidad en cada fotograma y nunca lo modifica.
 
-```
-:app                 Punto de entrada, navegación, inyección de dependencias (Hilt)
-:feature:map         Pantalla de mapa (Compose + Canvas)
-:feature:empire      Gestión del imperio (economía, edificios, investigación)
-:feature:menu        Menú, partidas guardadas, ajustes
-:core:ui             Tema, componentes Compose comunes
-:core:data           Persistencia (Room / DataStore), repositorios, serialización de partidas
-:core:engine         Simulación del juego — Kotlin/JVM puro
-```
+### Conversión de coordenadas (`scripts/coords.gd`, `class_name Coords`, solo `static`)
+- `const PX_PER_M := 16.0` → el mapa mide 200 × 200 m.
+- `to3(p: Vector2, y := 0.0) -> Vector3` = `Vector3(p.x / PX_PER_M, y, p.y / PX_PER_M)`.
+- `to2(v: Vector3) -> Vector2` = `Vector2(v.x, v.z) * PX_PER_M`.
+- `ground_height(p: Vector2) -> float`: altura del terreno en ese punto (determinista, a partir de un ruido con semilla fija). Lo usan las vistas y el raycast. El terreno es **casi llano en la zona jugable** (relieve suave de ±0,6 m), así la lógica no cambia. Las colinas y montañas altas van solo en un anillo decorativo fuera de `MAP_SIZE`.
 
-Dependencias permitidas (nada más):
+## 2. Escena
 
 ```
-:app → :feature:* , :core:*
-:feature:* → :core:ui, :core:data, :core:engine
-:core:data → :core:engine
-:core:ui → (nada interno)
-:core:engine → (nada; solo stdlib de Kotlin y kotlinx.serialization)
+Main (Node)                         main.gd: orquesta y lleva el modo autotest/captura
+├─ World (Node2D, invisible)        simulación
+├─ View3D (Node3D)                  presentación
+│  ├─ WorldEnvironment              cielo procedural, niebla de distancia, glow, tonemap filmic
+│  ├─ DirectionalLight3D            sol con sombras
+│  ├─ Terrain (MeshInstance3D)      malla en rejilla con colores por vértice + shader de niebla de guerra
+│  ├─ Water (MeshInstance3D)        agua animada fuera del área jugable
+│  ├─ Entities (Node3D)             una EntityView3D por entidad
+│  └─ RtsCamera (Node3D + Camera3D) cámara RTS
+├─ Controller (Node)                entrada (táctil y ratón)
+├─ Overlay (CanvasLayer, capa 1)    barras de vida, recuadro de selección y textos flotantes en espacio de pantalla
+├─ Hud (CanvasLayer, capa 10)       interfaz existente
+└─ Sfx (Node)
 ```
 
-Un `:feature` nunca depende de otro `:feature`.
+## 3. Cámara (`scripts/rts_camera.gd`, `class_name RtsCamera`)
+Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógicas, para que el código que la usa cambie poco:
+- `var focus: Vector2`: punto lógico al que mira. `var zoom: float` en [0,35, 2,2]; un valor mayor acerca la cámara, como antes. `var yaw: float`: giro.
+- Inclinación de 55° y distancia `lerp(140, 22, t)` m, con `t` según el zoom. El movimiento se suaviza.
+- `screen_to_world(screen: Vector2) -> Vector2`: lanza un rayo y lo corta con el terreno (plano y = 0 corregido con `ground_height`).
+- `world_to_screen(p: Vector2, y := 0.0) -> Vector2` y `is_on_screen(p) -> bool`.
+- `visible_world_rect() -> Rect2`: rectángulo que envuelve el trapecio de visión (para el minimapa y la selección en pantalla).
+- `clamp_to_map()`.
+- Gestos: arrastrar con un dedo desplaza, pellizcar hace zoom y girar con dos dedos cambia el `yaw`. En PC, la rueda hace zoom, Q/E giran y WASD o el botón central desplazan.
 
-## 3. `:core:engine`
-- Plugin `kotlin("jvm")`, no `com.android.library`. Prohibido `android.*`.
-- `GameState`: `data class` inmutable, serializable (kotlinx.serialization).
-- `Command`: `sealed interface` con todas las acciones del jugador y de la IA.
-- `GameEngine.apply(state, command): Result` y `GameEngine.tick(state): GameState`. Funciones puras.
-- Aleatoriedad solo mediante un PRNG con semilla guardado dentro de `GameState`.
-- Sin reloj del sistema: el tiempo del juego es el número de tick.
-- Colecciones cuyo orden afecta al resultado: `List` o `LinkedHashMap`/`sortedMap`, nunca iteración sobre `HashMap`/`HashSet`.
-- IA de rivales como `fun decide(state, playerId): List<Command>`, dentro del motor.
-- Tests: JUnit 5 + kotest assertions; tests de propiedad para invariantes (recursos ≥ 0, etc.) y un test de determinismo (misma semilla y comandos ⇒ mismo estado).
+## 4. Vistas (`scripts/view/`)
+- `entity_view_3d.gd` (`class_name EntityView3D`, extends Node3D): `bind(entity)`. En cada fotograma copia la posición, la orientación, la visibilidad (`entity.visible`, que la niebla ya gestiona) y el destello al recibir daño. Cuando la entidad deja de ser válida, hace una animación de muerte (se hunde y se desvanece en 1 s) y se libera.
+- `unit_model.gd`: modelo low-poly por `kind`, `epoch_tier` y equipo, hecho con primitivas (`CapsuleMesh`, `BoxMesh`, `CylinderMesh`, `SphereMesh` y `PrismMesh`). Materiales compartidos mediante la caché `Materials`. Animación procedural: andar, atacar y trabajar.
+- `building_model.gd`: modelo por tipo y época (piedra, estuco, ladrillo, hormigón), estado «en obras» con andamios y altura según `progress`, y bandera del equipo.
+- `resource_model.gd`: árboles con variantes, bayas, rocas, oro y granjas con surcos. Se encogen según la cantidad que queda.
+- `projectile_view.gd` y `fx_view.gd`: proyectiles por época y marcadores de orden como anillos en el suelo.
+- La selección es un anillo plano en el suelo. Las barras de vida se dibujan en `Overlay` proyectando con `world_to_screen`.
 
-## 4. Capa Android
-- Compose + Material 3. El mapa se dibuja con `Canvas`; nada de vistas XML.
-- ViewModel por pantalla: expone `StateFlow<UiState>`, recibe `onIntent(Intent)`.
-- El bucle de juego corre en un `GameSession` (ámbito de la partida) sobre `Dispatchers.Default`; la UI solo observa.
-- Guardado: se serializa `GameState` (o semilla + lista de comandos) en Room.
+## 5. Niebla de guerra en 3D
+`Fog` conserva su lógica (`explored` y `seen`) y su `ImageTexture`, pero deja de ser un `Sprite2D` y pasa a extender `Node`. El shader del terreno recibe esa textura como uniform: oscurece lo explorado y tapa lo no explorado. Las vistas enemigas siguen la visibilidad que ya calcula `Fog`.
 
-## 5. Herramientas
-- Gradle con version catalog (`gradle/libs.versions.toml`) y convention plugins en `build-logic/` para no repetir configuración.
-- Calidad: Android Lint, ktlint, detekt.
-- CI (GitHub Actions): `:core:engine:test` en cada push; `test lint assembleDebug` con SDK de Android.
+## 6. Interfaz y controles
+- `Hud` mantiene su estructura y solo cambia `Camera2D` por `RtsCamera`. El minimapa dibuja el área visible.
+- `PlayerController` usa `cam.screen_to_world()` y `cam.world_to_screen()`. La vista previa al colocar un edificio es un modelo 3D translúcido, verde o rojo. El recuadro de selección se dibuja en `Overlay`.
+- `Sfx`: el sonido posicional usa `cam.focus`.
 
-## 6. Pendiente de decidir (con el usuario)
-- Tipo de partida: por turnos o tiempo real con ticks.
-- Mapa: casillas cuadradas, hexagonales o regiones.
-- Recursos, unidades, tecnologías y condiciones de victoria.
-- Un jugador contra IA, o multijugador.
+## 7. Rendimiento (móvil)
+- Renderizador `gl_compatibility`, que funciona en todos los Android y en la integración continua con xvfb.
+- Mallas y materiales cacheados, sombras solo del sol, `MultiMesh` para la vegetación y sin luces por unidad.
+- Objetivo: 60 FPS con 150 unidades en un móvil de gama media.
+
+## 8. Verificación
+- `godot --headless --editor --quit`: importa y comprueba la sintaxis.
+- `godot --headless -- --autotest`: partida IA contra IA acelerada. Tiene que acabar con `AUTOTEST OK` y sin `SCRIPT ERROR` ni `Invalid ...`. Las vistas 3D también se crean en headless, así que también se prueban.
+- `xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/ruta/captura.png`: genera capturas para revisarlas visualmente.

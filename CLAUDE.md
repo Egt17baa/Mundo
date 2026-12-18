@@ -1,6 +1,8 @@
 # Mundo de Imperios — instrucciones para Claude
 
-Juego de estrategia de imperios para Android (Kotlin, Jetpack Compose). Arquitectura técnica: `docs/ARQUITECTURA.md`.
+RTS en 3D hecho con Godot 4.3 (GDScript) para Android y PC. Arquitectura: `docs/ARQUITECTURA.md`. Contenido y controles: `README.md`. Balance: `scripts/data.gd`.
+
+El usuario ha delegado el diseño del juego: decide tú las mecánicas nuevas, con coherencia con lo que ya hay. Prioridades: 3D bonito, buena jugabilidad en el móvil y cero errores.
 
 ## Equipo de agentes
 
@@ -20,7 +22,6 @@ La sesión principal es el **director**: Opus 5.5, esfuerzo `high` (fijado en `.
 - Nunca leas logs completos de Gradle en la sesión principal: usa `verificador`.
 - No vuelvas a leer ficheros que ya están en contexto ni re-derives decisiones ya tomadas en este documento.
 - `revisor` solo al cerrar un bloque de trabajo, no tras cada edición.
-- Las decisiones de diseño del juego que no estén en `docs/` se preguntan al usuario; no se inventan.
 
 ### Flujo por funcionalidad
 1. Director: especifica (y actualiza `docs/` si cambia la arquitectura).
@@ -32,16 +33,17 @@ La sesión principal es el **director**: Opus 5.5, esfuerzo `high` (fijado en `.
 ## Comandos
 
 ```bash
-./gradlew :core:engine:test          # lógica del juego, JVM puro (funciona sin SDK de Android)
-./gradlew test                       # todos los tests unitarios (requiere SDK de Android)
-./gradlew lint ktlintCheck detekt    # calidad (requiere SDK de Android)
-./gradlew assembleDebug              # APK (requiere SDK de Android)
+godot --headless --editor --quit > /tmp/import.log 2>&1        # importar y comprobar la sintaxis
+timeout 600 godot --headless -- --autotest > /tmp/auto.log 2>&1  # partida IA contra IA (unos 4 min)
+grep -E "SCRIPT ERROR|Parse Error|Failed to load|Invalid (call|get|set)" /tmp/*.log; grep "AUTOTEST OK" /tmp/auto.log
+xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/tmp/shot.png   # capturas
 ```
 
-En la nube no hay SDK de Android: allí solo es verificable `:core:engine`. Dilo explícitamente al informar; no des por pasado lo que no se ejecutó.
+En la nube, Godot no viene instalado: descarga `Godot_v4.3-stable_linux.x86_64.zip` de las releases de GitHub de godotengine en `$HOME/godot` y enlázalo en `/usr/local/bin/godot`. Revisa las capturas (Read sobre el PNG) tras cada cambio visual.
 
 ## Reglas de código
-- Kotlin, idioma del código en inglés; documentación y mensajes al usuario en español.
-- `:core:engine` es Kotlin puro y determinista (ver ARQUITECTURA.md §3). Todo lo nuevo ahí lleva test.
-- Sin secretos en el repo (`local.properties`, `google-services.json`, keystores están en `.gitignore`).
+- GDScript tipado cuando sea posible; los comentarios, los textos del juego y la documentación, en español (como el código existente).
+- La simulación (`world`, `unit`, `building`, `ai`, `data`) no depende de la presentación (`scripts/view/`, cámara, HUD). La vista lee el estado y nunca lo modifica.
+- Todo lo nuevo debe funcionar en el autotest headless. Mantén `README.md` al día cuando cambie el contenido o los controles.
+- `android/debug.keystore` es una clave de depuración intencionada (ver README); no añadas claves reales.
 - No desactivar ni saltar tests para obtener verde.

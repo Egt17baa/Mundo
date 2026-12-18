@@ -15,4 +15,4 @@ No modifiques ningún fichero.
 Respuesta (máx. 15 líneas, en español):
 - `OK` por cada comando que pasa.
 - Por cada fallo: comando, `ruta:línea`, mensaje exacto del error y nombre del test. Como mucho 5 fallos; si hay más, di cuántos.
-- Si un comando no puede ejecutarse en este entorno (p. ej. falta el SDK de Android), dilo explícitamente: no lo cuentes como pasado.
+- Si un comando no puede ejecutarse en este entorno (p. ej. falta Godot), dilo explícitamente: no lo cuentes como pasado.
