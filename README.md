@@ -75,7 +75,11 @@ mejor descubrirlo jugando.
   música tribal, de lira, de arpa, medieval, de clave, de banda militar, de tambores y horns, y electrónica;
   armas que suenan según su época (garrote, bronce, acero, mosquete, fusil, ametralladora, tanque, misil...)
   y una fanfarria propia al avanzar de época. Se pueden desactivar desde la pausa.
-- Personas animadas (caminan, trabajan y atacan) con ropa, armaduras y cascos que cambian con cada época.
+- Personas realistas (MakeHuman, CC0) animadas: caminan, trabajan y atacan, con ropa por época teñida del color de su
+  equipo, aldeanos y aldeanas, y cascos y armas que cambian con cada época. De noche llevan un contorno de luz suave
+  para que se lean sobre el terreno.
+- Los árboles son sólidos: las tropas los rodean (cálculo de rutas por rejilla) y pasan por los huecos del bosque.
+- La historia se narra en voz alta (voz de Ilen generada con ElevenLabs; si falta un audio, voz del sistema).
 - Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
 - **Gráficos realistas**: texturas PBR CC0 (Poly Haven, ver `assets/CREDITOS.md`) en terreno, edificios y unidades,
   cielo HDRI, agua con olas y espuma, sombras suaves, **ciclo de día y noche** de 10 minutos (con farolas y antorchas

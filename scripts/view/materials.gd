@@ -172,7 +172,8 @@ static func flash() -> StandardMaterial3D:
 	if _cache.has(key):
 		return _cache[key]
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1, 1, 1, 0.5)
+	# Destello tenue: en una refriega hay muchos golpes a la vez y uno fuerte convertía a las tropas en siluetas blancas.
+	m.albedo_color = Color(1, 1, 1, 0.22)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cache[key] = m

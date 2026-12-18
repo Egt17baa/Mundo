@@ -178,6 +178,15 @@ func _make_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.05
 	env.adjustment_contrast = 1.08
+	# Gradación de color "de cine": sombras algo frías y luces cálidas, como los juegos actuales. Una textura 1D de 256 px:
+	# coste casi nulo, también en el móvil.
+	var grade := Gradient.new()
+	grade.offsets = PackedFloat32Array([0.0, 0.25, 0.6, 1.0])
+	grade.colors = PackedColorArray([Color(0.0, 0.015, 0.03), Color(0.22, 0.25, 0.28), Color(0.62, 0.61, 0.58), Color(1.0, 0.98, 0.93)])
+	var grade_tex := GradientTexture1D.new()
+	grade_tex.gradient = grade
+	grade_tex.width = 256
+	env.adjustment_color_correction = grade_tex
 	env.glow_enabled = true
 	env.glow_intensity = 0.35
 	env.glow_bloom = 0.05

@@ -597,6 +597,11 @@ static func weapon_mesh(u) -> ArrayMesh:
 	return MeshUtil.cached("uwp:%s:%d" % [u.kind, u.team], func(st: SurfaceTool): _weapon_right(st, u))
 
 
+## Objeto de la mano izquierda (el arco del arquero), con el origen en la mano del esquema antiguo; lo usa CharacterLibrary.
+static func item_left_mesh(u) -> ArrayMesh:
+	return MeshUtil.cached("uil:%s:%d" % [u.kind, u.team], func(st: SurfaceTool): _item_left(st, u))
+
+
 static func _weapon_right(st: SurfaceTool, u) -> void:
 	var h := HAND
 	var team := tc(u)

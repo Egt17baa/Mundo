@@ -44,7 +44,7 @@ func apply_campaign(p: Dictionary) -> void:
 func send_all() -> void:
 	var army: Array = []
 	for u in world.team_units(team):
-		if not u.is_villager() and not u.is_religious():
+		if not u.is_villager() and not u.is_religious() and not u.ai_ignore:
 			army.append(u)
 	_send_wave(army, true)
 
@@ -68,6 +68,8 @@ func _think() -> void:
 	var army: Array = []
 	var religious := 0
 	for u in world.team_units(team):
+		if u.ai_ignore:
+			continue
 		if u.is_villager():
 			villagers.append(u)
 		else:

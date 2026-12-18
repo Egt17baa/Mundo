@@ -37,6 +37,28 @@ var auto_convert := false
 var heal_timer := 0.0
 var heal_fx_pos := Vector2.ZERO
 var heal_fx_t := 0.0
+# Rutas (ver pathfinder.gd)
+var nav_path := PackedVector2Array()
+var nav_i := 0
+var nav_dest := Vector2.ZERO
+var nav_pending := false
+var nav_req_id := 0
+var nav_timer := 0.0
+var nav_force := false
+var nav_stuck_t := 0.0
+var nav_stuck_ref := Vector2.ZERO
+var nav_last_t := -10.0
+## Hasta este instante de juego ignora los troncos (salir de un bosque donde se ha atascado).
+var nav_ghost_until := -1.0
+var nav_ghost_pos := Vector2.ZERO
+## Destino (celda de 32 px) sin ruta posible: no se vuelve a pedir hasta nav_fail_until.
+var nav_fail_cell := Vector2i(-9999, -9999)
+var nav_fail_until := -1.0
+## Seguro de llegada: la unidad cerca del destino sin avanzar da la orden por cumplida.
+var near_t := 0.0
+var near_ref := Vector2.ZERO
+## La IA ignora esta unidad (pruebas dirigidas del autotest).
+var ai_ignore := false
 
 
 func setup(w, t: int, k: String) -> void:
@@ -76,8 +98,10 @@ func is_religious() -> bool:
 # ---------------------------------------------------------------- Órdenes
 
 func order_move(p: Vector2, aggressive: bool = false) -> void:
+	_nav_clear()
 	state = State.MOVE
-	move_target = p
+	move_target = world.reachable_point(p, radius)
+	near_t = 0.0
 	target = null
 	attack_move = aggressive
 
@@ -91,6 +115,7 @@ func order_attack(e) -> void:
 		var dir := away.normalized() if away.length() > 0.01 else Vector2.RIGHT
 		order_move(e.position + dir * (float(e.radius) + radius + 10.0))
 		return
+	_nav_clear()
 	convert_progress = 0.0
 	state = State.ATTACK
 	target = e
@@ -105,6 +130,7 @@ func order_gather(r) -> void:
 		return
 	if carry > 0.0 and carry_type != r.res_type:
 		carry = 0.0
+	_nav_clear()
 	gather_type = r.res_type
 	target = r
 	last_res_pos = r.position
@@ -117,11 +143,13 @@ func order_build(b) -> void:
 	if not is_villager():
 		order_move(b.position)
 		return
+	_nav_clear()
 	target = b
 	state = State.BUILD
 
 
 func stop() -> void:
+	_nav_clear()
 	state = State.IDLE
 	target = null
 	attack_move = false
@@ -199,6 +227,18 @@ func _do_move(delta: float) -> void:
 		return
 	if _step_to(move_target, delta, 6.0):
 		state = State.IDLE
+		return
+	# Seguro: junto al destino (empujada por un tronco o un edificio) y sin avanzar ~1 s -> orden cumplida
+	if position.distance_to(move_target) < radius + World.TRUNK_R + 10.0:
+		if near_t <= 0.0:
+			near_ref = position
+		near_t += delta
+		if near_t >= 1.0:
+			if position.distance_to(near_ref) < 8.0:
+				state = State.IDLE
+			near_t = 0.0
+	else:
+		near_t = 0.0
 
 
 func _do_attack(delta: float) -> void:
@@ -367,16 +407,140 @@ func _in_reach(e, r: float) -> bool:
 
 
 ## Avanza hacia dest. Devuelve true al llegar (dentro de tolerance).
+## Si hay obstáculos de por medio, sigue los puntos de una ruta (ver _nav_goal).
 func _step_to(dest: Vector2, delta: float, tolerance: float, ignore = null) -> bool:
 	var to := dest - position
 	var d := to.length()
 	if d <= tolerance + 0.5:
 		return true
-	var dir := to / d
-	dir = world.avoid_buildings(self, dir, ignore)
-	position += dir * minf(speed * delta, d - tolerance)
+	var goal := dest
+	if world.nav != null:
+		goal = _nav_goal(dest, d, tolerance, ignore, delta)
+	var total := minf(speed * delta, d - tolerance) if goal == dest else minf(speed * delta, goal.distance_to(position))
+	# Subpasos de como mucho 6 px (un frame lento no atraviesa un tronco)
+	var n := clampi(int(ceil(total / 6.0)), 1, 12)
+	var sub := total / float(n)
+	for i in n:
+		var gto := goal - position
+		var gd := gto.length()
+		if gd < 0.01:
+			break
+		var dir := gto / gd
+		var sk := _tree_skip()
+		dir = world.avoid_buildings(self, dir, ignore, Vector2(sk.x, sk.y), sk.z)
+		position += dir * minf(sub, gd)
+		if n > 1:
+			position = world.push_out_of_trees(position, radius, Vector2(sk.x, sk.y), sk.z)
 	position = world.clamp_pos(position)
 	return false
+
+
+# ---------------------------------------------------------------- Rutas
+
+func _nav() -> Pathfinder:
+	return world.nav if radius <= Pathfinder.BIG_RADIUS else world.nav_big
+
+
+func _nav_clear() -> void:
+	nav_path = PackedVector2Array()
+	nav_i = 0
+	nav_pending = false
+	nav_req_id += 1
+	nav_force = false
+	nav_timer = 0.0
+
+
+## Devuelve el punto al que apuntar: dest si el camino está despejado, o el siguiente punto de la ruta.
+func _nav_goal(dest: Vector2, d: float, tolerance: float, ignore, delta: float) -> Vector2:
+	var nav: Pathfinder = _nav()
+	var now: float = world.elapsed
+	nav_timer -= delta
+	# Atasco: casi sin avanzar durante ~1,5 s -> recalcular
+	if now - nav_last_t > 0.4:
+		nav_stuck_t = 0.0
+		nav_stuck_ref = position
+	nav_last_t = now
+	nav_stuck_t += delta
+	if nav_stuck_t >= 1.5:
+		if position.distance_to(nav_stuck_ref) < speed * 0.4 and d > tolerance + 30.0:
+			nav_force = true
+			# Solo si el bloqueo es un tronco con el que está en contacto hacia donde va: ese tronco, 0,5 s
+			var gp := nav_path[nav_i] if nav_i < nav_path.size() else dest
+			var tp: Vector2 = world.tree_in_contact(position, radius, (gp - position).normalized())
+			if tp.x < INF:
+				nav_ghost_pos = tp
+				nav_ghost_until = now + 0.5
+		nav_stuck_t = 0.0
+		nav_stuck_ref = position
+	var has_path := nav_i < nav_path.size()
+	if has_path and dest.distance_to(nav_dest) > 160.0:
+		_nav_clear()
+		has_path = false
+	if d > 48.0 and not nav_pending and (nav_timer <= 0.0 or nav_force):
+		var drift := has_path and dest.distance_to(nav_dest) > 32.0
+		var need := nav_force or drift
+		if not need and not has_path:
+			nav_timer = 0.25 + randf() * 0.1
+			var skip := maxf(50.0, tolerance + 30.0)
+			if ignore != null and is_instance_valid(ignore):
+				skip = maxf(skip, float(ignore.radius) + 36.0)
+			need = not nav.line_clear(position, dest, skip)
+		var fcell := Vector2i(int(dest.x / 32.0), int(dest.y / 32.0))
+		if need and fcell == nav_fail_cell and now < nav_fail_until:
+			need = false
+			nav_force = false
+		if need:
+			nav_force = false
+			nav_pending = true
+			nav_req_id += 1
+			nav_timer = 0.5
+			nav.request(self, nav_req_id, position, dest)
+	if has_path:
+		var wp := nav_path[nav_i]
+		while position.distance_to(wp) < 12.0:
+			nav_i += 1
+			if nav_i >= nav_path.size():
+				nav_path = PackedVector2Array()
+				nav_i = 0
+				nav_timer = 2.0   # sin nuevas rutas un rato: el último tramo es directo
+				return dest
+			wp = nav_path[nav_i]
+		return wp
+	return dest
+
+
+## Respuesta del pathfinder (path vacío = sin ruta: se va recto).
+func nav_receive(id: int, dest: Vector2, path: PackedVector2Array) -> void:
+	if id != nav_req_id:
+		return
+	nav_pending = false
+	if path.is_empty():
+		nav_timer = 1.5
+		nav_fail_cell = Vector2i(int(dest.x / 32.0), int(dest.y / 32.0))
+		nav_fail_until = world.elapsed + 5.0
+		return
+	nav_path = path
+	nav_i = 0
+	nav_dest = dest
+	nav_timer = 0.5
+	# Salta los primeros puntos si ya se ven desde aquí
+	var nav: Pathfinder = _nav()
+	var look := mini(nav_path.size() - 1, 6)
+	while look > 0:
+		if nav.seg_free(position, nav_path[look]):
+			nav_i = look
+			break
+		look -= 1
+
+
+## Zona sin colisión con troncos: el leñador (de ida o vuelta) puede acercarse a su árbol entre los vecinos.
+## Devuelve (x, y, radio); radio 0 = sin excepción.
+func _tree_skip() -> Vector3:
+	if world.elapsed < nav_ghost_until:
+		return Vector3(nav_ghost_pos.x, nav_ghost_pos.y, 6.0)
+	if gather_type == "wood" and target != null and is_instance_valid(target) and target is ResourceNode and not target.dead:
+		return Vector3(target.position.x, target.position.y, 40.0)
+	return Vector3.ZERO
 
 
 func _separate(delta: float) -> void:
@@ -394,6 +558,9 @@ func _separate(delta: float) -> void:
 			var d := sqrt(d2)
 			push += diff / d * (min_d - d) * 0.5
 	position += push * minf(1.0, delta * 10.0)
+	# Troncos: se empuja fuera (los edificios, a continuación, tienen la última palabra)
+	var sk := _tree_skip()
+	position = world.push_out_of_trees(position, radius, Vector2(sk.x, sk.y), sk.z)
 	for b in world.buildings:
 		var diff2: Vector2 = position - b.position
 		var md: float = b.radius + radius
