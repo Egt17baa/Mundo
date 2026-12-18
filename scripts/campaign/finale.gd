@@ -108,6 +108,9 @@ var _marks := {}
 var _lines: Array = []
 var _credits: Array = []
 var _bm_script
+var narrator: Narrator
+var _spoken_line := -1
+var _spoken_v2 := false
 
 
 func setup(v, w, s, hide: Array, cs, base: String = "") -> void:
@@ -122,6 +125,9 @@ func setup(v, w, s, hide: Array, cs, base: String = "") -> void:
 	_bm_script = load("res://scripts/view/building_model.gd")
 	_lines = chapters_script.FINALE_LINES
 	_credits = chapters_script.CREDITS
+	narrator = Narrator.new()
+	narrator.name = "Narrator"
+	add_child(narrator)
 
 
 ## Arranca la cinemática. Hay que llamarla con la partida ya en marcha (hay un árbol, edificios, etc.).
@@ -706,6 +712,8 @@ func _finish() -> void:
 		return
 	done = true
 	running = false
+	if narrator != null:
+		narrator.stop()
 	sfx.loop_stop("f_pad_major", 0.3)
 	sfx.loop_stop("f_pad_minor", 0.3)
 	sfx.loop_stop("f_note", 0.8)
@@ -1220,6 +1228,9 @@ func _update_overlay() -> void:
 		var idx := int((t - T_TEXT) / LINE_T)
 		var lt := (t - T_TEXT) - float(idx) * LINE_T
 		var line: String = _lines[idx]
+		if idx != _spoken_line:
+			_spoken_line = idx
+			narrator.speak("final_%d" % idx, line, 1.15)
 		var chars := int(lt * 26.0)
 		txt = line.substr(0, mini(chars, line.length()))
 		alpha = 1.0 - _sm((lt - (LINE_T - 0.6)) / 0.6)
@@ -1235,6 +1246,9 @@ func _update_overlay() -> void:
 		title_label.text = chapters_script.V2_TITLE
 		title_label.modulate.a = _sm((t - T_V2) / 1.1) * (1.0 - _sm((t - (T_CREDITS - 1.0)) / 0.9))
 		tag_label.text = chapters_script.V2_TAGLINE
+		if not _spoken_v2 and t >= T_V2 + 1.6:
+			_spoken_v2 = true
+			narrator.speak("v2_tagline", String(chapters_script.V2_TAGLINE), 1.0)
 		tag_label.modulate.a = _sm((t - T_V2 - 1.6) / 1.2) * (1.0 - _sm((t - (T_CREDITS - 1.0)) / 0.9))
 	else:
 		tag_label.text = ""

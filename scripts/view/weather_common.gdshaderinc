@@ -7,7 +7,8 @@ global uniform float g_wet;
 global uniform float g_cloud;
 global uniform vec2 g_wind;
 global uniform float g_night;
-global uniform vec4 g_fog;   // rgb = color de la niebla del entorno (lineal), a = densidad
+global uniform vec4 g_fog;         // rgb = color de la neblina (lineal), a = cantidad máxima (0-1)
+global uniform vec2 g_fog_range;   // x = distancia a la que empieza, y = distancia a la que alcanza el máximo (m)
 
 float wx_hash(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -37,7 +38,9 @@ vec3 wx_wind(vec3 wp, float h, float t) {
 	return vec3(g_wind.x, 0.0, g_wind.y) * k * h;
 }
 
-// Niebla atmosférica a mano (los shaders con `fog_disabled`, como el terreno, no usan la del entorno): fracción de niebla.
+// Neblina de distancia (a mano en todos los shaders de la escena; el entorno no usa niebla): fracción de niebla.
+// Empieza más allá de la zona jugable (`Atmosphere` coloca `g_fog_range` según la distancia de la cámara), así que
+// el mapa nunca se ve lechoso: solo el anillo exterior y el horizonte.
 float wx_fog_amount(float dist) {
-	return clamp(1.0 - exp(-g_fog.a * dist), 0.0, 0.92);
+	return g_fog.a * smoothstep(g_fog_range.x, g_fog_range.y, dist);
 }

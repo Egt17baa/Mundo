@@ -166,6 +166,7 @@ static func _emitter(parent: Node, pos: Vector3, amount: int, life: float, ramp:
 	p.mesh = _quad(additive)
 	p.amount = maxi(1, int(round(float(amount) * particle_mult)))
 	p.lifetime = life
+	p.fixed_fps = 30   # la simulación de partículas a 30 Hz basta y ahorra CPU
 	p.local_coords = false
 	p.color_ramp = _ramp(ramp)
 	p.scale_amount_curve = _curve(curve)

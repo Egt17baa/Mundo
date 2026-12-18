@@ -14,6 +14,8 @@ extends Node
 const DAY_SECONDS := 600.0
 const REF_HORIZON := Color(0.78, 0.84, 0.9)
 const MAX_LAMPS := 12
+const LAMPS_BY_QUALITY: Array = [2, 4, 12]
+const RAIN_BY_QUALITY: Array = [150, 350, 700]
 
 const WEATHER := {
 	"clear": {"cloud": 0.15, "rain": 0.0, "mist": 0.0, "wind": Vector2(0.7, 0.3)},
@@ -69,6 +71,7 @@ var _lamp_t := 0.0
 var _rng := RandomNumberGenerator.new()
 var _sun_dir := Vector3.UP
 var _last_g := {}
+var _last_cam_pos := Vector3(1e9, 0, 0)
 
 
 func setup(v) -> void:
@@ -143,7 +146,7 @@ func set_quality(q: int) -> void:
 	quality = q
 	_make_lamps()
 	if rain_fx != null:
-		rain_fx.amount = [500, 1000, 1800][q]
+		rain_fx.amount = RAIN_BY_QUALITY[q]
 
 
 # ---------------------------------------------------------------- Construcción
@@ -173,18 +176,19 @@ func _make_rain() -> void:
 	rain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rain_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rain_mat.vertex_color_use_as_albedo = true
-	rain_mat.albedo_color = Color(0.78, 0.84, 0.95, 0.55)
+	rain_mat.albedo_color = Color(0.78, 0.84, 0.95, 0.3)
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.02, 0.8, 0.02)
+	bm.size = Vector3(0.02, 0.9, 0.02)   # gotas finas
 	bm.material = rain_mat
 	rain_fx = CPUParticles3D.new()
 	rain_fx.name = "Lluvia"
 	rain_fx.mesh = bm
-	rain_fx.amount = [500, 1000, 1800][quality]
+	rain_fx.amount = RAIN_BY_QUALITY[quality]
 	rain_fx.lifetime = 0.9
 	rain_fx.local_coords = false
 	rain_fx.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	rain_fx.emission_box_extents = Vector3(34.0, 0.5, 34.0)
+	rain_fx.emission_box_extents = Vector3(40.0, 0.5, 40.0)
+	rain_fx.fixed_fps = 30
 	rain_fx.direction = Vector3(0.12, -1.0, 0.05)
 	rain_fx.spread = 2.0
 	rain_fx.initial_velocity_min = 34.0
@@ -199,7 +203,7 @@ func _make_rain() -> void:
 
 
 func _make_lamps() -> void:
-	var n: int = [4, 8, MAX_LAMPS][quality]
+	var n: int = LAMPS_BY_QUALITY[quality]
 	while _lamps.size() > n:
 		_lamps.pop_back().queue_free()
 	while _lamps.size() < n:
@@ -234,7 +238,7 @@ func _process(delta: float) -> void:
 	wet = move_toward(wet, 1.0 if rain > 0.3 else 0.0, delta * (0.08 if rain > 0.3 else 0.012))
 	_env_t -= delta
 	if _env_t <= 0.0:
-		_env_t = 0.2 if not frozen or rain > 0.0 or cloud > 0.0 else 0.5
+		_env_t = (0.25 if quality < 2 else 0.2) if not frozen or rain > 0.0 or cloud > 0.0 else 0.5   # <= 5 Hz
 		apply_time(false)
 	_follow_camera()
 	_update_lamps(delta)
@@ -323,7 +327,6 @@ func apply_time(force: bool) -> void:
 			_wrote_sun_color = sun.light_color
 			_wrote_sun_energy = sun.light_energy
 			sun.shadow_enabled = energy > 0.02
-	var base_fog := 0.0011 + mist * 0.0055 + rain * 0.003 + cloud * 0.0004
 	if write_env:
 		sky_mat.sky_top_color = top.lerp(Color(0.5, 0.52, 0.56) * top.get_luminance() * 2.5, overcast * 0.55)
 		sky_mat.sky_horizon_color = hor.lerp(Color(0.62, 0.64, 0.67) * maxf(hor.get_luminance(), 0.04) * 1.3, overcast * 0.6)
@@ -333,9 +336,9 @@ func apply_time(force: bool) -> void:
 		env.ambient_light_energy = amb_e * (1.0 + 0.25 * overcast) * (0.8 if GraphicsSettings.is_compat() else 1.0)
 		env.tonemap_exposure = expo * (0.85 if GraphicsSettings.is_compat() else 1.0)
 		env.fog_light_color = fogc.lerp(Color(0.72, 0.74, 0.76) * maxf(fogc.get_luminance() * 1.4, 0.05), clampf(mist * 0.7 + rain * 0.5, 0.0, 1.0))
-		env.fog_density = base_fog
+		env.fog_density = 0.0   # la neblina la pintan los shaders (g_fog); el entorno no aplica niebla propia
 		if env.volumetric_fog_enabled:
-			env.volumetric_fog_density = 0.0035 + mist * 0.03 + rain * 0.006
+			env.volumetric_fog_density = 0.0010 + mist * 0.0012 + rain * 0.0005
 			env.volumetric_fog_albedo = env.fog_light_color
 	# La cinemática final cambia el fondo a un color liso (estrellas propias): entonces la cúpula se oculta.
 	dome.visible = env.background_mode == Environment.BG_SKY
@@ -359,7 +362,13 @@ func apply_time(force: bool) -> void:
 	_set_global("g_wind", wind)
 	_set_global("g_night", clampf(night, 0.0, 1.0))
 	var fl := env.fog_light_color.srgb_to_linear()
-	_set_global("g_fog", Vector4(fl.r, fl.g, fl.b, env.fog_density))
+	# Neblina: solo más allá de la zona jugable. Empieza 110 m por detrás del punto que mira la cámara, así que el
+	# mapa se ve nítido con cualquier clima; la bruma, la lluvia y la niebla matinal solo espesan el anillo exterior
+	# y el horizonte (más cuanto peor el tiempo).
+	var fog_max := clampf(0.3 + cloud * 0.1 + rain * 0.15 + mist * 0.35, 0.0, 0.85)
+	var fog_start := _camera_focus_dist() + 110.0
+	_set_global("g_fog", Vector4(fl.r, fl.g, fl.b, fog_max))
+	_set_global("g_fog_range", Vector2(fog_start, fog_start + 420.0))
 	if view.has_method("on_atmosphere"):
 		view.on_atmosphere(top, hor, e, overcast)
 	# Lluvia visible o no.
@@ -367,7 +376,7 @@ func apply_time(force: bool) -> void:
 		var on := rain > 0.06
 		if rain_fx.emitting != on:
 			rain_fx.emitting = on
-		rain_mat.albedo_color = Color(0.78, 0.84, 0.95, 0.5 * clampf(rain * 1.4, 0.0, 1.0))
+		rain_mat.albedo_color = Color(0.78, 0.84, 0.95, 0.3 * clampf(rain * 1.4, 0.0, 1.0))
 
 
 func _sun_color(e: float) -> Color:
@@ -385,11 +394,23 @@ func _set_global(n: String, v: Variant) -> void:
 	RenderingServer.global_shader_parameter_set(n, v)
 
 
+## Distancia (m) de la cámara al punto del suelo que mira.
+func _camera_focus_dist() -> float:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return 105.0
+	var f := -cam.global_transform.basis.z
+	return clampf(cam.global_position.y / maxf(-f.y, 0.25), 20.0, 260.0)
+
+
 func _follow_camera() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
 	var p := cam.global_position
+	if p.is_equal_approx(_last_cam_pos):
+		return   # cámara quieta: nada que mover
+	_last_cam_pos = p
 	dome.global_position = p
 	if rain_fx != null and rain_fx.emitting:
 		var f := -cam.global_transform.basis.z
@@ -404,7 +425,7 @@ func _update_lamps(delta: float) -> void:
 	_lamp_t -= delta
 	if _lamp_t > 0.0:
 		return
-	_lamp_t = 0.35
+	_lamp_t = 0.5
 	if night < 0.12 or _lamps.is_empty():
 		for l in _lamps:
 			l.visible = false

@@ -5,6 +5,8 @@ extends Node3D
 ## y nunca lo modifica. Cuando la entidad desaparece, se hunde durante 1 s y se libera.
 
 const DEATH_TIME := 1.0
+## Escala visual de las unidades (solo la vista: la simulación no cambia). Las hace legibles a la distancia RTS.
+const UNIT_VIS_SCALE := 1.35
 
 var entity
 var model: Node3D
@@ -26,14 +28,19 @@ var _flash_on := false
 var _flash_meshes: Array = []
 var _ring: MeshInstance3D
 var _ring_r := 1.0
+var _disc: MeshInstance3D
+var _disc_sel := false
+var _disc_team := -1
+var _last_p := Vector2(-1e9, -1e9)
 
 static var _ring_mesh: TorusMesh
+static var _disc_mesh: QuadMesh
 
 
 ## Altura aproximada (m) de la parte superior de una entidad lógica; la usa el overlay de barras de vida.
 static func top_height(e) -> float:
 	if e is Unit:
-		return UnitModel.height_of(e)
+		return UnitModel.height_of(e) * UNIT_VIS_SCALE
 	if e is Building:
 		return BuildingModel.height_of(e.kind)
 	if e is ResourceNode:
@@ -43,6 +50,7 @@ static func top_height(e) -> float:
 
 static func release() -> void:
 	_ring_mesh = null
+	_disc_mesh = null
 
 
 func bind(e) -> void:
@@ -52,6 +60,8 @@ func bind(e) -> void:
 	is_building = e is Building
 	is_resource = e is ResourceNode
 	_prev2 = e.position
+	if is_unit:
+		scale = Vector3.ONE * UNIT_VIS_SCALE
 	_build_model()
 	_sync_transform(0.0, true)
 	if is_resource:
@@ -78,6 +88,8 @@ func _build_model() -> void:
 	else:
 		model = ResourceModel.build(e)
 	add_child(model)
+	if is_unit:
+		_update_disc()
 
 
 func _valid() -> bool:
@@ -130,9 +142,10 @@ func poll() -> void:
 
 func _sync_transform(delta: float, first: bool) -> void:
 	var p: Vector2 = entity.position
-	var y := Coords.ground_height(p)
-	position = Coords.to3(p, y)
-	_last_pos = position
+	if first or p != _last_p:
+		_last_p = p
+		position = Coords.to3(p, Coords.ground_height(p))   # el relieve es estático: solo se recalcula al moverse
+		_last_pos = position
 	if is_unit:
 		var e = entity
 		var mv: Vector2 = p - _prev2
@@ -158,6 +171,39 @@ func _update_selection(sel: bool) -> void:
 		_make_ring()
 	if _ring != null:
 		_ring.visible = sel
+	if _disc != null and sel != _disc_sel:
+		_disc_sel = sel
+		_disc.material_override = Materials.team_disc(_disc_team, sel)
+
+
+## Disco del equipo en el suelo bajo las unidades que no son aldeanos (malla compartida; un material por equipo).
+func _update_disc() -> void:
+	if entity.cls == "villager":
+		return
+	if _disc == null:
+		if _disc_mesh == null:
+			_disc_mesh = QuadMesh.new()
+			_disc_mesh.orientation = PlaneMesh.FACE_Y
+			_disc_mesh.size = Vector2(2.0, 2.0)
+		_disc = MeshInstance3D.new()
+		_disc.mesh = _disc_mesh
+		_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var r := _unit_radius() * 0.9
+		_disc.scale = Vector3(r, 1.0, r)
+		_disc.position = Vector3(0, 0.07, 0)
+		add_child(_disc)
+	_disc_team = entity.team
+	_disc.material_override = Materials.team_disc(_disc_team, _disc_sel)
+
+
+## Radio (m, sin la escala visual) del anillo de selección y del disco de una unidad.
+func _unit_radius() -> float:
+	var f := 0.75
+	if entity.cls == "cavalry":
+		f = 1.5 if entity.epoch_tier >= 6 else 0.9
+	elif entity.cls == "siege":
+		f = 0.9
+	return UnitModel.scale_of(entity) * f + 0.25
 
 
 func _make_ring() -> void:
@@ -176,16 +222,7 @@ func _make_ring() -> void:
 	elif entity.team != GameData.PLAYER:
 		col = Color(1.0, 0.4, 0.3)
 	_ring.material_override = Materials.unlit(col)
-	var r: float = entity.radius / Coords.PX_PER_M
-	if is_unit:
-		var f := 0.75
-		if entity.cls == "cavalry":
-			f = 1.5 if entity.epoch_tier >= 6 else 0.9
-		elif entity.cls == "siege":
-			f = 0.9
-		r = UnitModel.scale_of(entity) * f + 0.25
-	else:
-		r += 0.5
+	var r: float = _unit_radius() if is_unit else entity.radius / Coords.PX_PER_M + 0.5
 	_ring.scale = Vector3(r, 1.0, r)
 	_ring.position = Vector3(0, 0.1, 0)
 	add_child(_ring)
@@ -219,6 +256,8 @@ func _start_death() -> void:
 	_death_t = 0.0
 	if _ring != null:
 		_ring.visible = false
+	if _disc != null:
+		_disc.visible = false
 	_update_flash(false)
 	entity = null
 	if not visible:
@@ -233,6 +272,7 @@ func _do_death(delta: float) -> void:
 		sink = 1.0
 	position.y = _last_pos.y - sink * k * k
 	var s := 1.0 - 0.35 * k
-	scale = Vector3(s, 1.0 - 0.5 * k, s)
+	var base := UNIT_VIS_SCALE if is_unit else 1.0
+	scale = Vector3(s, 1.0 - 0.5 * k, s) * base
 	if k >= 1.0:
 		queue_free()

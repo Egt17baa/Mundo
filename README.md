@@ -80,8 +80,12 @@ mejor descubrirlo jugando.
 - **Gráficos realistas**: texturas PBR CC0 (Poly Haven, ver `assets/CREDITOS.md`) en terreno, edificios y unidades,
   cielo HDRI, agua con olas y espuma, sombras suaves, **ciclo de día y noche** de 10 minutos (con farolas y antorchas
   encendidas de noche), **clima** variable (lluvia, nubes con sombra y niebla matinal) y viento en hierba y árboles.
+  La neblina y la lluvia nunca tapan la zona jugable (solo el anillo exterior y el horizonte). Las unidades militares
+  llevan un disco del color de su equipo en el suelo y se ven un 35 % más grandes.
   **Ajustes** en el menú principal y en el de pausa: «Calidad: Baja/Media/Alta» (un botón que cicla; se aplica al instante y se
-  guarda; Alta en PC y Media en Android por defecto) y «Vibración: Sí/No» (vibra al explotar en el móvil).
+  guarda; Alta en PC y Media en Android por defecto; Media es la opción barata para el móvil: nítida pero con pocas
+  sombras y efectos), «FPS: 30 (ahorro) / 60» (30 por defecto en Android: menos batería y calor) y «Vibración: Sí/No»
+  (vibra al explotar en el móvil).
   Funciona con Vulkan (Forward+ y Mobile); con `--rendering-driver opengl3` se ve algo más sencillo, sin SSAO ni SDFGI.
 
 ## Estructura

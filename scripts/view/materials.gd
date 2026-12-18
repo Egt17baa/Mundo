@@ -14,7 +14,7 @@ static var obj_size := 512
 static var terrain_size := 1024
 static var _obj_tex := {}       # {"alb", "nrm", "rgh"} de los objetos
 static var _terrain_tex := {}
-static var tex_quality := 2     # 0: sin normales, un plano de proyección
+static var tex_quality := 2     # 0: solo color por vértice, 1: una lectura de textura, 2: triplanar con normales
 
 
 ## Material estándar sombreado de un color (compartido). Se llama `mat` y no `get` porque `Object.get` no se puede sobrescribir.
@@ -81,7 +81,7 @@ static func set_texture_quality(quality: int) -> void:
 	var o := 256 if quality == 0 else (512 if quality == 1 else 1024)
 	var t := 512 if quality == 0 else 1024
 	var changed := o != obj_size or t != terrain_size
-	tex_quality = 0 if quality == 0 else 2
+	tex_quality = clampi(quality, 0, 2)   # 0 sin texturas, 1 una lectura, 2 triplanar completo
 	obj_size = o
 	terrain_size = t
 	if changed and not _obj_tex.is_empty():
@@ -204,6 +204,20 @@ static func particle(additive: bool = false) -> ShaderMaterial:
 		return _cache[key]
 	var m := ShaderMaterial.new()
 	m.shader = load("res://scripts/view/particle_add_shader.gdshader" if additive else "res://scripts/view/particle_shader.gdshader")
+	_cache[key] = m
+	return m
+
+
+## Disco del equipo que se pinta bajo las unidades militares (un material por equipo y estado de selección).
+static func team_disc(team: int, selected: bool) -> ShaderMaterial:
+	var key := ["disc", team, selected]
+	if _cache.has(key):
+		return _cache[key]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/view/team_disc.gdshader")
+	m.set_shader_parameter("team_col", team_color(team).lightened(0.15))
+	m.set_shader_parameter("sel", 1.0 if selected else 0.0)
+	m.render_priority = -1
 	_cache[key] = m
 	return m
 
