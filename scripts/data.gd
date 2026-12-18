@@ -258,7 +258,7 @@ const BUILDINGS := {
 		"desc": "Forma chamanes, sacerdotes, profetas y monjes según la época.",
 	},
 	"fabrica": {
-		"name": "Fábrica", "hp": 1000, "cost": {"wood": 300, "stone": 200, "gold": 100}, "time": 40, "radius": 40,
+		"name": "Fábrica", "hp": 1000, "cost": {"wood": 300, "stone": 200, "gold": 100}, "time": 40, "radius": 46,
 		"pop": 0, "trains": ["artilleria", "tanque", "tanque_moderno"], "dropoff": false, "epoch": 5, "armor": 4,
 		"desc": "Fabrica artillería de acero y tanques.",
 	},
@@ -273,7 +273,7 @@ const BUILDINGS := {
 		"desc": "Entrena caballería.",
 	},
 	"taller": {
-		"name": "Taller de Asedio", "hp": 700, "cost": {"wood": 250, "gold": 100}, "time": 35, "radius": 36,
+		"name": "Taller de Asedio", "hp": 700, "cost": {"wood": 250, "gold": 100}, "time": 35, "radius": 44,
 		"pop": 0, "trains": ["catapulta", "canon", "artilleria", "obus", "lanzamisiles"], "dropoff": false, "epoch": 3, "armor": 2,
 		"desc": "Construye armas de asedio.",
 	},

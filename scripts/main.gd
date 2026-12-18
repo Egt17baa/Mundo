@@ -209,6 +209,7 @@ func _take_screenshots() -> void:
 	var show_at := base + Vector2(170, -210)
 	world.spawn_building(GameData.PLAYER, "templo", show_at + Vector2(-60, -10), true)
 	world.spawn_building(GameData.PLAYER, "fabrica", show_at + Vector2(-60, 120), true)
+	world.spawn_building(GameData.PLAYER, "taller", show_at + Vector2(360, 250), true)
 	var kinds := ["rodelero", "piquero", "arcabucero", "coracero", "canon", "predicador",
 		"granadero", "fusilero", "husar", "artilleria", "misionero", "aldeano",
 		"soldado", "ametrallador", "antitanque", "tanque", "obus", "capellan",
@@ -233,6 +234,15 @@ func _take_screenshots() -> void:
 	get_viewport().get_texture().get_image().save_png(shot_path)
 	print("CAPTURA guardada: ", shot_path)
 	controller.clear_selection()
+	# Proporción entre vehículos y los edificios que los producen (fábrica y taller de asedio)
+	cam.focus = show_at + Vector2(150, 150)
+	cam.zoom = 1.9
+	cam.snap()
+	await get_tree().create_timer(0.4, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pv := shot_path.replace(".png", "_vehiculos.png")
+	get_viewport().get_texture().get_image().save_png(pv)
+	print("CAPTURA guardada: ", pv)
 	cam.zoom = 0.5
 	if tc != null:
 		cam.focus = tc.position + Vector2(500, -350)

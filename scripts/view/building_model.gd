@@ -15,7 +15,7 @@ extends RefCounted
 
 const HEIGHTS := {
 	"centro": 5.2, "casa": 3.0, "granja": 1.0, "almacen": 2.8, "cuartel": 4.2,
-	"templo": 5.0, "fabrica": 6.0, "torre": 7.5, "establo": 3.6, "taller": 3.8,
+	"templo": 5.0, "fabrica": 6.8, "torre": 7.5, "establo": 3.6, "taller": 4.6,
 	"arbol_madre": 14.0, "arca": 26.0, "campamento_kharo": 3.6, "santuario": 6.0,
 }
 ## Edificios sin fase de obra visible (siempre terminados).
@@ -408,7 +408,7 @@ static func _b_establo(st: SurfaceTool, w: float, s: int, wall: Color, roof: Col
 
 static func _b_taller(st: SurfaceTool, w: float, s: int, wall: Color, roof: Color) -> void:
 	var d := w * 0.85
-	var h := 2.7
+	var h := 3.4
 	# Nave abierta: cuatro postes, tejado y un ingenio de asedio en el centro.
 	MeshUtil.box(st, Vector3(0, 0.2, -d * 0.2), Vector3(w * 2.0, 0.4, d * 1.6), STONE.darkened(0.15))
 	MeshUtil.box(st, Vector3(0, h * 0.5, -d * 0.95), Vector3(w * 2.0, h, 0.2), wall)   # pared del fondo
@@ -447,7 +447,7 @@ static func factory_chimneys(w: float) -> Array:
 
 static func _b_fabrica(st: SurfaceTool, w: float, s: int, wall: Color, roof: Color, tc: Color) -> void:
 	var d := w * 0.8
-	var h := 3.4
+	var h := 4.0
 	var mw := wall.darkened(0.06) if s != 4 else wall
 	_walls(st, w, d, h, s if s >= 3 else 4, mw)
 	# Tejado en dientes de sierra con claraboyas.
