@@ -88,6 +88,9 @@ func order_attack(e) -> void:
 	if is_religious() and not (e is Unit):
 		order_move(e.position)
 		return
+	if e is Building and bool(e.def.get("invulnerable", false)):
+		order_move(e.position)
+		return
 	convert_progress = 0.0
 	state = State.ATTACK
 	target = e

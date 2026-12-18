@@ -59,12 +59,38 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
 - `PlayerController` usa `cam.screen_to_world()` y `cam.world_to_screen()`. La vista previa al colocar un edificio es un modelo 3D translúcido, verde o rojo. El recuadro de selección se dibuja en `Overlay`.
 - `Sfx`: el sonido posicional usa `cam.focus`.
 
-## 7. Rendimiento (móvil)
-- Renderizador `gl_compatibility`, que funciona en todos los Android y en la integración continua con xvfb.
-- Mallas y materiales cacheados, sombras solo del sol, `MultiMesh` para la vegetación y sin luces por unidad.
-- Objetivo: 60 FPS con 150 unidades en un móvil de gama media.
+## 7. Renderizado, calidad y rendimiento
+**Renderizador.** `forward_plus` en escritorio y `mobile` en Android (`project.godot`), con `import_etc2_astc` activo para exportar texturas a Android. Todo funciona también con `--rendering-driver opengl3` (compatibilidad), que degrada sin errores (sin SSAO, SSIL, SDFGI ni niebla volumétrica). En Godot 4.3 no existe un ajuste de recurso a OpenGL cuando falta Vulkan (solo `fallback_to_vulkan` y `fallback_to_d3d12` en el sentido contrario), así que un móvil sin Vulkan necesitaría un APK con `gl_compatibility`.
+
+**Calidad** (`scripts/settings/graphics.gd`, `GraphicsSettings`, estático, persistido en `user://ajustes.cfg`): 0 Baja, 1 Media, 2 Alta (por defecto Alta en PC y Media en Android). `GraphicsSettings.apply(view3d)` ajusta sombras (atlas, distancia y cascadas), SSAO, SSIL, SDFGI (solo Alta, Forward+ y con GPU real), niebla volumétrica, glow, MSAA/FXAA, escala 3D (FSR), densidad de hierba, partículas, luces nocturnas, resolución de las texturas y modo de proyección. Para los ajustes del HUD: `GraphicsSettings.set_quality(q, view3d)`, `set_vibration(on)`, `get_quality()`, `is_vibration()`, `vibrate(ms)`.
+
+**Materiales.**
+- Los modelos son procedurales con color por vértice. `MeshUtil.part` además escribe en UV la capa de textura (`UV.x` = capa + 1; se deduce del color y del dominio: edificio, unidad, recurso o vehículo; `BuildingModel.palette` registra pistas por estilo con `MeshUtil.hint`), la densidad (`UV.y`), el peso del viento (`UV2.x`) y el factor metálico (`UV2.y`).
+- `Materials.vertex()` es un único `ShaderMaterial` (`pbr_object.gdshader`) compartido por todas las mallas: proyección triplanar en espacio de objeto con tres `Texture2DArray` (albedo, normal y rugosidad; 11 capas: madera, piedra, ladrillo, estuco, tejas, hormigón, metal, tela, cuero, corteza y roca). El albedo es color de vértice por detalle de la textura normalizado a su media, así que la paleta de época y el tinte del equipo se conservan. Si cambian los albedo de `assets/textures`, hay que recalcular los colores medios (`LAYER_AVG` y `T_AVG` en los shaders).
+- Terreno (`terrain_shader.gdshader`): hierba, tierra, roca y arena mezcladas por pendiente, altura, ruido y las máscaras de tierra pisada y de orilla (UV2 de la malla), con dos escalas giradas para evitar la repetición, orilla mojada y la niebla de guerra (`fog_common.gdshaderinc`). Agua (`water_shader.gdshader`): normales procedurales a dos escalas, profundidad, fresnel con el cielo actual, reflejo del entorno y espuma.
+- Texturas y HDRI CC0 de Poly Haven: ver `assets/CREDITOS.md` (tope de 40 MB en `assets/`).
+
+**Cielo, día y clima** (`scripts/fx/atmosphere.gd`, `Atmosphere`, hijo de `View3D`). El cielo visible es una cúpula con el HDRI (`sky_dome.gdshader`: tinte, brillo, sol, luna y estrellas); el `ProceduralSkyMaterial` del entorno se conserva para la luz ambiente y los reflejos (y porque la campaña lo anima). Ciclo de 10 minutos por día: el sol y la luna giran, amanecer y atardecer cálidos y noche azulada legible. Clima aleatorio con transiciones suaves: despejado, nublado, lluvia (partículas alrededor de la cámara, suelo mojado) y niebla matinal; las nubes proyectan sombras móviles en los shaders. Variables globales de shader (`project.godot`): `g_wet`, `g_cloud`, `g_wind`, `g_night`. Viento en hierba y árboles por shader de vértice. De noche, `NightLamp` (farolas y antorchas de los edificios) brilla por emisión y `Atmosphere` enciende como mucho 12 `OmniLight3D` en las más cercanas a la cámara.
+- API de `View3D`: `set_time_of_day(h)` (0-24), `set_weather(kind, instant)` (`clear`, `cloudy`, `rain`, `mist`, `auto`), `freeze_cycle(bool)` y `set_quality(q)`. Si otro código cambia por su cuenta el color o la energía del sol (tweens de la campaña), el ciclo se rinde y no escribe más en el sol ni en el entorno. En `--autotest*` y `--finale` el ciclo y el clima arrancan congelados. Para capturas: `-- --hour=18 --weather=rain`.
+- Vibración: `FxView.explosion` llama a `GraphicsSettings.vibrate` (más fuerte cerca de la cámara).
+
+**Rendimiento (móvil).** Mallas y materiales cacheados (un solo material PBR para todo), sombras solo del sol, `MultiMesh` para la vegetación (con densidad según la calidad), luces nocturnas limitadas y nada creado por fotograma. En Media (móvil): sombras de 2048 con 2 cascadas, sin SSAO/SSIL/SDFGI/niebla volumétrica, texturas de objetos a 512, escala 3D 0,85 con FSR y 8 luces nocturnas como máximo. Objetivo: 60 FPS con 150 unidades en un móvil de gama media.
 
 ## 8. Verificación
 - `godot --headless --editor --quit`: importa y comprueba la sintaxis.
 - `godot --headless -- --autotest`: partida IA contra IA acelerada. Tiene que acabar con `AUTOTEST OK` y sin `SCRIPT ERROR` ni `Invalid ...`. Las vistas 3D también se crean en headless, así que también se prueban.
-- `xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/ruta/captura.png`: genera capturas para revisarlas visualmente.
+- `xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/ruta/captura.png`: genera capturas para revisarlas visualmente. Con Vulkan por software (lavapipe): `source /opt/lavapipe/use-lavapipe.sh` no sirve como script de shell (es para Chromium); basta exportar `VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json` y usar `--rendering-driver vulkan`.
+
+## 9. Evolución: núcleo en Rust (opcional, futuro)
+Godot ya exporta a Linux, Windows, macOS, Android e iOS con el mismo GDScript; para iOS solo se necesita un Mac con Xcode y una cuenta de desarrollador de Apple. Rust **no** hace falta para la portabilidad.
+
+Un núcleo en Rust compensa solo si:
+- una medición demuestra que GDScript es el cuello de botella (cientos de unidades, búsqueda de caminos o IA pesadas en móviles), o
+- la V2 necesita **multijugador sincronizado**, que exige una simulación determinista: en cada fotograma, mismas órdenes ⇒ mismo estado.
+
+Cómo hacerlo:
+- **godot-rust (gdext)** como GDExtension: una librería nativa por plataforma que Godot expone como clases. En iOS se enlaza como librería estática, con soporte menos maduro.
+- **Migración por partes**, gracias a la separación de §1: primero las búsquedas espaciales y los caminos, después combate y economía, y por último la IA. La presentación 3D, el HUD y la campaña no cambian, porque solo leen el estado.
+- Para el multijugador: aritmética de punto fijo, orden de iteración estable, PRNG con semilla dentro del estado y paso de simulación fijo.
+
+Coste: una cadena de herramientas por plataforma (NDK para Android, Xcode para iOS) y CI más lento. Hay que decidirlo al empezar la V2.

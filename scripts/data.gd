@@ -5,8 +5,10 @@ extends RefCounted
 
 const PLAYER := 0
 const ENEMY := 1
-const TEAM_COLORS := [Color(0.22, 0.5, 1.0), Color(0.92, 0.22, 0.2)]
-const TEAM_NAMES := ["Jugador", "Enemigo"]
+## Equipo neutral (solo en campaña: el Santuario). Tiene su propio color; no cuenta como bando.
+const NEUTRAL := 2
+const TEAM_COLORS := [Color(0.22, 0.5, 1.0), Color(0.92, 0.22, 0.2), Color(0.86, 0.84, 0.74)]
+const TEAM_NAMES := ["Jugador", "Enemigo", "Neutral"]
 
 const RES_TYPES := ["food", "wood", "stone", "gold"]
 const RES_NAMES := {"food": "Comida", "wood": "Madera", "stone": "Piedra", "gold": "Oro"}
@@ -257,7 +259,7 @@ const BUILDINGS := {
 	},
 	"fabrica": {
 		"name": "Fábrica", "hp": 1000, "cost": {"wood": 300, "stone": 200, "gold": 100}, "time": 40, "radius": 40,
-		"pop": 0, "trains": ["tanque", "tanque_moderno"], "dropoff": false, "epoch": 6, "armor": 4,
+		"pop": 0, "trains": ["tanque", "tanque_moderno"], "dropoff": false, "epoch": 5, "armor": 4,
 		"desc": "Construye tanques.",
 	},
 	"torre": {
@@ -274,6 +276,29 @@ const BUILDINGS := {
 		"name": "Taller de Asedio", "hp": 700, "cost": {"wood": 250, "gold": 100}, "time": 35, "radius": 36,
 		"pop": 0, "trains": ["catapulta", "canon", "artilleria", "obus", "lanzamisiles"], "dropoff": false, "epoch": 3, "armor": 2,
 		"desc": "Construye armas de asedio.",
+	},
+	# ---- Edificios especiales de la campaña (no aparecen en la partida libre: "campaign": true).
+	# El Árbol Madre: PV y armadura dependen de la época (ver tree_hp y tree_armor).
+	"arbol_madre": {
+		"name": "Árbol Madre", "hp": 600, "cost": {}, "time": 1, "radius": 34, "pop": 0,
+		"trains": [], "dropoff": false, "epoch": 0, "armor": 2, "campaign": true, "team": 0,
+		"desc": "Las raíces de tu pueblo. Si cae, el capítulo se pierde. Crece con cada época.",
+	},
+	# El Arca: solo se puede construir en el capítulo 8.
+	"arca": {
+		"name": "El Arca", "hp": 2500, "cost": {"wood": 800, "stone": 500, "gold": 700}, "time": 120, "radius": 56,
+		"pop": 0, "trains": [], "dropoff": false, "epoch": 7, "armor": 6, "campaign": true, "team": 0,
+		"desc": "Cohete de piedra, acero y raíces. Defiéndela hasta el lanzamiento.",
+	},
+	"campamento_kharo": {
+		"name": "Campamento kharo", "hp": 250, "cost": {}, "time": 20, "radius": 28, "pop": 0,
+		"trains": [], "dropoff": false, "epoch": 0, "armor": 0, "campaign": true, "team": 1,
+		"desc": "Refugio de la partida de saqueo. No entrena tropas.",
+	},
+	"santuario": {
+		"name": "Santuario", "hp": 9999, "cost": {}, "time": 1, "radius": 38, "pop": 0,
+		"trains": [], "dropoff": false, "epoch": 0, "armor": 99, "campaign": true, "team": 2,
+		"invulnerable": true, "desc": "Un templo que nadie recuerda haber construido. Un religioso puede capturarlo.",
 	},
 }
 
@@ -309,6 +334,15 @@ const BONUS := {
 ## Bonificación de recolección de la IA según dificultad (fácil, normal, difícil).
 const AI_ECO_BONUS := [0.75, 1.0, 1.3]
 const DIFFICULTY_NAMES := ["Fácil", "Normal", "Difícil"]
+
+
+## PV y armadura del Árbol Madre según la época (índice desde 0: Piedra = 600 PV, Atómica = 2700 PV).
+static func tree_hp(epoch: int) -> float:
+	return 600.0 + 300.0 * float(epoch)
+
+
+static func tree_armor(epoch: int) -> float:
+	return 2.0 + float(epoch)
 
 
 static func damage_mult(attacker_cls: String, target_cls: String) -> float:

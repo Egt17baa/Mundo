@@ -32,6 +32,26 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 | Pausa | Botón **Pausa** o botón Atrás | Botón **Pausa** |
 | Atajos | Botones laterales: Ociosos, Ejército, Centro, Alerta | `.` aldeano ocioso · `,` ejército · `H` centro · `Esc` cancelar |
 
+## Campaña: «La Crónica del Árbol Madre»
+
+Desde el menú principal, **Campaña** abre la lista de 8 capítulos, uno por época (los que aún no has
+desbloqueado aparecen con candado). **Partida libre** es el modo de siempre, con épocas y dificultad a elegir.
+
+La narra **Ilen, la Cronista**. Hace milenios una gran crecida arrasó el valle de Aldar y solo dos hermanos,
+Aren y Kael, se salvaron abrazados a las raíces de un árbol inmenso. Discutieron al bajar las aguas y se
+separaron para siempre. Tú diriges al pueblo de Aren, los **Aldaros** (azul), junto al **Árbol Madre**, que
+crece con cada época; enfrente están los descendientes de Kael, los **Kharos** (rojo). Cada capítulo tiene
+objetivos por fases, una introducción y un epílogo. Si pierdes el Centro Urbano **o el Árbol Madre**
+(y, en el último capítulo, el Arca), el capítulo se pierde. Lo que ocurre al final de la crónica,
+mejor descubrirlo jugando.
+
+- **Objetivos**: panel plegable arriba a la izquierda con casillas; cada fase se activa al completar la anterior.
+  Hay objetivos de recoger, construir, entrenar, población, época, sobrevivir, destruir, explorar y capturar.
+- **Historia**: diapositivas con efecto de máquina de escribir (un toque o Intro revela el texto; el siguiente avanza)
+  mientras la cámara orbita sobre el mapa.
+- **Progreso**: se guarda en `user://campana.cfg` en el instante en que cumples los objetivos de un capítulo.
+- Datos de los capítulos: `scripts/campaign/chapters.gd`; guion y reglas: `docs/HISTORIA.md`.
+
 ## Contenido del prototipo (v0.1)
 
 - **8 épocas**: Piedra → Bronce → Hierro → Media → Pólvora → Industrial → Moderna → Atómica.
@@ -54,11 +74,16 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
   y una fanfarria propia al avanzar de época. Se pueden desactivar desde la pausa.
 - Personas animadas (caminan, trabajan y atacan) con ropa, armaduras y cascos que cambian con cada época.
 - Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
+- **Gráficos realistas**: texturas PBR CC0 (Poly Haven, ver `assets/CREDITOS.md`) en terreno, edificios y unidades,
+  cielo HDRI, agua con olas y espuma, sombras suaves, **ciclo de día y noche** de 10 minutos (con farolas y antorchas
+  encendidas de noche), **clima** variable (lluvia, nubes con sombra y niebla matinal) y viento en hierba y árboles.
+  Calidad Baja, Media o Alta (`GraphicsSettings`; Alta en PC y Media en Android por defecto) y vibración al explotar en el móvil.
+  Funciona con Vulkan (Forward+ y Mobile); con `--rendering-driver opengl3` se ve algo más sencillo, sin SSAO ni SDFGI.
 
 ## Estructura
 
 ```
-project.godot          Configuración (horizontal, táctil, renderizador compatible con móviles)
+project.godot          Configuración (horizontal, táctil; Forward+ en PC y Mobile en Android)
 scenes/main.tscn       Escena principal
 scripts/data.gd        Balance: épocas, unidades, edificios, costes y bonificaciones
 scripts/world.gd       Mapa, economía, épocas y búsquedas espaciales
@@ -70,13 +95,35 @@ scripts/hud.gd         Interfaz, minimapa y menús
 scripts/fog.gd         Niebla de guerra (lógica y textura para el shader del terreno)
 scripts/coords.gd      Conversión píxeles lógicos 2D <-> metros 3D y altura del terreno
 scripts/rts_camera.gd  Cámara RTS 3D (zoom, giro, proyecciones)
-scripts/view/          Presentación 3D: terreno, modelos, overlay de barras de vida (ver docs/ARQUITECTURA.md)
+scripts/view/          Presentación 3D: terreno, modelos, shaders PBR, overlay de barras de vida (ver docs/ARQUITECTURA.md)
+scripts/fx/            Ciclo de día y noche, clima y luces nocturnas (Atmosphere, NightLamp)
+scripts/settings/      Ajustes gráficos persistentes (GraphicsSettings)
+assets/                Texturas PBR y HDRI CC0 (assets/CREDITOS.md)
 scripts/sfx.gd         Efectos de sonido y música sintetizados
+scripts/campaign/      Campaña: datos (chapters.gd), gestor de objetivos y enemigo (campaign.gd),
+                       interfaz de historia y objetivos (campaign_ui.gd), efectos del capítulo 8 (chapter_fx.gd)
+                       y cinemática final (finale.gd)
 .github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
 ```
 
 Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
 `godot --headless -- --autotest` juega una partida IA contra IA acelerada para comprobar que todo funciona.
+
+### Modos de prueba
+
+```bash
+godot --headless --editor --quit                              # importar y comprobar la sintaxis
+godot --headless -- --autotest                                # partida libre IA contra IA (imprime AUTOTEST OK)
+godot --headless -- --autotest-campaign                       # recorre los 8 capítulos acelerados, la cinemática hasta V2
+                                                              # y una derrota aislada (imprime CAMPAIGN AUTOTEST OK;
+                                                              # no escribe en user://campana.cfg)
+godot -- --hour=18 --weather=rain                              # fija la hora (0-24) y el clima (clear, cloudy, rain, mist)
+godot -- --finale                                             # cinemática final con una distribución fija
+xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --finale --screenshot=/tmp/fin.png
+                                                              # capturas: _despegue, _destello, _onda, _ceniza, _estelas, _v2
+xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --campaign-shot=/tmp/cap.png
+                                                              # capturas de una diapositiva y del panel de objetivos
+```
 
 ## Próximos pasos posibles
 

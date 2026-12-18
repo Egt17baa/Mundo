@@ -27,6 +27,11 @@ func setup(w, t: int, k: String, built: bool) -> void:
 	max_hp = float(def["hp"])
 	radius = float(def["radius"])
 	armor = float(def.get("armor", 1))
+	if k == "arbol_madre":
+		# El Árbol Madre crece con la época del equipo (PV y armadura).
+		var ep: int = w.epoch(t) if w != null else 0
+		max_hp = GameData.tree_hp(ep)
+		armor = GameData.tree_armor(ep)
 	cls = "building"
 	build_time = float(def["time"])
 	atk = float(def.get("atk", 0))
@@ -38,6 +43,17 @@ func setup(w, t: int, k: String, built: bool) -> void:
 		hp = max_hp
 	else:
 		hp = max_hp * 0.1
+
+
+## Recalcula PV y armadura del Árbol Madre al cambiar la época (mantiene la fracción de vida).
+func refresh_tree_stats() -> void:
+	if kind != "arbol_madre":
+		return
+	var frac := hp / maxf(max_hp, 1.0)
+	var ep: int = world.epoch(team)
+	max_hp = GameData.tree_hp(ep)
+	armor = GameData.tree_armor(ep)
+	hp = max_hp * frac
 
 
 func pop_provided() -> int:
@@ -146,18 +162,22 @@ func _train(delta: float) -> void:
 func _defend(delta: float) -> void:
 	cd_timer -= delta
 	scan_timer -= delta
+	# Campaña: multiplicador de alcance de las torres (p. ej. +40 % en el capítulo 5).
+	var rng := attack_range
+	if kind == "torre":
+		rng *= float(world.tower_mult[team])
 	if Entity.alive(attack_target) and attack_target.team == team:
 		attack_target = null
 	if Entity.alive(attack_target):
 		var tpos: Vector2 = attack_target.position
 		var trad: float = attack_target.radius
-		if position.distance_to(tpos) - trad > attack_range + radius:
+		if position.distance_to(tpos) - trad > rng + radius:
 			attack_target = null
 	else:
 		attack_target = null
 	if attack_target == null and scan_timer <= 0.0:
 		scan_timer = 0.5
-		attack_target = world.find_enemy_near(team, position, attack_range + radius, true)
+		attack_target = world.find_enemy_near(team, position, rng + radius, true)
 	if attack_target != null and cd_timer <= 0.0:
 		cd_timer = cooldown
 		var tcls: String = attack_target.cls

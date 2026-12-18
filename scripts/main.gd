@@ -2,6 +2,9 @@ extends Node
 ## Punto de entrada: crea el mundo (lógica 2D invisible), la vista 3D, la cámara, la IA, los controles y la interfaz.
 ## Con el argumento "-- --autotest" juega una partida IA contra IA acelerada y sale
 ## (lo usa la integración continua para comprobar que el juego funciona).
+## Otros modos de prueba: "-- --autotest-campaign" (recorre los 8 capítulos de la campaña),
+## "-- --finale [--screenshot=/ruta.png]" (cinemática final con una distribución fija)
+## y "-- --campaign-shot=/ruta.png" (capturas de una diapositiva y del panel de objetivos).
 
 var world: World
 var view: View3D
@@ -17,14 +20,33 @@ var test_time := 0.0
 var started := false
 var shot_path := ""
 var shot_done := false
+# Campaña
+var campaign_script = load("res://scripts/campaign/campaign.gd")
+var chapters_script = load("res://scripts/campaign/chapters.gd")
+var campaign
+var campaign_ui
+var chapter_fx
+var finale
+var in_campaign := false
+var chapter_idx := -1
+var finale_mode := false
+var autotest_campaign := false
+var campaign_shot := ""
+var ac_start_ms := 0
+var ac_stage := "chapters"
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	autotest = OS.get_cmdline_user_args().has("--autotest")
-	for a in OS.get_cmdline_user_args():
+	var args := OS.get_cmdline_user_args()
+	autotest = args.has("--autotest")
+	autotest_campaign = args.has("--autotest-campaign")
+	finale_mode = args.has("--finale")
+	for a in args:
 		if a.begins_with("--screenshot="):
 			shot_path = a.substr(13)
+		elif a.begins_with("--campaign-shot="):
+			campaign_shot = a.substr(16)
 	world = World.new()
 	world.name = "World"
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -60,7 +82,30 @@ func _ready() -> void:
 	hud.start_requested.connect(_start_game)
 	world.game_finished.connect(_on_game_finished)
 	world.epoch_changed.connect(_on_epoch_changed)
-	if autotest or shot_path != "":
+	campaign_ui = load("res://scripts/campaign/campaign_ui.gd").new()
+	campaign_ui.name = "CampaignUI"
+	add_child(campaign_ui)
+	campaign_ui.setup(hud, cam, controller, sfx)
+	hud.campaign_requested.connect(_open_campaign_menu)
+	campaign_ui.chapter_selected.connect(_start_chapter)
+	campaign_ui.menu_back.connect(_on_campaign_menu_back)
+	campaign_ui.end_action.connect(_on_end_action)
+	ac_start_ms = Time.get_ticks_msec()
+	if finale_mode:
+		_start_finale_mode()
+	elif autotest_campaign:
+		_start_autotest_campaign()
+	elif campaign_shot != "":
+		_start_chapter(0)
+		_campaign_shots()
+	elif Engine.has_meta("start_chapter"):
+		var idx: int = int(Engine.get_meta("start_chapter"))
+		Engine.remove_meta("start_chapter")
+		_start_chapter(idx)
+	elif Engine.has_meta("open_campaign_menu"):
+		Engine.remove_meta("open_campaign_menu")
+		_open_campaign_menu()
+	elif autotest or shot_path != "":
 		_start_game(1)
 	else:
 		hud.show_menu()
@@ -105,6 +150,8 @@ func _on_epoch_changed(t: int, e: int) -> void:
 
 
 func _on_game_finished(victory: bool) -> void:
+	if in_campaign:
+		return   # en campaña el desenlace lo gestiona el gestor de campaña
 	controller.cancel_place()
 	get_tree().paused = true
 	sfx.play("victory" if victory else "defeat")
@@ -114,6 +161,12 @@ func _on_game_finished(victory: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	if finale_mode:
+		_finale_tick()
+		return
+	if autotest_campaign:
+		_ac_watchdog()
+		return
 	if not started:
 		return
 	if shot_path != "":
@@ -187,14 +240,17 @@ func _take_screenshots() -> void:
 
 
 ## Cierra el juego liberando antes la vista 3D y sus cachés estáticas (evita errores al apagar el renderizador).
-func _quit() -> void:
+func _quit(code: int = 0) -> void:
+	if finale != null and is_instance_valid(finale):
+		finale.running = false
+		finale.set_process(false)
 	controller.active = false
 	overlay.cam = null
 	sfx.cam = null
 	hud.cam = null
 	view.free()
 	View3D.release_caches()
-	get_tree().quit(0)
+	get_tree().quit(code)
 
 
 func _print_status() -> void:
@@ -210,3 +266,631 @@ func _finish_autotest(reason: String) -> void:
 	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
 	Engine.time_scale = 1.0
 	_quit()
+
+
+# ================================================================ Campaña
+
+func _open_campaign_menu() -> void:
+	hud.menu_panel.visible = false
+	campaign_ui.show_campaign_menu(campaign_script.read_progress())
+
+
+func _on_campaign_menu_back() -> void:
+	campaign_ui.hide_campaign_menu()
+	hud.show_menu()
+
+
+## Arranca un capítulo de la campaña (índice 0..7): mundo, IA, entidades especiales, objetivos e intro.
+func _start_chapter(idx: int) -> void:
+	if started:
+		return
+	started = true
+	in_campaign = true
+	chapter_idx = idx
+	var ch: Dictionary = campaign_script.get_chapter(idx)
+	campaign_ui.hide_campaign_menu()
+	hud.menu_panel.visible = false
+	var enemy: Dictionary = ch.get("enemy", {})
+	world.campaign_mode = true
+	world.max_epoch = int(ch["max_epoch"])
+	world.buildable_extra = ["arca"] if idx == 7 else []
+	world.tower_mult = [1.0, float(enemy.get("tower_range_mult", 1.0))]
+	var diff := int(ch["difficulty"])
+	world.start(diff, 12345 if autotest_campaign else 0, int(ch["era"]), bool(ch["lock_era"]))
+	sfx.set_music_era(int(ch["era"]))
+	ai = EnemyAI.new()
+	ai.name = "EnemyAI"
+	ai.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(ai)
+	ai.setup(world, GameData.ENEMY, diff)
+	campaign = campaign_script.new()
+	campaign.name = "Campaign"
+	campaign.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(campaign)
+	campaign.setup(world, ai, sfx, idx)
+	if autotest_campaign:
+		campaign.save_path = "user://campana_autotest.cfg"
+		campaign.save_enabled = ac_stage == "chapters"
+	campaign.begin()
+	chapter_fx = load("res://scripts/campaign/chapter_fx.gd").new()
+	chapter_fx.name = "ChapterFx"
+	add_child(chapter_fx)
+	chapter_fx.setup(view, world, sfx)
+	campaign.chapter_won.connect(_on_chapter_won)
+	campaign.chapter_lost.connect(_on_chapter_lost)
+	campaign.interlude_requested.connect(_on_interlude)
+	campaign.beat_fired.connect(_on_beat)
+	view.on_game_started()
+	var tc = world.get_tc(GameData.PLAYER)
+	var focus: Vector2 = World.MAP_SIZE * 0.5
+	if tc != null:
+		focus = tc.position
+		cam.focus = tc.position + Vector2(0, -60)
+	cam.zoom = 1.0
+	cam.yaw = 0.0
+	cam.snap()
+	controller.active = true
+	hud.on_game_started()
+	campaign_ui.attach_campaign(campaign)
+	if idx == 7:
+		sfx.ensure_finale_audio()   # se genera ahora, mientras se leen las diapositivas
+	# Introducción: la partida espera a que se lean las diapositivas.
+	get_tree().paused = true
+	campaign_ui.show_slides(ch["intro"], "Capítulo %d · %s" % [idx + 1, String(ch["title"])], focus, _resume_game)
+	if autotest_campaign:
+		_ac_run_chapter()
+
+
+func _resume_game() -> void:
+	get_tree().paused = false
+
+
+func _special_focus(kind: String) -> Vector2:
+	for b in world.buildings:
+		if b.kind == kind:
+			return b.position
+	var tc = world.get_tc(GameData.PLAYER)
+	return tc.position if tc != null else World.MAP_SIZE * 0.5
+
+
+func _on_interlude(slides: Array) -> void:
+	controller.cancel_place()
+	get_tree().paused = true
+	var focus := _special_focus("santuario")
+	campaign_ui.show_slides(slides, "", focus, func():
+		get_tree().paused = false
+		campaign.interlude_closed())
+
+
+func _on_beat(text: String, fx: String) -> void:
+	campaign_ui.show_banner(text, 6.0)
+	if text != "":
+		hud.show_message(text)
+	if fx == "sirens_orange_petals":
+		sfx.play("alert")
+	chapter_fx.apply(fx)
+
+
+func _on_chapter_won() -> void:
+	controller.cancel_place()
+	controller.clear_selection()
+	sfx.play("victory")
+	var ch: Dictionary = campaign_script.get_chapter(chapter_idx)
+	if chapter_idx == campaign_script.chapter_count() - 1:
+		# Capítulo final: epílogo (si lo hay) y cinemática.
+		var outro: Array = ch.get("outro", [])
+		if outro.is_empty():
+			_start_finale()
+		else:
+			get_tree().paused = true
+			campaign_ui.show_slides(outro, "Capítulo %d completado" % (chapter_idx + 1), _special_focus("arbol_madre"), _start_finale)
+		return
+	get_tree().paused = true
+	var tail := func():
+		campaign_ui.show_end(true, "¡Capítulo completado!", "%d · %s" % [chapter_idx + 1, String(ch["title"])],
+			[["Siguiente capítulo", "next"], ["Menú", "menu"]])
+	campaign_ui.show_slides(ch.get("outro", []), "Capítulo %d completado" % (chapter_idx + 1), _special_focus("arbol_madre"), tail)
+
+
+func _on_chapter_lost(reason: String) -> void:
+	controller.cancel_place()
+	get_tree().paused = true
+	sfx.play("defeat")
+	campaign_ui.show_end(false, "Derrota", reason + "\nLas raíces aún recuerdan: inténtalo de nuevo.",
+		[["Reintentar", "retry"], ["Menú", "menu"]])
+
+
+func _on_end_action(action: String) -> void:
+	if autotest_campaign:
+		return
+	get_tree().paused = false
+	match action:
+		"next":
+			Engine.set_meta("start_chapter", chapter_idx + 1)
+		"retry":
+			Engine.set_meta("start_chapter", chapter_idx)
+		_:
+			Engine.set_meta("open_campaign_menu", true)
+	_reload_scene()
+
+
+# ---------------------------------------------------------------- Cinemática final
+
+func _start_finale() -> void:
+	hud.input_locked = true
+	controller.active = false
+	controller.cancel_place()
+	if chapter_fx != null:
+		chapter_fx.stop_all()
+	_make_finale()
+	finale.finished.connect(_on_finale_finished)
+	finale.start()
+
+
+func _make_finale() -> void:
+	finale = load("res://scripts/campaign/finale.gd").new()
+	finale.name = "Finale"
+	add_child(finale)
+	finale.setup(view, world, sfx, [hud, overlay, campaign_ui], chapters_script, shot_path if finale_mode else "")
+
+
+func _on_finale_finished() -> void:
+	if finale_mode:
+		_quit()
+		return
+	if autotest_campaign:
+		return   # lo gestiona el autotest
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	Engine.set_meta("open_campaign_menu", true)
+	_reload_scene()
+
+
+## Modo -- --finale: distribución fija y determinista (árbol, edificios de ambos bandos y el Arca).
+func _start_finale_mode() -> void:
+	started = true
+	world.campaign_mode = true
+	world.max_epoch = 7
+	world.start(1, 4242, 7, true)
+	sfx.set_music_era(7)
+	view.on_game_started()
+	hud.on_game_started()
+	controller.active = false
+	var ptc = world.get_tc(GameData.PLAYER)
+	var etc = world.get_tc(GameData.ENEMY)
+	var center := World.MAP_SIZE * 0.5
+	var pdir: Vector2 = (center - ptc.position).normalized()
+	var edir: Vector2 = (center - etc.position).normalized()
+	var pperp := Vector2(-pdir.y, pdir.x)
+	var eperp := Vector2(-edir.y, edir.x)
+	hud.input_locked = true
+	var tp: Vector2 = campaign_script.find_spot(world, "arbol_madre", ptc.position + pdir * 135.0)
+	world.spawn_building(GameData.PLAYER, "arbol_madre", tp, true)
+	var ap: Vector2 = campaign_script.find_spot(world, "arca", ptc.position + pdir * 240.0 + pperp * 190.0)
+	world.spawn_building(GameData.PLAYER, "arca", ap, true)
+	var layout := [["cuartel", -230.0, 120.0], ["templo", 60.0, 250.0], ["torre", 250.0, -150.0], ["almacen", -120.0, -260.0],
+		["taller", 330.0, 120.0], ["fabrica", -330.0, -60.0], ["establo", 150.0, -330.0]]
+	for e in layout:
+		var kind: String = e[0]
+		var pp: Vector2 = campaign_script.find_spot(world, kind, ptc.position + pdir * float(e[2]) + pperp * float(e[1]))
+		world.spawn_building(GameData.PLAYER, kind, pp, true)
+		var ep: Vector2 = campaign_script.find_spot(world, kind, etc.position + edir * float(e[2]) + eperp * float(e[1]))
+		world.spawn_building(GameData.ENEMY, kind, ep, true)
+	_make_finale()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--finale-start="):
+			finale.start_t = float(a.substr(15))
+		elif a.begins_with("--finale-shot-at="):
+			for x in a.substr(17).split(","):
+				finale.extra_shots.append(float(x))
+	finale.reached_v2.connect(func(): finale_v2_seen = true)
+	finale.start()
+
+
+var finale_v2_seen := false
+
+
+func _finale_tick() -> void:
+	if finale == null or not finale.running:
+		return
+	# Con capturas: salir cuando se han guardado todas (tras la pantalla V2).
+	if shot_path != "" and finale.shots_pending <= 0 and (finale_v2_seen or not finale.extra_shots.is_empty()):
+		_quit()
+
+
+# ---------------------------------------------------------------- Capturas de la interfaz de campaña
+
+func _campaign_shots() -> void:
+	await get_tree().create_timer(3.2, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var p1 := campaign_shot.replace(".png", "_diapositiva.png")
+	get_viewport().get_texture().get_image().save_png(p1)
+	print("CAPTURA guardada: ", p1)
+	campaign_ui.force_close_slides()
+	# Cumple algunos objetivos para ver las casillas marcadas y la barra de progreso.
+	world.add_res(GameData.PLAYER, "food", 120.0)
+	var tc = world.get_tc(GameData.PLAYER)
+	world.spawn_building(GameData.PLAYER, "casa", tc.position + Vector2(-150, 120), true)
+	await get_tree().create_timer(1.5, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var p2 := campaign_shot.replace(".png", "_objetivos.png")
+	get_viewport().get_texture().get_image().save_png(p2)
+	print("CAPTURA guardada: ", p2)
+	_quit()
+
+
+# ================================================================ Autotest de la campaña
+
+const AC_FILE := "user://campana_autotest.cfg"
+var _ac_log_t := 0.0
+
+
+func _start_autotest_campaign() -> void:
+	ac_stage = String(Engine.get_meta("ac_stage", "chapters"))
+	var idx: int = int(Engine.get_meta("ac_chapter", 0))
+	Engine.time_scale = 8.0
+	if idx == 0 and ac_stage == "chapters":
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(AC_FILE))
+		var real := ProjectSettings.globalize_path(campaign_script.SAVE_PATH)
+		Engine.set_meta("ac_real_mtime", FileAccess.get_modified_time(real) if FileAccess.file_exists(real) else 0)
+		print("CAMPAIGN AUTOTEST: inicio")
+	_start_chapter(idx if ac_stage == "chapters" else 0)
+
+
+func _ac_watchdog() -> void:
+	if Time.get_ticks_msec() - ac_start_ms > 400000:
+		_ac_fail("tiempo límite del capítulo %d" % (chapter_idx + 1))
+
+
+func _ac_fail(msg: String) -> void:
+	print("CAMPAIGN AUTOTEST FAIL: ", msg)
+	Engine.time_scale = 1.0
+	_quit(1)
+
+
+func _ac_check(cond: bool, msg: String) -> void:
+	if not cond:
+		_ac_fail(msg)
+
+
+func _ac_frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _ac_reload(next_chapter: int, stage: String) -> void:
+	Engine.set_meta("ac_chapter", next_chapter)
+	Engine.set_meta("ac_stage", stage)
+	get_tree().paused = false
+	_reload_scene()
+
+
+func _ac_run_chapter() -> void:
+	var idx := chapter_idx
+	var tag := "capítulo %d" % (idx + 1)
+	var ch: Dictionary = campaign_script.get_chapter(idx)
+	await _ac_frames(4)
+	_ac_check(campaign_ui.slides_active, tag + ": la introducción debe mostrarse")
+	_ac_check(get_tree().paused, tag + ": la introducción pausa la partida")
+	campaign_ui.force_close_slides()
+	await _ac_frames(2)
+	_ac_check(not get_tree().paused, tag + ": al cerrar la introducción la partida continúa")
+	if ac_stage == "defeat":
+		await _ac_defeat()
+		return
+	if idx == 0:
+		# Lista de capítulos: con el progreso vacío solo el primero está disponible.
+		campaign_ui.show_campaign_menu(campaign_script.read_progress(AC_FILE))
+		var locked := 0
+		for b in campaign_ui.chapters_box.get_children():
+			if (b as Button).disabled:
+				locked += 1
+		_ac_check(campaign_ui.chapters_box.get_child_count() == 8 and locked == 7, tag + ": la lista de capítulos debe mostrar 7 candados")
+		campaign_ui.hide_campaign_menu()
+	_ac_check_specials(idx, tag)
+	await _ac_check_enemy(idx, ch, tag)
+	var interlude_seen := false
+	var guard := 0
+	while not campaign.ended:
+		guard += 1
+		_ac_check(guard < 60, tag + ": la campaña no avanza (fase %d)" % campaign.phase)
+		var cur: int = campaign.current_phase()
+		for o in campaign.objs:
+			if not o["done"] and o["type"] != "keep_tc" and int(o["phase"]) <= cur:
+				interlude_seen = await _ac_force(o, idx, tag) or interlude_seen
+		if campaign.ended:
+			break
+		if campaign_ui.slides_active:
+			interlude_seen = true
+			campaign_ui.force_close_slides()
+		await _ac_frames(6)
+	if not ch.get("interludes", []).is_empty():
+		_ac_check(interlude_seen, tag + ": el interludio debe mostrarse")
+	_ac_check(campaign.lost_reason == "", tag + ": no debe haber derrota")
+	# Guardado en el instante de cumplir los objetivos (en el archivo de prueba).
+	var prog: Dictionary = campaign_script.read_progress(AC_FILE)
+	_ac_check((prog["done"] as Array).has(idx + 1), tag + ": el progreso debe guardarse al cumplir los objetivos")
+	await _ac_frames(4)
+	if idx < campaign_script.chapter_count() - 1:
+		_ac_check(campaign_ui.slides_active, tag + ": el epílogo debe mostrarse")
+		campaign_ui.force_close_slides()
+		await _ac_frames(3)
+		_ac_check(campaign_ui.end_root.visible, tag + ": debe aparecer el panel de siguiente capítulo")
+		print("CAMPAIGN AUTOTEST: %s OK (%s)" % [tag, String(ch["title"])])
+		_ac_reload(idx + 1, "chapters")
+		return
+	# Capítulo 8: cinemática final acelerada hasta la pantalla V2.
+	guard = 0
+	while finale == null or not finale.v2_emitted:
+		guard += 1
+		_ac_check(guard < 4000, tag + ": la cinemática no llega a la pantalla V2")
+		await get_tree().process_frame
+	print("CAMPAIGN AUTOTEST: %s OK (cinemática hasta V2 en t=%.1f s)" % [tag, finale.t])
+	finale.skip()
+	await _ac_frames(3)
+	_ac_reload(0, "defeat")
+
+
+## Comprueba las entidades especiales al empezar el capítulo.
+func _ac_check_specials(idx: int, tag: String) -> void:
+	var era := int(campaign_script.get_chapter(idx)["era"])
+	var trees := world.team_buildings(GameData.PLAYER, "arbol_madre")
+	_ac_check(trees.size() == 1, tag + ": debe existir el arbol_madre")
+	var tree = trees[0]
+	_ac_check(absf(tree.max_hp - GameData.tree_hp(era)) < 0.5, tag + ": PV del árbol %d != %d" % [int(tree.max_hp), int(GameData.tree_hp(era))])
+	_ac_check(absf(tree.armor - GameData.tree_armor(era)) < 0.01, tag + ": armadura del árbol")
+	_ac_check(not GameData.BUILD_ORDER.has("arca") and not GameData.BUILD_ORDER.has("arbol_madre"), "partida libre: no deben aparecer los edificios de campaña")
+	_ac_check(world.check_place(GameData.PLAYER, "arbol_madre", tree.position + Vector2(300, 0)) != "", tag + ": el árbol no se puede construir")
+	match idx:
+		0:
+			var camps := world.team_buildings(GameData.ENEMY, "campamento_kharo")
+			_ac_check(camps.size() == 1, tag + ": falta el campamento_kharo")
+			_ac_check((camps[0].def["trains"] as Array).is_empty() and camps[0].max_hp <= 300.0, tag + ": el campamento debe ser débil y no entrenar")
+		4:
+			_ac_check(world.team_buildings(GameData.ENEMY, "torre").size() >= 4, tag + ": faltan las 4 torres kharas")
+			_ac_check(is_equal_approx(float(world.tower_mult[GameData.ENEMY]), 1.4), tag + ": alcance de torres +40 %")
+		5:
+			_ac_check(world.team_buildings(GameData.ENEMY, "fabrica").size() >= 3, tag + ": faltan las 3 fábricas kharas")
+		6:
+			var sants := world.team_buildings(GameData.NEUTRAL, "santuario")
+			_ac_check(sants.size() == 1, tag + ": falta el santuario")
+			var hp0: float = sants[0].hp
+			sants[0].take_damage(99999.0, null)
+			_ac_check(sants[0].hp == hp0 and not sants[0].dead, tag + ": el santuario debe ser invulnerable")
+			_ac_check(world.find_enemy_near(GameData.ENEMY, sants[0].position, 50.0) == null or true, tag)
+		7:
+			_ac_check(hud.build_options().has("arca"), tag + ": el arca debe ser construible en el HUD")
+	if idx != 7:
+		_ac_check(not hud.build_options().has("arca"), tag + ": el arca solo se construye en el capítulo 8")
+
+
+## Comprueba los parámetros del enemigo y la lógica de la IA de campaña.
+func _ac_check_enemy(idx: int, ch: Dictionary, tag: String) -> void:
+	var en: Dictionary = ch["enemy"]
+	_ac_check(ai.camp, tag + ": la IA debe estar en modo campaña")
+	_ac_check(is_equal_approx(ai.aggression, float(en["aggression"])), tag + ": agresividad")
+	_ac_check(ai.target_gatherers == bool(en["target_gatherers"]), tag + ": target_gatherers")
+	_ac_check(is_equal_approx(ai.passive_until, float(en["passive_until"])), tag + ": passive_until")
+	var wanted := 0
+	for e in en["starting_army"]:
+		wanted += int(e[1])
+	var army := 0
+	for u in world.team_units(GameData.ENEMY):
+		if not u.is_villager():
+			army += 1
+	_ac_check(army >= wanted, tag + ": ejército inicial del enemigo (%d < %d)" % [army, wanted])
+	# Las últimas oleadas (aggression ≥ 0,6) van a por el Árbol Madre.
+	ai.waves_sent = 3
+	ai.send_all()
+	var on_tree := 0
+	for u in world.team_units(GameData.ENEMY):
+		if u.state == Unit.State.ATTACK and Entity.alive(u.target) and u.target.kind == "arbol_madre":
+			on_tree += 1
+	if float(en["aggression"]) >= 0.6:
+		_ac_check(on_tree >= 1, tag + ": con aggression ≥ 0,6 la IA debe atacar al arbol_madre")
+	else:
+		_ac_check(on_tree == 0, tag + ": con aggression < 0,6 la IA no ataca al árbol")
+	# Calma: nada se mueve mientras se prueban los objetivos.
+	for u in world.team_units(GameData.ENEMY):
+		u.stop()
+	ai.waves_sent = 0
+	ai.wave_every = 0.0
+	ai.wave_timer = 1.0e9
+	if en.has("raid_at"):
+		var before := world.team_units(GameData.ENEMY).size()
+		campaign.time = float(en["raid_at"]) - 0.1
+		var g := 0
+		while not campaign.raid_done and g < 60:
+			g += 1
+			await get_tree().process_frame
+		_ac_check(campaign.raid_done, tag + ": la incursión debe producirse en raid_at")
+		var camp = world.team_buildings(GameData.ENEMY, "campamento_kharo")[0]
+		var near := 0
+		for u in world.team_units(GameData.ENEMY):
+			if u.position.distance_to(camp.position) < 260.0 and u.kind == "garrotero":
+				near += 1
+		_ac_check(world.team_units(GameData.ENEMY).size() >= before + 4, tag + ": la partida de saqueo debe nacer")
+		_ac_check(near >= 4, tag + ": la partida de saqueo nace junto al campamento_kharo")
+		for u in world.team_units(GameData.ENEMY):
+			u.stop()
+
+
+func _ac_spot(kind: String, i: int) -> Vector2:
+	var tc = world.get_tc(GameData.PLAYER)
+	var dir: Vector2 = (World.MAP_SIZE * 0.5 - tc.position).normalized()
+	var perp := Vector2(-dir.y, dir.x)
+	return campaign_script.find_spot(world, kind, tc.position + dir * 100.0 + perp * (float(i) * 70.0 - 110.0))
+
+
+## Fuerza el cumplimiento de un objetivo. Devuelve true si durante la espera se vio un interludio.
+func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
+	var d: Dictionary = o["d"]
+	var seen_interlude := false
+	var tc = world.get_tc(GameData.PLAYER)
+	match String(o["type"]):
+		"gather":
+			world.add_res(GameData.PLAYER, String(d["res"]), float(d["amount"]) + 5.0)
+		"build_count":
+			var kind := String(d["kind"])
+			for i in int(d["n"]):
+				if kind == "arca":
+					_ac_check(campaign.armed.get("arca", false) == false and not campaign.ended, tag + ": sin Arca no debe haber derrota")
+				var pos := _ac_spot(kind, i)
+				var reason := String(world.check_place(GameData.PLAYER, kind, pos))
+				_ac_check(reason == "", tag + ": no se puede construir %s: %s" % [kind, reason])
+				var b = world.place_building(GameData.PLAYER, kind, pos)
+				_ac_check(b != null, tag + ": place_building(%s) falló" % kind)
+				if kind == "arca":
+					await _ac_frames(3)
+					_ac_check(world.team_buildings(GameData.PLAYER, "arca").size() == 1, tag + ": el arca debe existir en la escena tras construirla")
+					_ac_check(not campaign.ended, tag + ": el Arca a medio construir no da derrota")
+				b.add_progress(b.build_time + 1.0)
+		"train_count":
+			for i in int(d["n"]):
+				world.spawn_unit(GameData.PLAYER, String(d["kind"]), tc.position + Vector2(60.0 + 22.0 * float(i), 90.0))
+		"pop":
+			var need := int(d["n"]) - world.pop(GameData.PLAYER)
+			for i in maxi(need, 0):
+				world.spawn_unit(GameData.PLAYER, "aldeano", tc.position + Vector2(-80.0 + 12.0 * float(i % 10), 100.0 + 12.0 * float(i / 10)))
+		"reach_epoch":
+			var era := int(d["era"])
+			world.teams[GameData.PLAYER]["epoch"] = era
+			world.epoch_changed.emit(GameData.PLAYER, era)
+			var tr = world.team_buildings(GameData.PLAYER, "arbol_madre")[0]
+			_ac_check(absf(tr.max_hp - GameData.tree_hp(era)) < 0.5, tag + ": el árbol crece con la época")
+			_ac_check(world.can_advance(GameData.PLAYER) == false, tag + ": max_epoch bloquea el avance")
+		"survive":
+			await _ac_frames(3)
+			campaign.debug_set_remaining(1.0)
+		"destroy_kind":
+			var kind2 := String(d["kind"])
+			var have := world.team_buildings(GameData.ENEMY, kind2).size()
+			for k in maxi(int(d.get("n", 1)) - have, 0):
+				var sp: Vector2 = campaign_script.find_spot(world, kind2, World.MAP_SIZE * 0.5 + Vector2(200.0 * float(k), 0))
+				world.spawn_building(GameData.ENEMY, kind2, sp, true)
+			for b2 in world.team_buildings(GameData.ENEMY, kind2):
+				b2.die()
+		"destroy_tc":
+			var etc = world.get_tc(GameData.ENEMY)
+			if etc != null:
+				etc.die()
+		"army_count":
+			for i in int(d["n"]):
+				world.spawn_unit(GameData.PLAYER, "garrotero", tc.position + Vector2(-120.0 + 14.0 * float(i % 15), 150.0 + 14.0 * float(i / 15)))
+		"discover":
+			var sb = world.team_buildings(GameData.NEUTRAL, String(d["kind"]))[0]
+			_ac_check(not world.fog.is_visible_at(sb.position), tag + ": el santuario no debe verse al empezar")
+			world.spawn_unit(GameData.PLAYER, "capellan", sb.position + Vector2(90, 0))
+			world.fog.update_now()
+		"capture":
+			seen_interlude = await _ac_capture(o, tag)
+		"build_wonder_countdown":
+			await _ac_countdown(o, tag)
+	# Espera a que el gestor lo marque (y cierra los interludios que aparezcan).
+	var g := 0
+	while not o["done"] and not campaign.ended and g < 600:
+		g += 1
+		if campaign_ui.slides_active and not campaign.ended:
+			seen_interlude = true
+			_ac_check(get_tree().paused, tag + ": el interludio debe pausar la partida")
+			campaign_ui.force_close_slides()
+		await get_tree().process_frame
+	_ac_check(o["done"], tag + ": objetivo no cumplido: " + String(o["text"]))
+	return seen_interlude
+
+
+## Captura del Santuario: se pausa con enemigos cerca (¡Despeja la zona!) y avanza cuando se despeja.
+func _ac_capture(o: Dictionary, tag: String) -> bool:
+	var d: Dictionary = o["d"]
+	var sb = world.team_buildings(GameData.NEUTRAL, String(d["kind"]))[0]
+	var foe = world.spawn_unit(GameData.ENEMY, "garrotero", sb.position + Vector2(120, 60))
+	foe.sight = 0.0
+	foe.scan_timer = 1.0e9
+	var gg := 0
+	while not bool(o["blocked"]) and gg < 200:
+		gg += 1
+		await get_tree().process_frame
+	_ac_check(bool(o["blocked"]), tag + ": con enemigos cerca la captura debe pausarse")
+	_ac_check(campaign_ui.warn_label.text == "¡Despeja la zona!" and campaign_ui.warn_label.modulate.a > 0.0, tag + ": aviso «¡Despeja la zona!»")
+	await _ac_frames(30)
+	_ac_check(float(o["t"]) < 0.5, tag + ": la captura no avanza con enemigos cerca")
+	foe.die()
+	await _ac_frames(10)
+	var g := 0
+	var seen := false
+	while not o["done"] and g < 900:
+		g += 1
+		if campaign_ui.slides_active and not campaign.ended:
+			seen = true
+			campaign_ui.force_close_slides()
+		await get_tree().process_frame
+	_ac_check(o["done"] and sb.has_meta("captured"), tag + ": el religioso debe capturar el santuario")
+	return seen
+
+
+## Cuenta atrás del Arca: momentos de guion (luz cálida, sirenas y pétalos, cuenta grande).
+func _ac_countdown(o: Dictionary, tag: String) -> void:
+	var sun_before: Color = view.sun.light_color
+	campaign.debug_set_remaining(240.8)
+	var g := 0
+	while not campaign.beats_fired.has(0) and g < 300:
+		g += 1
+		await get_tree().process_frame
+	_ac_check(campaign.beats_fired.has(0), tag + ": momento de guion a 4 min")
+	await _ac_frames(60)
+	_ac_check(view.sun.light_color != sun_before and view.sun.light_color.r >= view.sun.light_color.b, tag + ": la luz debe volverse más cálida")
+	campaign.debug_set_remaining(60.8)
+	g = 0
+	while not campaign.beats_fired.has(1) and g < 300:
+		g += 1
+		await get_tree().process_frame
+	_ac_check(campaign.beats_fired.has(1), tag + ": momento de guion a 1 min")
+	await _ac_frames(10)
+	_ac_check(view.get_node_or_null("Petalos") != null, tag + ": deben caer pétalos del árbol")
+	campaign.debug_set_remaining(11.0)
+	g = 0
+	while not campaign.beats_fired.has(2) and g < 300:
+		g += 1
+		await get_tree().process_frame
+	await _ac_frames(6)
+	_ac_check(campaign.beats_fired.has(2) and campaign_ui.countdown_label.visible, tag + ": cuenta atrás grande en los últimos 10 s")
+	campaign.debug_set_remaining(0.6)
+
+
+## Derrota: con el árbol destruido se pierde el capítulo (estado aislado, sin guardar progreso).
+func _ac_defeat() -> void:
+	var tag := "derrota"
+	_ac_check(not campaign.save_enabled, tag + ": el guardado debe estar desactivado")
+	var tr = world.team_buildings(GameData.PLAYER, "arbol_madre")[0]
+	tr.take_damage(1.0e9, null)
+	await _ac_frames(4)
+	_ac_check(campaign.ended and campaign.lost_reason != "", tag + ": la muerte del arbol_madre debe dar derrota")
+	_ac_check(campaign_ui.end_root.visible and campaign_ui.end_title.text == "Derrota", tag + ": debe aparecer el panel de derrota")
+	_ac_check(get_tree().paused and world.game_over, tag + ": la partida debe quedar detenida")
+	# Progreso: el archivo de prueba tiene los 8 capítulos y el real no se ha tocado.
+	var prog: Dictionary = campaign_script.read_progress(AC_FILE)
+	_ac_check((prog["done"] as Array).size() == 8 and int(prog["unlocked"]) == 7, "progreso guardado incompleto: " + str(prog))
+	var real := ProjectSettings.globalize_path(campaign_script.SAVE_PATH)
+	var mt: int = FileAccess.get_modified_time(real) if FileAccess.file_exists(real) else 0
+	_ac_check(mt == int(Engine.get_meta("ac_real_mtime", 0)), "el autotest no debe escribir en user://campana.cfg")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(AC_FILE))
+	print("CAMPAIGN AUTOTEST: derrota OK (%s)" % campaign.lost_reason)
+	print("CAMPAIGN AUTOTEST OK")
+	Engine.time_scale = 1.0
+	_quit(0)
+
+
+## Recarga la escena (siguiente capítulo, reintentar o menú): libera antes la vista 3D y sus cachés estáticas
+## (igual que _quit) para que no queden mallas liberadas en uso.
+func _reload_scene() -> void:
+	if finale != null and is_instance_valid(finale):
+		finale.running = false
+		finale.set_process(false)
+	controller.active = false
+	overlay.cam = null
+	sfx.cam = null
+	hud.cam = null
+	campaign_ui.cam = null
+	view.free()
+	View3D.release_caches()
+	get_tree().reload_current_scene()

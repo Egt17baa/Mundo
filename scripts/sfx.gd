@@ -270,6 +270,115 @@ func _generate_effects() -> void:
 	sounds["defeat"] = _to_wav(_notes([392.0, 311.0, 262.0, 196.0], 0.3, 0.6, TRIANGLE, 0.25))
 
 
+# ---------------------------------------------------------------- Cinemática final y momentos de guion
+
+var finale_ready := false
+var _loops := {}
+
+
+## Genera (una sola vez) los sonidos de la sirena y de la cinemática final: sirena, rugido del Arca,
+## explosión, caída a tono menor y los acordes sostenidos (mayor → menor → una sola nota).
+func ensure_finale_audio() -> void:
+	if finale_ready:
+		return
+	finale_ready = true
+	# Sirena: barrido arriba y abajo.
+	var up := _synth(0.8, 520, 880, TRIANGLE, 0.0, 0.0, 0.05, 0.0, 0.3)
+	var down := _synth(0.8, 880, 520, TRIANGLE, 0.0, 0.0, 0.0, 0.5, 0.3)
+	sounds["siren"] = _to_wav(_mix(up, down, 0.8))
+	# Rugido de motores: ruido grave sostenido con un zumbido de 45 Hz.
+	var roar := _synth(6.0, 0, 0, SINE, 1.0, 0.07, 0.4, 0.5, 0.7)
+	roar = _mix(roar, _synth(6.0, 48, 40, SINE, 0.0, 0.0, 0.3, 0.4, 0.5), 0.0)
+	roar = _mix(roar, _synth(6.0, 0, 0, SINE, 1.0, 0.35, 0.5, 1.0, 0.18), 0.0)
+	sounds["f_roar"] = _to_wav(roar)
+	# Estruendo grave del impacto.
+	var boom := _synth(3.6, 0, 0, SINE, 1.0, 0.1, 0.002, 1.3, 0.9)
+	boom = _mix(boom, _synth(3.2, 70, 24, SINE, 0.0, 0.0, 0.002, 1.1, 0.8), 0.0)
+	boom = _mix(boom, _synth(1.4, 0, 0, SINE, 1.0, 0.5, 0.001, 2.5, 0.5), 0.0)
+	sounds["f_boom"] = _to_wav(boom)
+	# Caída de tono: del acorde mayor a la nota grave.
+	var fall := _synth(3.5, 440, 98, TRIANGLE, 0.0, 0.0, 0.05, 1.0, 0.3)
+	fall = _mix(fall, _synth(3.5, 330, 73, SINE, 0.0, 0.0, 0.05, 1.0, 0.25), 0.0)
+	sounds["f_fall"] = _to_wav(fall)
+	# Silo: golpe seco y rechinar.
+	sounds["f_silo"] = _to_wav(_mix(_synth(0.9, 0, 0, SINE, 1.0, 0.12, 0.02, 1.4, 0.45),
+		_synth(0.6, 90, 55, SQUARE, 0.0, 0.0, 0.01, 1.5, 0.12), 0.0))
+	# Lanzamiento de misil.
+	sounds["f_missile"] = _to_wav(_mix(_synth(1.4, 0, 0, SINE, 1.0, 0.3, 0.1, 1.2, 0.4),
+		_synth(1.2, 140, 700, SAW, 0.0, 0.0, 0.05, 1.3, 0.06), 0.0))
+	# Acordes sostenidos con ciclos enteros en 4 s (bucle perfecto).
+	var rate := 8000
+	var major := PackedFloat32Array()
+	for f in [110.0, 220.0, 165.0, 275.0, 330.0]:
+		major = _mix(major, _voice(4.0, f, TRIANGLE, 0.0, 0.0, 0.16, 0.5, 0.0, rate), 0.0, rate)
+	sounds["f_pad_major"] = _to_wav(major, rate, true)
+	var minor := PackedFloat32Array()
+	for f2 in [110.0, 220.0, 165.0, 264.0, 330.0]:
+		minor = _mix(minor, _voice(4.0, f2, TRIANGLE, 0.0, 0.0, 0.16, 0.5, 0.0, rate), 0.0, rate)
+	sounds["f_pad_minor"] = _to_wav(minor, rate, true)
+	var note := _voice(4.0, 110.0, SINE, 0.0, 0.0, 0.34, 0.6, 0.0, rate)
+	note = _mix(note, _voice(4.0, 55.0, SINE, 0.0, 0.0, 0.2, 0.6, 0.0, rate), 0.0, rate)
+	sounds["f_note"] = _to_wav(note, rate, true)
+
+
+## Reproduce un sonido una vez con su propio reproductor (para sonidos largos); se libera solo.
+func play_oneshot(sound_name: String, vol_db: float = 0.0) -> void:
+	if not sound_on or not sounds.has(sound_name):
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = sounds[sound_name]
+	p.volume_db = vol_db
+	add_child(p)
+	p.finished.connect(p.queue_free)
+	p.play()
+
+
+## Bucle sostenido con nombre (acordes de la cinemática). El volumen se funde en `fade` segundos.
+func loop_start(sound_name: String, vol_db: float, fade: float = 0.0) -> void:
+	if not sounds.has(sound_name):
+		return
+	var p: AudioStreamPlayer = _loops.get(sound_name)
+	if p == null or not is_instance_valid(p):
+		p = AudioStreamPlayer.new()
+		p.stream = sounds[sound_name]
+		p.volume_db = -60.0 if fade > 0.0 else vol_db
+		add_child(p)
+		_loops[sound_name] = p
+		if sound_on:
+			p.play()
+	loop_volume(sound_name, vol_db, fade)
+
+
+func loop_volume(sound_name: String, vol_db: float, fade: float) -> void:
+	var p: AudioStreamPlayer = _loops.get(sound_name)
+	if p == null or not is_instance_valid(p):
+		return
+	if fade <= 0.0:
+		p.volume_db = vol_db
+	else:
+		create_tween().tween_property(p, "volume_db", vol_db, fade)
+
+
+func loop_stop(sound_name: String, fade: float = 0.5) -> void:
+	var p: AudioStreamPlayer = _loops.get(sound_name)
+	if p == null or not is_instance_valid(p):
+		return
+	_loops.erase(sound_name)
+	var tw := create_tween()
+	tw.tween_property(p, "volume_db", -60.0, maxf(fade, 0.01))
+	tw.tween_callback(p.queue_free)
+
+
+## Apaga la música de la época con un fundido.
+func music_fade_out(fade: float = 1.5) -> void:
+	if fade_tween != null and fade_tween.is_valid():
+		fade_tween.kill()
+	wanted_era = playing_era if playing_era >= 0 else wanted_era
+	fade_tween = create_tween()
+	fade_tween.tween_property(music_player, "volume_db", -60.0, fade)
+	fade_tween.tween_callback(music_player.stop)
+
+
 # ---------------------------------------------------------------- Efectos por época
 
 func _generate_era_effects() -> void:

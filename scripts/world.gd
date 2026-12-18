@@ -5,6 +5,9 @@ extends Node2D
 signal message(text: String)
 signal game_finished(victory: bool)
 signal epoch_changed(team: int, epoch: int)
+## Campaña: un edificio ha sido destruido / completado.
+signal building_destroyed(kind: String, team: int)
+signal building_completed(b)
 ## Se emite al crear cualquier entidad (unidad, edificio, recurso, proyectil o marcador).
 signal entity_spawned(e)
 
@@ -27,6 +30,16 @@ var fog: Fog
 var sfx = null
 var grid := {}
 var notified := {}
+## Campaña: la partida la gestiona el gestor de campaña (la destrucción del CU enemigo no termina sola).
+var campaign_mode := false
+## Última época (índice) a la que se puede avanzar (campaña); 99 = sin límite.
+var max_epoch := 99
+## Edificios de campaña construibles por el jugador además de BUILD_ORDER (p. ej. "arca" en el capítulo 8).
+var buildable_extra: Array = []
+## Multiplicador de alcance de las torres de cada equipo.
+var tower_mult := [1.0, 1.0]
+## Recursos recogidos por equipo y tipo desde el inicio de la partida.
+var gathered_res := [{}, {}]
 var pop_count := [0, 0]
 var cap_cache := [0, 0]
 var last_alert_pos := Vector2.ZERO
@@ -50,6 +63,7 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 	fx = Node2D.new()
 	fx.name = "FX"
 	add_child(fx)
+	gathered_res = [{}, {}]
 	teams = []
 	for i in 2:
 		var t := {"epoch": start_epoch, "advancing": false, "advance_timer": 0.0}
@@ -85,6 +99,8 @@ func _process(delta: float) -> void:
 				else:
 					message.emit("El enemigo ha avanzado a la %s" % ename)
 				epoch_changed.emit(t, int(td["epoch"]))
+				for tb in team_buildings(t, "arbol_madre"):
+					tb.refresh_tree_stats()
 
 
 # ---------------------------------------------------------------- Generación del mapa
@@ -240,9 +256,12 @@ func on_entity_died(e) -> void:
 	elif e is Building:
 		buildings.erase(e)
 		_recompute_caps()
+		building_destroyed.emit(e.kind, t)
 		if e.kind == "centro" and get_tc(t) == null and not game_over:
-			game_over = true
-			game_finished.emit(t != GameData.PLAYER)
+			# En campaña solo la caída del CU del jugador termina la partida: el enemigo lo gestionan los objetivos.
+			if not campaign_mode or t == GameData.PLAYER:
+				game_over = true
+				game_finished.emit(t != GameData.PLAYER)
 
 
 ## Un religioso ha convertido a la unidad u: pasa al equipo new_team.
@@ -285,6 +304,7 @@ func on_building_completed(b) -> void:
 		b.queue_free()
 		return
 	_recompute_caps()
+	building_completed.emit(b)
 	if b.team == GameData.PLAYER:
 		message.emit("%s terminado" % b.display_name())
 		sound("complete")
@@ -293,7 +313,8 @@ func on_building_completed(b) -> void:
 func _recompute_caps() -> void:
 	cap_cache = [0, 0]
 	for b in buildings:
-		cap_cache[b.team] += b.pop_provided()
+		if b.team < 2:
+			cap_cache[b.team] += b.pop_provided()
 	for t in 2:
 		cap_cache[t] = mini(cap_cache[t], GameData.MAX_POP)
 
@@ -352,11 +373,15 @@ func add_res(t: int, r: String, amount: float) -> void:
 		return
 	teams[t][r] = res(t, r) + amount
 	stats[t]["gathered"] += amount
+	if amount > 0.0:
+		gathered_res[t][r] = float(gathered_res[t].get(r, 0.0)) + amount
 
 
 func epoch(t: int) -> int:
 	if teams.is_empty():
 		return 0
+	if t >= teams.size():
+		t = GameData.PLAYER   # equipo neutral (Santuario): la época del jugador
 	return int(teams[t]["epoch"])
 
 
@@ -393,7 +418,7 @@ func advance_progress(t: int) -> float:
 
 
 func can_advance(t: int) -> bool:
-	if epoch_locked:
+	if epoch_locked or epoch(t) >= max_epoch:
 		return false
 	return epoch(t) < GameData.EPOCHS.size() - 1 and not is_advancing(t)
 
@@ -422,6 +447,8 @@ func start_advance(t: int) -> String:
 
 func check_place(t: int, k: String, p: Vector2) -> String:
 	var d: Dictionary = GameData.BUILDINGS[k]
+	if bool(d.get("campaign", false)) and not (t == GameData.PLAYER and k in buildable_extra):
+		return "No se puede construir"
 	if int(d["epoch"]) > epoch(t):
 		return "Necesitas la %s" % GameData.epoch_name(int(d["epoch"]))
 	if not can_afford(t, d["cost"]):
@@ -569,7 +596,7 @@ func find_enemy_near(t: int, p: Vector2, r: float, units_only: bool = false):
 	if best != null or units_only:
 		return best
 	for b in buildings:
-		if b.team == t or b.dead:
+		if b.team == t or b.dead or b.team == GameData.NEUTRAL:
 			continue
 		var bp: Vector2 = b.position
 		var br: float = b.radius

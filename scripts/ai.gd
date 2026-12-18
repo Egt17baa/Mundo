@@ -10,6 +10,12 @@ var think_timer := 0.0
 var wave_timer := 300.0
 var wave_size := 8
 var waves_sent := 0
+## Parámetros de campaña (vacío = partida libre, comportamiento clásico).
+var camp := false
+var passive_until := 0.0
+var wave_every := 0.0
+var aggression := 0.5
+var target_gatherers := false
 
 
 func setup(w, t: int, diff: int) -> void:
@@ -20,6 +26,27 @@ func setup(w, t: int, diff: int) -> void:
 	wave_timer = [480.0, 330.0, 230.0][diff]
 	wave_size = [5, 8, 12][diff]
 	think_timer = randf()
+
+
+## Aplica los parámetros `enemy` de un capítulo de campaña.
+## passive_until: segundos sin atacar · wave_every: periodo de oleadas (0 = sin oleadas) ·
+## aggression: ≥ 0,6 ataca al Árbol Madre en las últimas oleadas · target_gatherers: acosa a los aldeanos.
+func apply_campaign(p: Dictionary) -> void:
+	camp = true
+	passive_until = float(p.get("passive_until", 0.0))
+	wave_every = float(p.get("wave_every", 0.0))
+	aggression = float(p.get("aggression", 0.5))
+	target_gatherers = bool(p.get("target_gatherers", false))
+	wave_timer = passive_until if wave_every > 0.0 else 1.0e9
+
+
+## Contraataque: todo el ejército sale ya contra el jugador (y contra su Árbol Madre).
+func send_all() -> void:
+	var army: Array = []
+	for u in world.team_units(team):
+		if not u.is_villager() and not u.is_religious():
+			army.append(u)
+	_send_wave(army, true)
 
 
 func _process(delta: float) -> void:
@@ -124,6 +151,11 @@ func _think() -> void:
 				u.order_attack(threat)
 
 	# 8. Oleadas de ataque
+	if camp:
+		if wave_timer <= 0.0 and wave_every > 0.0 and army.size() >= 2:
+			_send_wave(army, false)
+			wave_timer = wave_every
+		return
 	if wave_timer <= 0.0 and army.size() >= wave_size:
 		var target = _attack_target()
 		if target != null:
@@ -134,6 +166,50 @@ func _think() -> void:
 			wave_size += 2 + difficulty
 			if enemy_team == GameData.PLAYER:
 				world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0)
+
+
+## Oleada de campaña. En las últimas oleadas (aggression ≥ 0,6) parte del ejército va a por el Árbol Madre.
+func _send_wave(army: Array, everything: bool) -> void:
+	var target = _attack_target()
+	if target == null or army.is_empty():
+		return
+	var final_waves := aggression >= 0.6 and (waves_sent >= 2 or everything)
+	var tree = null
+	for b in world.team_buildings(enemy_team, "arbol_madre"):
+		tree = b
+	var n_send := army.size() if everything else maxi(2, int(ceil(float(army.size()) * clampf(0.4 + aggression * 0.6, 0.0, 1.0))))
+	var victim = null
+	if target_gatherers:
+		victim = _gatherer_target()
+	var i := 0
+	for u in army:
+		if i >= n_send:
+			break
+		if u.is_religious():
+			continue
+		if final_waves and tree != null and i % 2 == 1:
+			u.order_attack(tree)
+		elif victim != null and i % 3 != 0:
+			u.order_move(victim.position, true)
+		else:
+			u.order_move(target.position, true)
+		i += 1
+	waves_sent += 1
+	if enemy_team == GameData.PLAYER:
+		world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0)
+
+
+## Aldeano del jugador que recolecta (el oro primero), para acosarlo.
+func _gatherer_target():
+	var best = null
+	for u in world.team_units(enemy_team):
+		if not u.is_villager() or u.dead:
+			continue
+		if u.gather_type == "gold":
+			return u
+		if best == null and u.state == Unit.State.GATHER:
+			best = u
+	return best
 
 
 func _attack_target():

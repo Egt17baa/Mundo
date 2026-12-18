@@ -29,7 +29,7 @@ func display_name() -> String:
 
 
 func take_damage(amount: float, attacker) -> void:
-	if dead:
+	if dead or bool(def.get("invulnerable", false)):
 		return
 	hp -= maxf(1.0, amount - armor)
 	hit_flash = 0.12

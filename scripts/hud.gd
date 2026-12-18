@@ -3,6 +3,7 @@ extends CanvasLayer
 ## Interfaz: barra de recursos, panel de selección con acciones, minimapa, botones rápidos y menús.
 
 signal start_requested(difficulty: int)
+signal campaign_requested
 
 const STATE_NAMES := ["Ocioso", "Moviéndose", "Atacando", "Recogiendo", "Llevando recursos", "Construyendo"]
 
@@ -40,6 +41,12 @@ var selected_era := 0
 var lock_era := false
 var lock_btn: Button
 var music_btn: Button
+## Controles de otras capas (p. ej. el panel de objetivos) que también deben bloquear los toques al mapa.
+var extra_blocking: Array = []
+## Si es true, el botón Atrás de Android no pausa (diapositivas y cinemática de la campaña).
+var input_locked := false
+var home_box: Control
+var free_box: Control
 
 
 func setup(w, c, camera: RtsCamera) -> void:
@@ -73,7 +80,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if world == null or not world.started or world.game_over:
+		if world == null or not world.started or world.game_over or input_locked:
 			return
 		if not get_tree().paused and controller.place_kind != "":
 			controller.cancel_place()
@@ -322,21 +329,42 @@ func _build_menu() -> void:
 	ver.add_theme_font_size_override("font_size", 16)
 	ver.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
 	vb.add_child(ver)
+	vb.add_theme_constant_override("separation", 8)
+	# Pantalla de inicio: campaña o partida libre.
+	var home := VBoxContainer.new()
+	home.add_theme_constant_override("separation", 14)
+	vb.add_child(home)
+	home_box = home
+	var story := Label.new()
+	story.text = "La Crónica del Árbol Madre: 8 capítulos, una época cada uno."
+	story.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	story.add_theme_font_size_override("font_size", 17)
+	home.add_child(story)
+	var camp_row := CenterContainer.new()
+	camp_row.add_child(_button("Campaña", func(): campaign_requested.emit(), Vector2(380, 76), 30))
+	home.add_child(camp_row)
+	var free_row := CenterContainer.new()
+	free_row.add_child(_button("Partida libre", func(): _show_free_menu(true), Vector2(380, 66), 26))
+	home.add_child(free_row)
+	# Partida libre (el menú de siempre)
+	var fvb := VBoxContainer.new()
+	fvb.add_theme_constant_override("separation", 8)
+	vb.add_child(fvb)
+	free_box = fvb
 	var sub := Label.new()
 	sub.text = "De la Edad de Piedra a la Edad Atómica: destruye el Centro Urbano enemigo."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 18)
-	vb.add_child(sub)
-	vb.add_theme_constant_override("separation", 8)
+	fvb.add_child(sub)
 	# Época inicial
-	vb.add_child(_menu_label("Época en la que quieres jugar:"))
+	fvb.add_child(_menu_label("Época en la que quieres jugar:"))
 	var era_grid := GridContainer.new()
 	era_grid.columns = 4
 	era_grid.add_theme_constant_override("h_separation", 10)
 	era_grid.add_theme_constant_override("v_separation", 8)
 	var era_center := CenterContainer.new()
 	era_center.add_child(era_grid)
-	vb.add_child(era_center)
+	fvb.add_child(era_center)
 	var group := ButtonGroup.new()
 	var era_names: Array = GameData.EPOCH_SHORT
 	for e in era_names.size():
@@ -350,16 +378,19 @@ func _build_menu() -> void:
 	var lock_row := HBoxContainer.new()
 	lock_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	lock_row.add_child(lock_btn)
-	vb.add_child(lock_row)
+	fvb.add_child(lock_row)
 	# Dificultad: al tocarla empieza la partida
-	vb.add_child(_menu_label("Dificultad (toca para empezar):"))
+	fvb.add_child(_menu_label("Dificultad (toca para empezar):"))
 	var hb := HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 14)
-	vb.add_child(hb)
+	fvb.add_child(hb)
 	for d in 3:
 		var diff: int = d
 		hb.add_child(_button(GameData.DIFFICULTY_NAMES[d], func(): _on_start(diff), Vector2(170, 62), 24))
+	var back_row := CenterContainer.new()
+	back_row.add_child(_button("Volver", func(): _show_free_menu(false), Vector2(200, 44), 18))
+	fvb.add_child(back_row)
 	var help := Label.new()
 	help.add_theme_font_size_override("font_size", 13)
 	help.text = "Toca para seleccionar y toca el suelo, un recurso o un enemigo para dar órdenes · arrastra = cámara · pellizca = zoom\n" \
@@ -367,8 +398,15 @@ func _build_menu() -> void:
 		+ "Religiosos (Templo): curan a los tuyos y, si tocas un enemigo, lo convierten a tu bando"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help.add_theme_color_override("font_color", Color(0.85, 0.85, 0.8))
-	vb.add_child(help)
+	fvb.add_child(help)
+	fvb.visible = false
 	menu_panel.visible = false
+
+
+## Alterna entre la pantalla de inicio (Campaña / Partida libre) y el menú de partida libre.
+func _show_free_menu(free: bool) -> void:
+	free_box.visible = free
+	home_box.visible = not free
 
 
 func _menu_label(text: String) -> Label:
@@ -425,6 +463,7 @@ func _build_pause_panel() -> void:
 # ---------------------------------------------------------------- Estados de pantalla
 
 func show_menu() -> void:
+	_show_free_menu(false)
 	menu_panel.visible = true
 	_set_game_ui_visible(false)
 
@@ -494,6 +533,9 @@ func is_over_ui(p: Vector2) -> bool:
 		return true
 	for c in blocking:
 		if c.is_visible_in_tree() and c.get_global_rect().has_point(p):
+			return true
+	for c2 in extra_blocking:
+		if is_instance_valid(c2) and c2.is_visible_in_tree() and c2.get_global_rect().has_point(p):
 			return true
 	return false
 
@@ -593,7 +635,7 @@ func _rebuild_actions() -> void:
 	var mine: Array = controller.my_units()
 	var b = controller.selected_building()
 	if controller.has_villagers():
-		for k in GameData.BUILD_ORDER:
+		for k in build_options():
 			var d: Dictionary = GameData.BUILDINGS[k]
 			if int(d["epoch"]) > ep:
 				continue
@@ -610,6 +652,14 @@ func _rebuild_actions() -> void:
 			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(GameData.PLAYER))
 		if not b.queue.is_empty():
 			_add_action("Cancelar\núltimo", func(): b.cancel_last())
+
+
+## Edificios que puede construir el aldeano: los de siempre y, en campaña, los especiales permitidos (el Arca).
+func build_options() -> Array:
+	var out: Array = GameData.BUILD_ORDER.duplicate()
+	for k in world.buildable_extra:
+		out.append(k)
+	return out
 
 
 func _add_action(text: String, cb: Callable, cost: Dictionary = {}) -> void:
@@ -650,8 +700,9 @@ func _update_info(sel: Array) -> void:
 		sel_title.text = s.display_name()
 		sel_info.text = "Quedan %d de %s" % [int(s.amount), GameData.RES_NAMES[s.res_type]]
 		return
-	var enemy: bool = s.team != GameData.PLAYER
-	sel_title.text = s.display_name() + ("  (enemigo)" if enemy else "")
+	var enemy: bool = s.team == GameData.ENEMY
+	var neutral: bool = s.team == GameData.NEUTRAL
+	sel_title.text = s.display_name() + ("  (enemigo)" if enemy else ("  (neutral)" if neutral else ""))
 	var lines: Array = []
 	if s is Unit and s.is_religious():
 		lines.append("Vida %d/%d · Cura %d por segundo · Convierte en %d s · Alcance %d" % [
