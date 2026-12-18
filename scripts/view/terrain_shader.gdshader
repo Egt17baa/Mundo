@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode fog_disabled;   // el velo del entorno taparía el borde de la niebla de guerra
+render_mode fog_disabled;   // la neblina es propia (wx_fog_amount): el entorno no usa niebla
 // Terreno PBR: cuatro capas reales (hierba, tierra, roca, arena) mezcladas según la pendiente, la altura, el ruido
 // y la cercanía a las bases (UV2.x = tierra pisada, UV2.y = arena de orilla, calculadas en View3D). El color por
 // vértice conserva la paleta del mapa; las texturas aportan el detalle. Antirrepetición: dos escalas mezcladas con
@@ -7,8 +7,8 @@ render_mode fog_disabled;   // el velo del entorno taparía el borde de la niebl
 #include "res://scripts/view/fog_common.gdshaderinc"
 #include "res://scripts/view/weather_common.gdshaderinc"
 
-uniform sampler2DArray t_alb : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2DArray t_nrm : filter_linear_mipmap, repeat_enable;
+uniform sampler2DArray t_alb : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray t_nrm : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray t_rgh : filter_linear_mipmap, repeat_enable;
 // Color medio lineal de cada textura del terreno (hierba, tierra, roca, arena).
 const vec3 T_AVG[4] = vec3[](
@@ -17,12 +17,13 @@ const vec3 T_AVG[4] = vec3[](
 	vec3(0.3813, 0.3231, 0.2582),
 	vec3(0.2195, 0.1683, 0.1046)
 );
-uniform int quality = 2;   // 0: una escala, sin normales
+uniform int quality = 2;   // 0 (Baja): una sola lectura de textura; 1 (Media): albedo a una escala, sin normales ni rugosidad; 2 (Alta): completo
 uniform float water_y = -1.4;
 
 varying vec3 wpos;
 varying vec3 wnorm;
 varying vec2 masks;
+varying float cshade;   // sombra de las nubes, por vértice (las manchas son enormes frente a la malla de 2 m)
 
 const float SC[4] = float[](0.5, 0.42, 0.3, 0.4);       // teselas por metro de cada capa
 const float CHROMA[4] = float[](0.55, 0.45, 1.0, 0.5);
@@ -31,13 +32,14 @@ void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnorm = NORMAL;
 	masks = UV2;
+	cshade = wx_cloud_shade(wpos.xz, TIME);
 }
 
 // Muestra una capa con dos escalas para romper la repetición.
 vec4 layer_alb(int l, vec2 p, float mixk) {
 	float s = SC[l];
 	vec4 a = texture(t_alb, vec3(p * s, float(l)));
-	if (quality > 0) {
+	if (quality > 1) {
 		// Segunda escala girada (sin repetición apreciable).
 		vec2 q = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * s * 0.23;
 		vec4 b = texture(t_alb, vec3(q, float(l)));
@@ -92,36 +94,49 @@ void fragment() {
 	float wr = w_rock / total;
 	float ws = w_sand * (1.0 - w_rock) / total;
 
-	if (wg > 0.01) {
-		vec3 a = layer_alb(0, p, mixk).rgb;
-		col += vc * detail(a, 0) * wg;
-		rough += layer_rgh(0, p) * wg;
-		if (quality > 0) { tn += layer_nrm(0, p, mixk) * wg; }
-	}
-	if (wd > 0.01) {
-		vec3 a = layer_alb(1, p, mixk).rgb;
-		col += vc * detail(a, 1) * 1.05 * wd;
-		rough += layer_rgh(1, p) * wd;
-		if (quality > 0) { tn += layer_nrm(1, p, mixk) * wd; }
-	}
-	if (ws > 0.01) {
-		vec3 a = layer_alb(3, p, mixk).rgb;
-		col += vc * detail(a, 3) * ws;
-		rough += layer_rgh(3, p) * ws;
-		if (quality > 0) { tn += layer_nrm(3, p, mixk) * ws; }
-	}
-	if (wr > 0.01) {
-		// Roca: proyección triplanar para que los acantilados no se estiren.
-		vec3 w = pow(abs(n), vec3(4.0));
-		w /= (w.x + w.y + w.z);
-		vec3 a = layer_alb(2, wpos.zy, mixk).rgb * w.x + layer_alb(2, p, mixk).rgb * w.y + layer_alb(2, wpos.xy, mixk).rgb * w.z;
-		vec3 base = mix(vec3(lum_vc), vc, 0.3) * detail(a, 2) * 1.15;
-		col += base * wr;
-		rough += 0.9 * wr;
-		if (quality > 0) { tn += layer_nrm(2, p, mixk) * wr; }
+	if (quality == 0) {
+		// Baja: una sola lectura, de la capa dominante.
+		int l = 0;
+		float best = wg;
+		if (wd > best) { l = 1; best = wd; }
+		if (ws > best) { l = 3; best = ws; }
+		if (wr > best) { l = 2; }
+		vec3 a = texture(t_alb, vec3(p * SC[l], float(l))).rgb;
+		col = vc * detail(a, l) * (l == 2 ? 1.15 : 1.0);
+		rough = 0.9;
+	} else {
+		if (wg > 0.01) {
+			vec3 a = layer_alb(0, p, mixk).rgb;
+			col += vc * detail(a, 0) * wg;
+			if (quality > 1) { rough += layer_rgh(0, p) * wg; tn += layer_nrm(0, p, mixk) * wg; } else { rough += 0.9 * wg; }
+		}
+		if (wd > 0.01) {
+			vec3 a = layer_alb(1, p, mixk).rgb;
+			col += vc * detail(a, 1) * 1.05 * wd;
+			if (quality > 1) { rough += layer_rgh(1, p) * wd; tn += layer_nrm(1, p, mixk) * wd; } else { rough += 0.9 * wd; }
+		}
+		if (ws > 0.01) {
+			vec3 a = layer_alb(3, p, mixk).rgb;
+			col += vc * detail(a, 3) * ws;
+			if (quality > 1) { rough += layer_rgh(3, p) * ws; tn += layer_nrm(3, p, mixk) * ws; } else { rough += 0.85 * ws; }
+		}
+		if (wr > 0.01) {
+			vec3 a;
+			if (quality > 1) {
+				// Roca: proyección triplanar para que los acantilados no se estiren.
+				vec3 w = pow(abs(n), vec3(4.0));
+				w /= (w.x + w.y + w.z);
+				a = layer_alb(2, wpos.zy, mixk).rgb * w.x + layer_alb(2, p, mixk).rgb * w.y + layer_alb(2, wpos.xy, mixk).rgb * w.z;
+				tn += layer_nrm(2, p, mixk) * wr;
+			} else {
+				a = layer_alb(2, p, mixk).rgb;
+			}
+			col += mix(vec3(lum_vc), vc, 0.3) * detail(a, 2) * 1.15 * wr;
+			rough += 0.9 * wr;
+		}
 	}
 	vec3 nn = n;
-	if (quality > 0) {
+	if (quality > 1) {
 		vec3 t = normalize(tn + vec3(0.0, 0.0, 0.0001));
 		// Whiteout sobre la normal geométrica (el plano de proyección es XZ).
 		nn = normalize(vec3(n.x + t.x * 0.9, n.y, n.z - t.y * 0.9));
@@ -135,10 +150,11 @@ void fragment() {
 	// Lluvia y nubes.
 	col *= 1.0 - 0.3 * g_wet;
 	rough = mix(rough, 0.3, g_wet * 0.7);
-	col *= wx_cloud_shade(p, TIME);
-	// Niebla de guerra.
-	float u = fog_unexplored(wpos);
-	col = fog_explored(col, wpos);
+	col *= cshade;
+	// Niebla de guerra (una sola lectura de la textura) y neblina lejana.
+	float fv = fog_value(wpos.xz);
+	float u = fog_unexplored(fv);
+	col = fog_explored(col, fv);
 	float fa = wx_fog_amount(length(VERTEX)) * (1.0 - u);
 	ALBEDO = col * (1.0 - u) * (1.0 - fa);
 	EMISSION = fog_dark_color(wpos) * u + g_fog.rgb * fa;

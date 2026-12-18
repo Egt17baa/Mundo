@@ -50,6 +50,7 @@ var side_box: Control
 ## Suprime los controles de partida (botones laterales, minimapa, selección) mientras hay diapositivas.
 var ui_suppressed := false
 var quality_btns: Array = []
+var fps_btns: Array = []
 var vibration_btns: Array = []
 var free_box: Control
 
@@ -552,10 +553,13 @@ func _settings_row() -> Control:
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 12)
 	var q := _button("", func(): _cycle_quality(), Vector2(240, 52), 20)
+	var f := _button("", func(): _toggle_fps(), Vector2(240, 52), 20)
 	var v := _button("", func(): _toggle_vibration(), Vector2(240, 52), 20)
 	hb.add_child(q)
+	hb.add_child(f)
 	hb.add_child(v)
 	quality_btns.append(q)
+	fps_btns.append(f)
 	vibration_btns.append(v)
 	_update_settings_buttons()
 	return hb
@@ -564,6 +568,8 @@ func _settings_row() -> Control:
 func _update_settings_buttons() -> void:
 	for b in quality_btns:
 		b.text = "Calidad: %s" % GraphicsSettings.quality_name(GraphicsSettings.get_quality())
+	for b in fps_btns:
+		b.text = "FPS: 30 (ahorro)" if GraphicsSettings.get_fps() < 60 else "FPS: 60"
 	for b in vibration_btns:
 		b.text = "Vibración: %s" % ("Sí" if GraphicsSettings.is_vibration() else "No")
 
@@ -577,6 +583,11 @@ func _view3d() -> Node:
 
 func _cycle_quality() -> void:
 	GraphicsSettings.set_quality((GraphicsSettings.get_quality() + 1) % 3, _view3d())
+	_update_settings_buttons()
+
+
+func _toggle_fps() -> void:
+	GraphicsSettings.set_fps(30 if GraphicsSettings.get_fps() >= 60 else 60)
 	_update_settings_buttons()
 
 

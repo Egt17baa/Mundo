@@ -9,7 +9,9 @@ extends RefCounted
 ##   GraphicsSettings.quality_name(q)           "Baja" / "Media" / "Alta".
 ##   GraphicsSettings.apply(view3d)             (re)aplica la calidad guardada; `View3D` ya lo hace en `_ready`.
 ##   GraphicsSettings.vibrate(ms)               vibra el móvil (si `vibration` está activa; no hace nada en PC).
-## Por defecto: Alta en PC y Media en Android/iOS. Según el renderizador activo se omiten los efectos que no
+##   GraphicsSettings.set_fps(30|60) / get_fps()   tope de fotogramas (30 = ahorro de batería; 30 por defecto en móvil, 60 en PC).
+## Por defecto: Alta en PC y Media en Android/iOS. Media está pensada para el móvil: barata (una división de sombras,
+## sin SSAO/SSIL/SDFGI/niebla volumétrica/glow, textura de una sola lectura, MSAA 2x) pero nítida (escala 3D 1,0). Según el renderizador activo se omiten los efectos que no
 ## soporta (SSAO, SSIL, SDFGI y niebla volumétrica solo en Forward+; con OpenGL/compatibilidad solo hay sombras,
 ## niebla, glow y texturas), así que cualquier calidad funciona con `--rendering-driver opengl3`.
 
@@ -18,6 +20,7 @@ const NAMES: Array = ["Baja", "Media", "Alta"]
 
 static var quality := 2
 static var vibration := true
+static var fps := 60
 static var _loaded := false
 static var _last_vibe_ms := 0
 
@@ -27,19 +30,30 @@ static func _ensure() -> void:
 		return
 	_loaded = true
 	quality = default_quality()
+	fps = 30 if is_mobile() else 60
 	var cf := ConfigFile.new()
 	if cf.load(PATH) == OK:
 		quality = clampi(int(cf.get_value("graficos", "calidad", quality)), 0, 2)
 		vibration = bool(cf.get_value("graficos", "vibracion", vibration))
+		fps = 60 if int(cf.get_value("graficos", "fps", fps)) >= 60 else 30
+
+
+static func is_mobile() -> bool:
+	return OS.has_feature("android") or OS.has_feature("ios")
 
 
 static func default_quality() -> int:
-	return 1 if (OS.has_feature("android") or OS.has_feature("ios")) else 2
+	return 1 if is_mobile() else 2
 
 
 static func get_quality() -> int:
 	_ensure()
 	return quality
+
+
+static func get_fps() -> int:
+	_ensure()
+	return fps
 
 
 static func is_vibration() -> bool:
@@ -56,6 +70,7 @@ static func _save() -> void:
 	cf.load(PATH)
 	cf.set_value("graficos", "calidad", quality)
 	cf.set_value("graficos", "vibracion", vibration)
+	cf.set_value("graficos", "fps", fps)
 	cf.save(PATH)
 
 
@@ -65,6 +80,24 @@ static func set_quality(q: int, view: Node = null) -> void:
 	_save()
 	if view != null:
 		apply(view)
+
+
+## Tope de fotogramas: 30 (ahorro de batería y calor) o 60. Se guarda y se aplica al instante.
+static func set_fps(v: int) -> void:
+	_ensure()
+	fps = 60 if v >= 60 else 30
+	_save()
+	apply_fps()
+
+
+## Aplica el tope de FPS. En headless y en las pruebas automáticas no hay tope (irían más lentas sin motivo).
+static func apply_fps() -> void:
+	_ensure()
+	var free := DisplayServer.get_name() == "headless"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--autotest") or a.begins_with("--screenshot") or a.begins_with("--campaign-shot") or a == "--finale":
+			free = true
+	Engine.max_fps = 0 if free else fps
 
 
 static func set_vibration(on: bool) -> void:
@@ -117,21 +150,21 @@ static func apply(view: Node) -> void:
 	_ensure()
 	var q := quality
 	var fwd := is_forward_plus()
-	var mob := method() == "mobile"
 	var compat := is_compat()
+	apply_fps()
 	Materials.set_texture_quality(q)
-	FxView.particle_mult = [0.4, 0.7, 1.0][q]
+	FxView.particle_mult = [0.35, 0.5, 1.0][q]
 	if view == null or not is_instance_valid(view):
 		return
 	var vp: Viewport = view.get_viewport()
-	# Sombras del sol.
+	# Sombras del sol: Baja y Media, una sola división en ortogonal; Alta, 4 cascadas. La distancia la ajusta
+	# `View3D` según la cámara (solo cubre lo que se ve), así que aquí solo va la resolución y el filtro.
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][q], true)
-	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][q])
+	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][q])
 	var sun: DirectionalLight3D = view.sun
 	if sun != null:
 		sun.shadow_enabled = true
-		sun.directional_shadow_max_distance = [90.0, 140.0, 190.0][q]
-		sun.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][q]
+		sun.directional_shadow_mode = [DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_ORTHOGONAL, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS][q]
 		sun.light_volumetric_fog_energy = 1.0 if (fwd and q == 2) else 0.0
 	# Entorno.
 	var env: Environment = view.env_node.environment
@@ -142,7 +175,7 @@ static func apply(view: Node) -> void:
 			env.ssao_intensity = 2.2
 			env.ssao_power = 1.6
 			env.ssao_detail = 0.6
-		env.ssil_enabled = fwd and q >= 2 and not OS.has_feature("android")
+		env.ssil_enabled = fwd and q >= 2 and not is_mobile()
 		if env.ssil_enabled:
 			env.ssil_intensity = 0.8
 			env.ssil_radius = 4.0
@@ -151,22 +184,26 @@ static func apply(view: Node) -> void:
 			env.sdfgi_cascades = 4
 			env.sdfgi_min_cell_size = 0.6
 			env.sdfgi_use_occlusion = true
-		env.volumetric_fog_enabled = fwd and q >= 2
+		env.volumetric_fog_enabled = fwd and q >= 2 and not is_mobile()
 		if env.volumetric_fog_enabled:
-			env.volumetric_fog_density = 0.0045
-			env.volumetric_fog_length = 90.0
+			env.volumetric_fog_density = 0.0012
+			env.volumetric_fog_length = 120.0
 			env.volumetric_fog_albedo = Color(0.9, 0.92, 0.96)
-			env.volumetric_fog_ambient_inject = 0.4
+			env.volumetric_fog_ambient_inject = 0.3
 			env.volumetric_fog_gi_inject = 0.0
-		env.glow_enabled = q >= 1
-		env.glow_intensity = 0.55 if q >= 2 else 0.4
+		env.glow_enabled = q >= 2 and not is_mobile()   # el glow cuesta ancho de banda en la GPU del móvil
+		env.glow_intensity = 0.5
 		env.adjustment_enabled = true
-	# Resolución interna y antialiasing.
-	var scale: float = [0.7, 0.85 if mob else 1.0, 1.0][q]
+	# Nitidez: resolución 3D nativa (sin FSR salvo en Baja) y MSAA (barato en las GPU de móvil por mosaicos).
+	# Sin MSAA (Baja, o compatibilidad) se usa FXAA.
+	var scale: float = [0.75, 1.0, 1.0][q]
 	vp.scaling_3d_scale = scale
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if (scale < 1.0 and not compat) else Viewport.SCALING_3D_MODE_BILINEAR
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q] if not compat else Viewport.MSAA_DISABLED
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (q == 1 and not mob) else Viewport.SCREEN_SPACE_AA_DISABLED
+	var msaa: int = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
+	if compat:
+		msaa = Viewport.MSAA_DISABLED
+	vp.msaa_3d = msaa
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if (msaa == Viewport.MSAA_DISABLED and not compat) else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Hierba, texturas, clima y luces nocturnas.
 	if view.has_method("set_quality"):
 		view.set_quality(q)

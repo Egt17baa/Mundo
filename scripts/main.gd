@@ -129,7 +129,7 @@ func _start_game(diff: int) -> void:
 	var tc = world.get_tc(GameData.PLAYER)
 	if tc != null:
 		cam.focus = tc.position + Vector2(0, -60)
-	cam.zoom = 1.0
+	cam.zoom = 1.6  # ~60 m: tropas legibles en el móvil
 	cam.yaw = 0.0
 	cam.snap()
 	controller.active = true
@@ -326,7 +326,7 @@ func _start_chapter(idx: int) -> void:
 	if tc != null:
 		focus = tc.position
 		cam.focus = tc.position + Vector2(0, -60)
-	cam.zoom = 1.0
+	cam.zoom = 1.6
 	cam.yaw = 0.0
 	cam.snap()
 	controller.active = true

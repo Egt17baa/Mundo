@@ -592,6 +592,11 @@ static func muzzle_of(kind: String) -> Vector3:
 	return HAND + Vector3(0, 0, 0.5)
 
 
+## Arma procedural suelta (sin brazo), con el origen en el hombro del esquema antiguo; la usa CharacterLibrary.
+static func weapon_mesh(u) -> ArrayMesh:
+	return MeshUtil.cached("uwp:%s:%d" % [u.kind, u.team], func(st: SurfaceTool): _weapon_right(st, u))
+
+
 static func _weapon_right(st: SurfaceTool, u) -> void:
 	var h := HAND
 	var team := tc(u)
@@ -1158,9 +1163,9 @@ static func launcher_rack(u) -> ArrayMesh:
 
 static func base_height(u) -> float:
 	if u.cls == "cavalry":
-		return 2.0 if u.epoch_tier < 6 else (1.9 if u.epoch_tier == 6 else 1.8)
+		return 2.35 if u.epoch_tier < 6 else (1.9 if u.epoch_tier == 6 else 1.8)
 	if u.cls == "siege":
 		return 2.0 if u.epoch_tier != 3 else 2.4
 	if u.cls == "religious":
-		return 2.1
-	return 2.05
+		return 2.0
+	return 1.95

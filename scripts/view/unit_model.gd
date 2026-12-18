@@ -1,6 +1,8 @@
 class_name UnitModel
 extends RefCounted
-## Modelos 3D de las unidades (fase B1): figuritas low-poly articuladas con animación procedural.
+## Modelos 3D de las unidades. Las personas (fase G) son personajes CC0 de Quaternius con esqueleto y animaciones
+## (scripts/view/characters/: CharacterLibrary, CharacterActor, HorseActor); los vehículos y el asedio siguen siendo
+## figuras procedurales articuladas con animación por código (y también las personas si faltara algún modelo).
 ## API estable:
 ##   UnitModel.build(unit) -> Node3D   con el método  animate(unit, delta)  en el nodo devuelto.
 ##   UnitModel.height_of(unit) -> float  altura aproximada en metros (para barras de vida).
@@ -75,6 +77,9 @@ class Rig extends Node3D:
 	var tank := false
 	var cannon := false
 	var guns_two_hand := false
+	var actor: CharacterActor      # persona con esqueleto (fase G); si es null se usa la figura procedural
+	var _unit = null
+	var _dying := false
 	var _t := 0.0
 	var _tool_key := ""
 	var _bundle_key := ""
@@ -96,6 +101,8 @@ class Rig extends Node3D:
 			_build_siege(u)
 		elif cls == "cavalry" and tier >= 6:
 			_build_tank(u)
+		elif CharacterLibrary.is_supported(u) and CharacterLibrary.available(u):
+			_build_character(u)
 		else:
 			rider = cls == "cavalry"
 			if rider:
@@ -104,6 +111,43 @@ class Rig extends Node3D:
 			_build_person(u, 1.3 if rider else 0.8)
 		if cls == "religious":
 			_build_aura()
+		set_process(actor != null)
+
+	# ------------------------------------------------------------ Personaje con esqueleto
+
+	func _build_character(u) -> void:
+		_unit = u
+		rider = cls == "cavalry"
+		actor = CharacterActor.new()
+		actor.build(u, body, rider)
+		flash = actor.flash
+
+	## Muerte: la vista suelta la unidad lógica; aquí se reproduce la animación de muerte mientras se hunde.
+	func _process(delta: float) -> void:
+		if actor == null:
+			return
+		if not _dying:
+			if is_instance_valid(_unit) and not _unit.dead:
+				return
+			_dying = true
+			actor.die()
+		actor.advance_death(delta)
+
+	func _animate_actor(u, attack_left: float) -> void:
+		var dist := 0.0
+		var vis := true
+		if is_inside_tree():
+			var cam := get_viewport().get_camera_3d()
+			if cam != null:
+				dist = cam.global_position.distance_to(global_position)
+				vis = cam.is_position_in_frustum(global_position + Vector3(0, 1.0, 0)) or cam.is_position_in_frustum(global_position)
+		actor.update(u, _last_delta, dist, vis)
+		if flash != null:
+			var att := clampf(attack_left / 0.3, 0.0, 1.0)
+			flash.visible = attack_left > 0.0 and (1.0 - att) < (0.45 if kind == "ametrallador" else 0.3)
+			if flash.visible:
+				var fs := 1.0 + 0.35 * sin(_t * 110.0)
+				flash.scale = Vector3(fs, fs, fs)
 
 	# ------------------------------------------------------------ Construcción
 
@@ -271,8 +315,11 @@ class Rig extends Node3D:
 
 	# ------------------------------------------------------------ Animación
 
+	var _last_delta := 0.0
+
 	func animate(u, delta: float) -> void:
 		_t += delta
+		_last_delta = delta
 		var far := false
 		if is_inside_tree():
 			var cam := get_viewport().get_camera_3d()
@@ -372,6 +419,9 @@ class Rig extends Node3D:
 		return want
 
 	func _animate_person(u, attack_left: float, far: bool) -> void:
+		if actor != null:
+			_animate_actor(u, attack_left)
+			return
 		var walking: bool = u.is_walking
 		var att := clampf(attack_left / 0.3, 0.0, 1.0)
 		var p := 1.0 - att

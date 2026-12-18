@@ -56,10 +56,17 @@ func _bar(e, screen: Rect2, _ppu: float, width: float) -> void:
 	var s := cam.world_to_screen(e.position, EntityView3D.top_height(e) + 0.5)
 	if not screen.has_point(s):
 		return
+	width = maxf(width, 34.0)
+	var frac := clampf(e.hp / e.max_hp, 0.0, 1.0)
 	var p := s - Vector2(width * 0.5, 0.0)
-	_canvas.draw_rect(Rect2(p - Vector2(1, 1), Vector2(width + 2, 7)), Color(0, 0, 0, 0.75))
-	var col := Color(0.25, 0.9, 0.25) if e.team == GameData.PLAYER else Color(0.95, 0.3, 0.2)
-	_canvas.draw_rect(Rect2(p, Vector2(width * clampf(e.hp / e.max_hp, 0.0, 1.0), 5)), col)
+	# Marco oscuro con borde claro y relleno que pasa de verde a amarillo y rojo según la vida: se lee sobre cualquier fondo.
+	_canvas.draw_rect(Rect2(p - Vector2(2, 2), Vector2(width + 4, 12)), Color(0, 0, 0, 0.9))
+	_canvas.draw_rect(Rect2(p - Vector2(1, 1), Vector2(width + 2, 10)), Color(0.12, 0.12, 0.12, 1.0))
+	var col := Color(0.3, 0.95, 0.3) if frac > 0.6 else (Color(1.0, 0.85, 0.2) if frac > 0.3 else Color(1.0, 0.28, 0.2))
+	if e.team != GameData.PLAYER:
+		col = Color(1.0, 0.35, 0.28) if frac > 0.3 else Color(1.0, 0.15, 0.15)
+	_canvas.draw_rect(Rect2(p, Vector2(width * frac, 8)), col)
+	_canvas.draw_rect(Rect2(p, Vector2(width * frac, 3)), col.lightened(0.35))
 
 
 func _draw_orders() -> void:

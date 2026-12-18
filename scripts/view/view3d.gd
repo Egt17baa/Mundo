@@ -26,6 +26,12 @@ var _decor_mis: Array = []     # [MultiMeshInstance3D, instancias totales]
 var _wave_tex: ImageTexture
 var _res_views: Array = []
 var _poll_t := 0.0
+var _quality := 2
+var _grass_k := 1.0              # factor extra de hierba visible según la distancia de la cámara
+var _shadow_d := -1.0
+const SHADOW_SPAN: Array = [40.0, 55.0, 90.0]            # metros de sombra por detrás del punto de enfoque, por calidad
+const GRASS_DENSITY: Array = [0.2, 0.4, 1.0]
+const GRASS_MAX_CAM: Array = [70.0, 95.0, 1000.0]       # más lejos que esto la hierba no se dibuja
 
 
 func _ready() -> void:
@@ -67,20 +73,44 @@ func freeze_cycle(on: bool) -> void:
 
 ## Calidad gráfica 0-2 (la llama `GraphicsSettings.apply`): hierba, agua, luces y lluvia.
 func set_quality(q: int) -> void:
-	var d: float = [0.3, 0.6, 1.0][q]
-	for e in _decor_mis:
-		var mi: MultiMeshInstance3D = e[0]
-		mi.multimesh.visible_instance_count = int(float(e[1]) * d)
+	_quality = q
+	_apply_grass()
+	_shadow_d = -1.0
 	if _terrain_mat != null:
-		_terrain_mat.set_shader_parameter("quality", 0 if q == 0 else 2)
+		_terrain_mat.set_shader_parameter("quality", q)
 		var t := Materials.terrain_textures()
 		_terrain_mat.set_shader_parameter("t_alb", t["alb"])
 		_terrain_mat.set_shader_parameter("t_nrm", t["nrm"])
 		_terrain_mat.set_shader_parameter("t_rgh", t["rgh"])
 	if _water_mat != null:
-		_water_mat.set_shader_parameter("quality", 0 if q == 0 else 2)
+		_water_mat.set_shader_parameter("quality", 2 if q >= 2 else 0)
 	if atmos != null:
 		atmos.set_quality(q)
+	_update_camera_dependent(true)
+
+
+## Hierba visible: densidad de la calidad por un factor de distancia; si la cámara está lejos, ni se dibuja.
+func _apply_grass() -> void:
+	var d: float = GRASS_DENSITY[_quality] * _grass_k
+	for e in _decor_mis:
+		var mi: MultiMeshInstance3D = e[0]
+		mi.multimesh.visible_instance_count = int(float(e[1]) * d)
+		mi.visible = d > 0.001
+
+
+## Lo que depende de la distancia de la cámara (unas 4 veces por segundo): el alcance de las sombras (solo lo
+## que se ve: más nítidas y baratas) y la hierba.
+func _update_camera_dependent(force: bool = false) -> void:
+	if cam == null or cam.camera == null:
+		return
+	var dist := cam.camera.global_position.distance_to(Coords.to3(cam.focus, Coords.ground_height(cam.focus)))
+	if sun != null and (force or absf(dist - _shadow_d) > 3.0):
+		_shadow_d = dist
+		sun.directional_shadow_max_distance = dist + float(SHADOW_SPAN[_quality])
+	var k := 0.0 if dist > float(GRASS_MAX_CAM[_quality]) else (1.0 if (dist < 110.0 or _quality >= 2) else 0.6)
+	if not is_equal_approx(k, _grass_k):
+		_grass_k = k
+		_apply_grass()
 
 
 ## La llama `Atmosphere` en cada actualización: el agua refleja los colores del cielo actual.
@@ -153,7 +183,7 @@ func _make_environment() -> void:
 	env.glow_bloom = 0.05
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.82, 0.82, 0.8)
-	env.fog_density = 0.0011
+	env.fog_density = 0.0   # la neblina de distancia la pintan los shaders (`g_fog`, ver `weather_common.gdshaderinc`)
 	env.fog_sky_affect = 0.4
 	env_node = WorldEnvironment.new()
 	env_node.name = "WorldEnvironment"
@@ -375,10 +405,8 @@ func _make_decor() -> void:
 		mi.multimesh = mm
 		mi.material_override = _decor_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visibility_range_end = 95.0
-		mi.visibility_range_end_margin = 15.0
-		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		add_child(mi)
+		_decor_mis.append([mi, xfs.size()])
 
 
 func _tuft_mesh(idx: int, col: Color) -> ArrayMesh:
@@ -421,6 +449,7 @@ func _process(delta: float) -> void:
 	_poll_t -= delta
 	if _poll_t <= 0.0:
 		_poll_t = 0.25
+		_update_camera_dependent()
 		var keep: Array = []
 		for v in _res_views:
 			if is_instance_valid(v):

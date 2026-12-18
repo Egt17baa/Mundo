@@ -52,6 +52,17 @@ var _slides_cb: Callable
 var _prev_cam := {}
 var _controller_was_active := false
 var _orbit_enabled := true
+# Narración
+const AUTO_WAIT := 1.2
+var narrator: Narrator
+var voice_btn: Button
+var auto_btn: Button
+var _slide_prefix := "cap0_intro"
+var _chapter_no := 0
+var _inter_n := 0
+var _narr_done := false
+var _auto_t := -1.0
+var _cps := TYPE_CPS
 
 
 func _ready() -> void:
@@ -70,6 +81,10 @@ func setup(h, c: RtsCamera, ctrl, s) -> void:
 	controller = ctrl
 	sfx = s
 	root.theme = hud._make_theme()
+	narrator = Narrator.new()
+	narrator.name = "Narrator"
+	add_child(narrator)
+	narrator.finished.connect(_on_narration_finished)
 	_build_menu()
 	_build_slides()
 	_build_end()
@@ -260,9 +275,45 @@ func _build_slides() -> void:
 	slide_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slide_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hb.add_child(slide_hint)
+	voice_btn = _small_button("", func(): _toggle_voice())
+	hb.add_child(voice_btn)
+	auto_btn = _small_button("", func(): _toggle_auto())
+	hb.add_child(auto_btn)
+	_refresh_narr_buttons()
 	slide_btn = _button("Continuar", func(): _advance(), Vector2(170, 48), 22)
 	hb.add_child(slide_btn)
 	slides_root.visible = false
+
+
+func _small_button(text: String, cb: Callable) -> Button:
+	var b := _button(text, cb, Vector2(104, 30), 14)
+	b.modulate = Color(1, 1, 1, 0.65)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return b
+
+
+func _refresh_narr_buttons() -> void:
+	voice_btn.text = "Voz: %s" % ("Sí" if narrator.voice_on else "No")
+	auto_btn.text = "Auto: %s" % ("Sí" if narrator.auto_on else "No")
+
+
+func _toggle_voice() -> void:
+	narrator.voice_on = not narrator.voice_on
+	narrator.save_prefs()
+	_refresh_narr_buttons()
+	if slides_active and not _narr_done:
+		_narrate_current()
+
+
+func _toggle_auto() -> void:
+	narrator.auto_on = not narrator.auto_on
+	narrator.save_prefs()
+	_refresh_narr_buttons()
+	_auto_t = -1.0
+
+
+func _on_narration_finished(_id: String) -> void:
+	_narr_done = true
 
 
 func _build_end() -> void:
@@ -438,6 +489,7 @@ func show_slides(slides: Array, header: String, focus: Vector2, cb: Callable) ->
 	_slides_cb = cb
 	slides_active = true
 	slide_title.text = header
+	_set_slide_prefix(header)
 	_prev_cam = {"focus": cam.focus, "zoom": cam.zoom, "yaw": cam.yaw}
 	cam.focus = focus
 	cam.zoom = 0.8
@@ -447,6 +499,31 @@ func show_slides(slides: Array, header: String, focus: Vector2, cb: Callable) ->
 	_set_chrome_hidden(true)
 	slides_root.visible = true
 	_show_slide()
+
+
+## Deduce el prefijo de los ids de voz a partir del encabezado que pasa main.gd.
+func _set_slide_prefix(header: String) -> void:
+	if header.begins_with("Capítulo "):
+		var parts := header.split(" ")
+		if parts.size() > 1:
+			_chapter_no = int(parts[1])
+		if header.contains("completado"):
+			_slide_prefix = "cap%d_outro" % _chapter_no
+		else:
+			_inter_n = 0
+			_slide_prefix = "cap%d_intro" % _chapter_no
+	elif header == "":
+		_slide_prefix = "cap%d_inter%d" % [_chapter_no, _inter_n]
+		_inter_n += 1
+	else:
+		_slide_prefix = "cap%d_x" % _chapter_no
+
+
+func _narrate_current() -> void:
+	var s: Dictionary = _slides[_slide_i]
+	_narr_done = false
+	_auto_t = -1.0
+	narrator.speak("%s_%d" % [_slide_prefix, _slide_i], String(s.get("text", "")))
 
 
 ## Oculta (y luego restaura) lo que se solaparía con el panel de diapositivas: botones laterales, minimapa,
@@ -474,6 +551,8 @@ func _show_slide() -> void:
 	slide_text.visible_characters = 0
 	_typed = 0.0
 	_typing = true
+	_cps = clampf(float(slide_text.text.length()) / maxf(Narrator.estimate(slide_text.text) - 0.6, 1.0), 12.0, TYPE_CPS * 1.5)
+	_narrate_current()
 	slide_hint.text = "Toca o pulsa Intro para continuar  ·  %d/%d" % [_slide_i + 1, _slides.size()]
 	slide_btn.text = "Continuar" if _slide_i < _slides.size() - 1 else "Seguir"
 
@@ -485,6 +564,7 @@ func _advance() -> void:
 		slide_text.visible_characters = -1
 		_typing = false
 		return
+	narrator.stop()
 	_slide_i += 1
 	if _slide_i >= _slides.size():
 		_close_slides()
@@ -493,6 +573,7 @@ func _advance() -> void:
 
 
 func _close_slides() -> void:
+	narrator.stop()
 	slides_active = false
 	slides_root.visible = false
 	_set_chrome_hidden(false)
@@ -538,12 +619,20 @@ func _process(delta: float) -> void:
 		obj_panel.visible = false
 		countdown_label.visible = false
 		if _typing:
-			_typed += delta * TYPE_CPS
+			_typed += delta * _cps
 			var total := slide_text.text.length()
 			slide_text.visible_characters = int(_typed)
 			if int(_typed) >= total:
 				slide_text.visible_characters = -1
 				_typing = false
+		if not _typing and narrator.auto_on and _narr_done:
+			if _auto_t < 0.0:
+				_auto_t = AUTO_WAIT
+			else:
+				_auto_t -= delta
+				if _auto_t <= 0.0:
+					_auto_t = -1.0
+					_advance()
 		if _orbit_enabled and cam != null and is_instance_valid(cam):
 			cam.yaw = wrapf(cam.yaw + 0.075 * delta, -PI, PI)
 	if _banner_t > 0.0:
