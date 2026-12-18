@@ -46,6 +46,11 @@ var extra_blocking: Array = []
 ## Si es true, el botón Atrás de Android no pausa (diapositivas y cinemática de la campaña).
 var input_locked := false
 var home_box: Control
+var side_box: Control
+## Suprime los controles de partida (botones laterales, minimapa, selección) mientras hay diapositivas.
+var ui_suppressed := false
+var quality_btns: Array = []
+var vibration_btns: Array = []
 var free_box: Control
 
 
@@ -197,6 +202,7 @@ func _build_side_buttons() -> void:
 	vb.add_child(_button("Centro", func(): controller.select_town_center()))
 	vb.add_child(_button("Alerta", func(): controller.focus(world.last_alert_pos)))
 	vb.add_child(_button("Deseleccionar", func(): controller.clear_selection(), Vector2(128, 56), 16))
+	side_box = vb
 	blocking.append(vb)
 	game_ui.append(vb)
 
@@ -346,6 +352,7 @@ func _build_menu() -> void:
 	var free_row := CenterContainer.new()
 	free_row.add_child(_button("Partida libre", func(): _show_free_menu(true), Vector2(380, 66), 26))
 	home.add_child(free_row)
+	home.add_child(_settings_row())
 	# Partida libre (el menú de siempre)
 	var fvb := VBoxContainer.new()
 	fvb.add_theme_constant_override("separation", 8)
@@ -388,6 +395,7 @@ func _build_menu() -> void:
 	for d in 3:
 		var diff: int = d
 		hb.add_child(_button(GameData.DIFFICULTY_NAMES[d], func(): _on_start(diff), Vector2(170, 62), 24))
+	fvb.add_child(_settings_row())
 	var back_row := CenterContainer.new()
 	back_row.add_child(_button("Volver", func(): _show_free_menu(false), Vector2(200, 44), 18))
 	fvb.add_child(back_row)
@@ -455,6 +463,7 @@ func _build_pause_panel() -> void:
 	vb.add_child(sound_btn)
 	music_btn = _button("Música: Sí", func(): _toggle_music(), Vector2(240, 60), 22)
 	vb.add_child(music_btn)
+	vb.add_child(_settings_row())
 	vb.add_child(_button("Reiniciar partida", func(): _restart(), Vector2(240, 60), 22))
 	vb.add_child(_button("Salir del juego", func(): get_tree().quit(), Vector2(240, 60), 22))
 	pause_panel.visible = false
@@ -492,7 +501,7 @@ func _on_start(diff: int) -> void:
 
 func _set_game_ui_visible(v: bool) -> void:
 	for c in game_ui:
-		c.visible = v
+		c.visible = v and not (ui_suppressed and (c == side_box or c == minimap))
 	if not v:
 		sel_panel.visible = false
 		place_panel.visible = false
@@ -525,7 +534,68 @@ func _toggle_music() -> void:
 
 func _restart() -> void:
 	get_tree().paused = false
+	# En campaña se repite el mismo capítulo con el mecanismo de recarga de `main.gd` (como «Reintentar»).
+	var m := get_parent()
+	if world != null and world.campaign_mode and m != null and m.get("chapter_idx") != null and int(m.get("chapter_idx")) >= 0 \
+			and m.has_method("_reload_scene"):
+		Engine.set_meta("start_chapter", int(m.get("chapter_idx")))
+		m.call("_reload_scene")
+		return
 	get_tree().reload_current_scene()
+
+
+# ---------------------------------------------------------------- Ajustes (calidad y vibración)
+
+## Fila con los botones «Calidad» y «Vibración» (menú principal y de pausa).
+func _settings_row() -> Control:
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 12)
+	var q := _button("", func(): _cycle_quality(), Vector2(240, 52), 20)
+	var v := _button("", func(): _toggle_vibration(), Vector2(240, 52), 20)
+	hb.add_child(q)
+	hb.add_child(v)
+	quality_btns.append(q)
+	vibration_btns.append(v)
+	_update_settings_buttons()
+	return hb
+
+
+func _update_settings_buttons() -> void:
+	for b in quality_btns:
+		b.text = "Calidad: %s" % GraphicsSettings.quality_name(GraphicsSettings.get_quality())
+	for b in vibration_btns:
+		b.text = "Vibración: %s" % ("Sí" if GraphicsSettings.is_vibration() else "No")
+
+
+## La vista 3D se obtiene del controlador (que ya la recibe en `setup`); sin ella solo se guarda el ajuste.
+func _view3d() -> Node:
+	if controller != null and controller.get("view") != null and is_instance_valid(controller.get("view")):
+		return controller.get("view")
+	return null
+
+
+func _cycle_quality() -> void:
+	GraphicsSettings.set_quality((GraphicsSettings.get_quality() + 1) % 3, _view3d())
+	_update_settings_buttons()
+
+
+func _toggle_vibration() -> void:
+	GraphicsSettings.set_vibration(not GraphicsSettings.is_vibration())
+	_update_settings_buttons()
+	if GraphicsSettings.is_vibration():
+		GraphicsSettings.vibrate(40)
+
+
+## Oculta (true) o restaura (false) los controles de partida que se solaparían con las diapositivas.
+func set_ui_suppressed(on: bool) -> void:
+	ui_suppressed = on
+	if side_box != null:
+		side_box.visible = (not on) and world != null and world.started and not menu_panel.visible
+	if minimap != null:
+		minimap.visible = (not on) and world != null and world.started and not menu_panel.visible
+	if on:
+		sel_panel.visible = false
 
 
 func is_over_ui(p: Vector2) -> bool:
@@ -610,7 +680,7 @@ func _refresh_selection() -> void:
 	if world == null or not world.started:
 		return
 	var sel: Array = controller.selection
-	sel_panel.visible = not sel.is_empty() and not menu_panel.visible
+	sel_panel.visible = not sel.is_empty() and not menu_panel.visible and not ui_suppressed
 	if sel.is_empty():
 		sel_signature = ""
 		return

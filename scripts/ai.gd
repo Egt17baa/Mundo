@@ -97,7 +97,7 @@ func _think() -> void:
 		_build("establo", villagers, tc.position)
 	if ep >= 3 and _count("taller") == 0:
 		_build("taller", villagers, tc.position)
-	if ep >= 6 and _count("fabrica") == 0:
+	if ep >= 5 and _count("fabrica") == 0:
 		_build("fabrica", villagers, tc.position)
 	if ep >= 1 and _count("torre") < 1 + difficulty and villagers.size() >= 10:
 		_build("torre", villagers, tc.position, 150.0, 300.0)

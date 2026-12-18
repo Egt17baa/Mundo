@@ -812,8 +812,9 @@ func _ac_capture(o: Dictionary, tag: String) -> bool:
 		await get_tree().process_frame
 	_ac_check(bool(o["blocked"]), tag + ": con enemigos cerca la captura debe pausarse")
 	_ac_check(campaign_ui.warn_label.text == "¡Despeja la zona!" and campaign_ui.warn_label.modulate.a > 0.0, tag + ": aviso «¡Despeja la zona!»")
+	var t_before := float(o["t"])
 	await _ac_frames(30)
-	_ac_check(float(o["t"]) < 0.5, tag + ": la captura no avanza con enemigos cerca")
+	_ac_check(float(o["t"]) <= t_before + 0.001, tag + ": la captura no avanza con enemigos cerca")
 	foe.die()
 	await _ac_frames(10)
 	var g := 0
@@ -847,6 +848,8 @@ func _ac_countdown(o: Dictionary, tag: String) -> void:
 	_ac_check(campaign.beats_fired.has(1), tag + ": momento de guion a 1 min")
 	await _ac_frames(10)
 	_ac_check(view.get_node_or_null("Petalos") != null, tag + ": deben caer pétalos del árbol")
+	# A velocidad normal: con la aceleración de la prueba y fotogramas lentos (OpenGL en xvfb) los 10 s pasarían de golpe.
+	Engine.time_scale = 1.0
 	campaign.debug_set_remaining(11.0)
 	g = 0
 	while not campaign.beats_fired.has(2) and g < 300:
@@ -854,6 +857,7 @@ func _ac_countdown(o: Dictionary, tag: String) -> void:
 		await get_tree().process_frame
 	await _ac_frames(6)
 	_ac_check(campaign.beats_fired.has(2) and campaign_ui.countdown_label.visible, tag + ": cuenta atrás grande en los últimos 10 s")
+	Engine.time_scale = 8.0
 	campaign.debug_set_remaining(0.6)
 
 

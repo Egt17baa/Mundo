@@ -85,11 +85,11 @@ func order_move(p: Vector2, aggressive: bool = false) -> void:
 func order_attack(e) -> void:
 	if not Entity.alive(e):
 		return
-	if is_religious() and not (e is Unit):
-		order_move(e.position)
-		return
-	if e is Building and bool(e.def.get("invulnerable", false)):
-		order_move(e.position)
+	if (is_religious() and not (e is Unit)) or (e is Building and bool(e.def.get("invulnerable", false))):
+		# No se puede atacar: acercarse hasta el borde del objetivo (no contra su centro) y quedarse quieto.
+		var away: Vector2 = position - e.position
+		var dir := away.normalized() if away.length() > 0.01 else Vector2.RIGHT
+		order_move(e.position + dir * (float(e.radius) + radius + 10.0))
 		return
 	convert_progress = 0.0
 	state = State.ATTACK

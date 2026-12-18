@@ -137,7 +137,8 @@ func _place_specials() -> void:
 		var team := GameData.ENEMY if bool(sp.get("enemy", false)) else int(def.get("team", GameData.PLAYER))
 		var want := _symbolic_pos(String(sp.get("pos", "map_center")), kind, i, int(counts[kind]))
 		var p := find_spot(world, kind, want)
-		world.spawn_building(team, kind, p, true)
+		var sb = world.spawn_building(team, kind, p, true)
+		sb.set_meta("campaign_special", true)
 
 
 ## Posición simbólica → punto del mapa (en píxeles lógicos).
@@ -267,7 +268,19 @@ func _on_phase_changed() -> void:
 func _counterattack() -> void:
 	# Contraataque «con todo»: refuerzos y salida inmediata de todo el ejército.
 	var enemy: Dictionary = chapter.get("enemy", {})
-	_spawn_army(enemy.get("starting_army", []), 0)
+	# Ancla: CU enemigo, si no cualquier edificio enemigo vivo y si no el borde del mapa del lado enemigo.
+	var anchor := Vector2.INF
+	var etc = world.get_tc(GameData.ENEMY)
+	if etc != null:
+		anchor = etc.position
+	else:
+		for eb in world.team_buildings(GameData.ENEMY):
+			if not eb.dead:
+				anchor = eb.position
+				break
+	if anchor == Vector2.INF:
+		anchor = Vector2(World.MAP_SIZE.x - 160.0, 160.0)
+	_spawn_army(enemy.get("starting_army", []), 0, anchor)
 	if ai != null:
 		ai.send_all()
 	world.notify_once("counter", "¡Los Kharos contraatacan con todo!", 10.0)
@@ -493,9 +506,22 @@ func _on_building_completed(b) -> void:
 		armed[b.kind] = true
 
 
-func _on_building_destroyed(kind: String, team: int) -> void:
+func _on_building_destroyed(kind: String, team: int, b = null) -> void:
 	if team == GameData.ENEMY:
-		destroyed[kind] = int(destroyed.get(kind, 0)) + 1
+		# Si el capítulo coloca entidades especiales de este tipo, solo cuentan esas; si no, solo edificios terminados.
+		var has_special := false
+		for sp in chapter.get("special", []):
+			if sp["kind"] == kind and bool(sp.get("enemy", false)):
+				has_special = true
+		var counts := false
+		if b == null:
+			counts = true
+		elif has_special:
+			counts = b.has_meta("campaign_special")
+		else:
+			counts = bool(b.complete)
+		if counts:
+			destroyed[kind] = int(destroyed.get(kind, 0)) + 1
 		return
 	if team != GameData.PLAYER or ended:
 		return
@@ -503,5 +529,5 @@ func _on_building_destroyed(kind: String, team: int) -> void:
 		_lose("Tu Centro Urbano ha caído.")
 	elif kind == "arbol_madre":
 		_lose("Sin raíces no hay pueblo.")
-	elif bool(armed.get(kind, false)) and chapter.get("defeat_if_lost", []).has(kind):
+	elif bool(armed.get(kind, false)) and chapter.get("defeat_if_lost", []).has(kind) and (b == null or bool(b.complete)):
 		_lose("%s ha caído." % String(GameData.BUILDINGS[kind]["name"]))

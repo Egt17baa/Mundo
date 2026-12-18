@@ -16,6 +16,9 @@ se dibujan por código, así que no hace falta ningún recurso de pago.
 
 En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desde la misma página.
 
+> **Requisito:** el móvil debe soportar **Vulkan** (Android 7+ con GPU compatible). Con Godot 4.3 el juego no tiene
+> recurso automático a OpenGL: en un móvil sin Vulkan no arrancará.
+
 > El APK va firmado con una clave de depuración: sirve para jugar tú, no para publicarlo en Google Play.
 
 ## Controles
@@ -77,7 +80,8 @@ mejor descubrirlo jugando.
 - **Gráficos realistas**: texturas PBR CC0 (Poly Haven, ver `assets/CREDITOS.md`) en terreno, edificios y unidades,
   cielo HDRI, agua con olas y espuma, sombras suaves, **ciclo de día y noche** de 10 minutos (con farolas y antorchas
   encendidas de noche), **clima** variable (lluvia, nubes con sombra y niebla matinal) y viento en hierba y árboles.
-  Calidad Baja, Media o Alta (`GraphicsSettings`; Alta en PC y Media en Android por defecto) y vibración al explotar en el móvil.
+  **Ajustes** en el menú principal y en el de pausa: «Calidad: Baja/Media/Alta» (un botón que cicla; se aplica al instante y se
+  guarda; Alta en PC y Media en Android por defecto) y «Vibración: Sí/No» (vibra al explotar en el móvil).
   Funciona con Vulkan (Forward+ y Mobile); con `--rendering-driver opengl3` se ve algo más sencillo, sin SSAO ni SDFGI.
 
 ## Estructura

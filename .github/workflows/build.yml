@@ -54,12 +54,23 @@ jobs:
           fi
           grep -q "AUTOTEST OK" autotest.log || { echo "::error::La prueba automática no terminó"; exit 1; }
 
+      - name: Prueba automática de la campaña
+        run: |
+          timeout 900 godot --headless -- --autotest-campaign 2>&1 | tee campaign.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" campaign.log; then
+            echo "::error::Hay errores de script en la campaña"; exit 1
+          fi
+          grep -q "CAMPAIGN AUTOTEST OK" campaign.log || { echo "::error::La prueba de la campaña no terminó"; exit 1; }
+
       - name: Capturas de pantalla del juego
         run: |
           sudo apt-get install -y -qq xvfb > /dev/null 2>&1 || true
           mkdir -p build/capturas
           timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
             -- --screenshot="$PWD/build/capturas/partida.png" 2>&1 | grep -v "^$" | tail -n 30 || true
+          # Cinemática final (varias capturas: fin_alerta.png, fin_onda.png, fin_estelas.png...)
+          timeout 400 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
+            -- --finale --screenshot="$PWD/build/capturas/fin.png" 2>&1 | grep -v "^$" | tail -n 15 || true
           ls -la build/capturas || true
 
       - name: Configurar firma de Android (clave fija del repositorio)

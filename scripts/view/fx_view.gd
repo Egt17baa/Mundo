@@ -292,7 +292,11 @@ static func dust(parent: Node, pos: Vector3, size: float = 1.0) -> void:
 
 ## Vibración del móvil: más fuerte y larga cuanto más cerca de la cámara y mayor la explosión.
 static func _explosion_haptics(parent: Node, pos: Vector3, size: float) -> void:
-	if not GraphicsSettings.is_vibration() or not parent.is_inside_tree():
+	# Acceso seguro: `GraphicsSettings` puede no estar cargado aún (o fallar) y la explosión no debe romperse por ello.
+	var gs = load("res://scripts/settings/graphics.gd")
+	if gs == null or not gs.has_method("is_vibration") or not gs.is_vibration():
+		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
 	var cam := parent.get_viewport().get_camera_3d()
 	if cam == null:
@@ -300,7 +304,7 @@ static func _explosion_haptics(parent: Node, pos: Vector3, size: float) -> void:
 	var d := cam.global_position.distance_to(pos)
 	var k := clampf(1.0 - d / 90.0, 0.0, 1.0)
 	if k > 0.05:
-		GraphicsSettings.vibrate(int(clampf((18.0 + 55.0 * k) * size, 15.0, 160.0)))
+		gs.vibrate(int(clampf((18.0 + 55.0 * k) * size, 15.0, 160.0)))
 
 
 ## Explosión: destello, bola de fuego, humo y chispas.

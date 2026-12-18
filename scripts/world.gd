@@ -6,7 +6,7 @@ signal message(text: String)
 signal game_finished(victory: bool)
 signal epoch_changed(team: int, epoch: int)
 ## Campaña: un edificio ha sido destruido / completado.
-signal building_destroyed(kind: String, team: int)
+signal building_destroyed(kind: String, team: int, b)
 signal building_completed(b)
 ## Se emite al crear cualquier entidad (unidad, edificio, recurso, proyectil o marcador).
 signal entity_spawned(e)
@@ -256,7 +256,7 @@ func on_entity_died(e) -> void:
 	elif e is Building:
 		buildings.erase(e)
 		_recompute_caps()
-		building_destroyed.emit(e.kind, t)
+		building_destroyed.emit(e.kind, t, e)
 		if e.kind == "centro" and get_tc(t) == null and not game_over:
 			# En campaña solo la caída del CU del jugador termina la partida: el enemigo lo gestionan los objetivos.
 			if not campaign_mode or t == GameData.PLAYER:
@@ -449,6 +449,10 @@ func check_place(t: int, k: String, p: Vector2) -> String:
 	var d: Dictionary = GameData.BUILDINGS[k]
 	if bool(d.get("campaign", false)) and not (t == GameData.PLAYER and k in buildable_extra):
 		return "No se puede construir"
+	if k == "arca":
+		for ob in buildings:
+			if ob.team == t and ob.kind == "arca" and not ob.dead:
+				return "Solo puede existir un Arca"
 	if int(d["epoch"]) > epoch(t):
 		return "Necesitas la %s" % GameData.epoch_name(int(d["epoch"]))
 	if not can_afford(t, d["cost"]):

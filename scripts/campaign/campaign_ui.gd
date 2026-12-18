@@ -184,39 +184,81 @@ func _build_slides() -> void:
 	slide_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	slides_root.add_child(slide_title)
 	slide_title.anchor_right = 1.0
-	slide_title.offset_top = 84
-	slide_title.offset_bottom = 140
+	slide_title.offset_top = 74
+	slide_title.offset_bottom = 130
 	var panel := PanelContainer.new()
 	slides_root.add_child(panel)
 	panel.anchor_left = 0.0
 	panel.anchor_right = 1.0
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
-	panel.offset_left = 48
-	panel.offset_right = -48
-	panel.offset_top = -250
-	panel.offset_bottom = -26
+	panel.offset_left = 56
+	panel.offset_right = -56
+	panel.offset_top = -270
+	panel.offset_bottom = -28
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Fondo semitransparente con degradado vertical (oscuro abajo) y filo dorado.
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 1.0])
+	grad.colors = PackedColorArray([Color(0.1, 0.09, 0.07, 0.72), Color(0.03, 0.025, 0.02, 0.93)])
+	var gtex := GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.fill_from = Vector2(0.5, 0.0)
+	gtex.fill_to = Vector2(0.5, 1.0)
+	gtex.width = 4
+	gtex.height = 128
+	var sb := StyleBoxTexture.new()
+	sb.texture = gtex
+	sb.content_margin_left = 30
+	sb.content_margin_right = 30
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 16
+	panel.add_theme_stylebox_override("panel", sb)
+	var frame := Panel.new()
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0, 0, 0, 0)
+	fsb.border_color = Color(0.78, 0.62, 0.3, 0.85)
+	fsb.set_border_width_all(2)
+	frame.add_theme_stylebox_override("panel", fsb)
+	slides_root.add_child(frame)
+	frame.anchor_left = 0.0
+	frame.anchor_right = 1.0
+	frame.anchor_top = 1.0
+	frame.anchor_bottom = 1.0
+	frame.offset_left = 56
+	frame.offset_right = -56
+	frame.offset_top = -270
+	frame.offset_bottom = -28
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
 	panel.add_child(vb)
 	var who := Label.new()
-	who.text = "Ilen, la Cronista"
-	who.add_theme_font_size_override("font_size", 17)
-	who.add_theme_color_override("font_color", Color(0.75, 0.9, 0.6))
+	who.text = "ILEN  ·  la Cronista"
+	who.add_theme_font_size_override("font_size", 18)
+	who.add_theme_color_override("font_color", Color(0.96, 0.8, 0.45))
 	vb.add_child(who)
+	var sep := ColorRect.new()
+	sep.color = Color(0.78, 0.62, 0.3, 0.45)
+	sep.custom_minimum_size = Vector2(0, 1)
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(sep)
 	slide_text = Label.new()
 	slide_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	slide_text.custom_minimum_size = Vector2(0, 118)
+	slide_text.custom_minimum_size = Vector2(0, 112)
 	slide_text.add_theme_font_size_override("font_size", 26)
+	slide_text.add_theme_color_override("font_color", Color(0.97, 0.94, 0.86))
+	slide_text.add_theme_constant_override("line_spacing", 6)
 	slide_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_child(slide_text)
 	var hb := HBoxContainer.new()
 	vb.add_child(hb)
 	slide_hint = Label.new()
 	slide_hint.add_theme_font_size_override("font_size", 14)
-	slide_hint.add_theme_color_override("font_color", Color(0.7, 0.7, 0.65))
+	slide_hint.add_theme_color_override("font_color", Color(0.7, 0.68, 0.6))
 	slide_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slide_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hb.add_child(slide_hint)
 	slide_btn = _button("Continuar", func(): _advance(), Vector2(170, 48), 22)
 	hb.add_child(slide_btn)
@@ -402,8 +444,28 @@ func show_slides(slides: Array, header: String, focus: Vector2, cb: Callable) ->
 	_controller_was_active = controller.active
 	controller.active = false
 	hud.input_locked = true
+	_set_chrome_hidden(true)
 	slides_root.visible = true
 	_show_slide()
+
+
+## Oculta (y luego restaura) lo que se solaparía con el panel de diapositivas: botones laterales, minimapa,
+## selección, objetivos y avisos.
+var _chrome_prev := {}
+
+func _set_chrome_hidden(on: bool) -> void:
+	hud.set_ui_suppressed(on)
+	var items: Array = [obj_panel, banner, warn_label, countdown_label]
+	for c in items:
+		if c == null:
+			continue
+		if on:
+			_chrome_prev[c] = c.visible
+			c.visible = false
+		elif _chrome_prev.has(c):
+			c.visible = bool(_chrome_prev[c])
+	if not on:
+		_chrome_prev.clear()
 
 
 func _show_slide() -> void:
@@ -433,6 +495,7 @@ func _advance() -> void:
 func _close_slides() -> void:
 	slides_active = false
 	slides_root.visible = false
+	_set_chrome_hidden(false)
 	hud.input_locked = false
 	controller.active = _controller_was_active
 	if not _prev_cam.is_empty():
@@ -472,6 +535,8 @@ func _input(ev: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if slides_active:
+		obj_panel.visible = false
+		countdown_label.visible = false
 		if _typing:
 			_typed += delta * TYPE_CPS
 			var total := slide_text.text.length()

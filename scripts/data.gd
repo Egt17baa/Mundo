@@ -259,8 +259,8 @@ const BUILDINGS := {
 	},
 	"fabrica": {
 		"name": "Fábrica", "hp": 1000, "cost": {"wood": 300, "stone": 200, "gold": 100}, "time": 40, "radius": 40,
-		"pop": 0, "trains": ["tanque", "tanque_moderno"], "dropoff": false, "epoch": 5, "armor": 4,
-		"desc": "Construye tanques.",
+		"pop": 0, "trains": ["artilleria", "tanque", "tanque_moderno"], "dropoff": false, "epoch": 5, "armor": 4,
+		"desc": "Fabrica artillería de acero y tanques.",
 	},
 	"torre": {
 		"name": "Torre", "hp": 700, "cost": {"wood": 50, "stone": 120}, "time": 25, "radius": 18, "pop": 0,

@@ -412,7 +412,7 @@ func _build_ring() -> void:
 	cm.cap_bottom = false
 	cm.radial_segments = 96
 	cm.rings = 1
-	ring_wall_mat = _mat_unlit(Color(1.0, 0.5, 0.12, 0.55), true, true)
+	ring_wall_mat = _mat_unlit(Color(1.0, 0.4, 0.06, 0.4), true, true)
 	cm.material = ring_wall_mat
 	ring_wall.mesh = cm
 	ring_wall.visible = false
@@ -424,7 +424,7 @@ func _build_ring() -> void:
 	dm.bottom_radius = 1.0
 	dm.height = 0.1
 	dm.radial_segments = 96
-	ring_disc_mat = _mat_unlit(Color(1.0, 0.45, 0.1, 0.28), true, true)
+	ring_disc_mat = _mat_unlit(Color(0.025, 0.014, 0.01, 0.0), false, true)
 	dm.material = ring_disc_mat
 	ring_disc.mesh = dm
 	ring_disc.visible = false
@@ -435,11 +435,11 @@ func _build_ring() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	for i in 129:
 		var a := float(i) / 128.0 * TAU
-		st.set_color(Color(1, 0.8, 0.35, 0.0))
-		st.add_vertex(Vector3(cos(a) * 0.9, 0.0, sin(a) * 0.9))
-		st.set_color(Color(1, 0.85, 0.4, 1.0))
-		st.add_vertex(Vector3(cos(a) * 0.985, 0.0, sin(a) * 0.985))
-		st.set_color(Color(1, 0.5, 0.15, 0.0))
+		st.set_color(Color(1, 0.3, 0.04, 0.0))
+		st.add_vertex(Vector3(cos(a) * 0.72, 0.0, sin(a) * 0.72))
+		st.set_color(Color(1, 0.55, 0.14, 1.0))
+		st.add_vertex(Vector3(cos(a) * 0.965, 0.0, sin(a) * 0.965))
+		st.set_color(Color(1, 0.3, 0.06, 0.0))
 		st.add_vertex(Vector3(cos(a) * 1.0, 0.0, sin(a) * 1.0))
 	ring_edge = MeshInstance3D.new()
 	ring_edge.mesh = _ring_mesh(st)
@@ -449,6 +449,7 @@ func _build_ring() -> void:
 	ring_edge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_edge_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	ring_edge_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ring_edge_mat.albedo_color = Color(2.0, 1.5, 1.2, 1.0)
 	ring_edge.material_override = ring_edge_mat
 	ring_edge.visible = false
 	ring_edge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -585,16 +586,18 @@ func _build_stars() -> void:
 	sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	sm.billboard_keep_scale = true
 	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sm.albedo_texture = _soft()
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	q.material = sm
 	mm.mesh = q
-	mm.instance_count = 900
-	for i in 900:
+	mm.instance_count = 2600
+	for i in 2600:
 		var dir := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.12, 1.0), _rng.randf_range(-1, 1)).normalized()
-		var sz := _rng.randf_range(0.9, 2.6) * (2.2 if _rng.randf() < 0.05 else 1.0)
+		var sz := _rng.randf_range(2.2, 5.0) * (2.4 if _rng.randf() < 0.06 else 1.0)
 		var xf := Transform3D(Basis().scaled(Vector3(sz, sz, sz)), dir * 900.0)
 		mm.set_instance_transform(i, xf)
 		var tint := _rng.randf_range(0.6, 1.0)
-		mm.set_instance_color(i, Color(tint, tint, minf(1.0, tint + 0.12), 1.0))
+		mm.set_instance_color(i, Color(tint, tint, minf(1.0, tint + 0.12), 1.0) * 1.2)
 	stars.multimesh = mm
 	stars.visible = false
 	stars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -813,12 +816,48 @@ func _update_env() -> void:
 	if tree_light != null and impacted:
 		var burn := _sm((t - T_IMPACT - 1.5) / 2.0) * (1.0 - _sm((t - (T_ASH - 3.0)) / 3.0))
 		tree_light.light_energy = burn * (6.5 + sin(t * 17.0) * 0.8 + sin(t * 9.0) * 0.6)
+	# Durante la onda, algo menos de exposición para que el naranja no se lave.
+	if t >= T_IMPACT and t < T_STARS:
+		env.tonemap_exposure = lerpf(0.78, 0.95, _sm((t - T_IMPACT - 3.0) / 8.0))
 	if t >= T_STARS:
 		var k := _sm((t - T_STARS) / 1.2)
 		env.tonemap_exposure = lerpf(0.9, 1.3, k)
+	_drive_dome()
+
+
+## La atmósfera está en pausa durante la cinemática: la cúpula de cielo sigue aquí los colores del cielo
+## (de naranja a gris) y a la cámara.
+func _drive_dome() -> void:
+	var atm = view.atmos
+	if atm == null or atm.dome_mat == null or stars_set:
+		return
+	var dm: ShaderMaterial = atm.dome_mat
+	var ref: Color = Atmosphere.REF_HORIZON
+	var h := sky.sky_horizon_color
+	var ratio := Vector3(h.r / ref.r, h.g / ref.g, h.b / ref.b)
+	var en := clampf(h.get_luminance() / ref.get_luminance(), 0.0, 1.5)
+	var tint := ratio / maxf(maxf(ratio.x, ratio.y), maxf(ratio.z, 0.001))
+	tint = tint.lerp(Vector3.ONE, 0.1)
+	var over := 0.0
+	if t >= T_IMPACT:
+		over = _sm((t - T_IMPACT - 1.0) / 8.0) * 0.95
+	dm.set_shader_parameter("tint", tint)
+	dm.set_shader_parameter("energy", clampf(sqrt(en), 0.05, 1.3))
+	dm.set_shader_parameter("overcast", over)
+	dm.set_shader_parameter("night", 0.0)
+	dm.set_shader_parameter("haze_col", h)
+	if fcam != null:
+		atm.dome.global_position = fcam.global_position
 
 
 func _enter_night() -> void:
+	# Noche despejada con el ciclo congelado; la cúpula HDRI (cielo de día con nubes) se oculta del todo.
+	view.freeze_cycle(true)
+	view.set_weather("clear", true)
+	view.set_time_of_day(0.0)
+	if view.atmos != null and view.atmos.dome != null:
+		view.atmos.dome.visible = false
+	env.adjustment_saturation = 1.0   # vuelve el color: las estelas deben verse azul y roja
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.004, 0.006, 0.02)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -837,6 +876,17 @@ func _enter_night() -> void:
 	ring_disc.visible = false
 	ring_edge.visible = false
 	ash_fall.visible = false
+	for bv in bviews:
+		for key in ["fire", "smoke"]:
+			if bv.get(key) != null and is_instance_valid(bv[key]):
+				bv[key].emitting = false
+				bv[key].visible = false
+	tree_fire.visible = false
+	tree_smoke.visible = false
+	for ps in [pad_smoke, exhaust]:
+		if ps != null and is_instance_valid(ps):
+			ps.emitting = false
+			ps.visible = false
 	for sv in silos:
 		sv["n"].visible = false
 	_snap_cam = true
@@ -1066,22 +1116,23 @@ func _arc(m: Dictionary, u: float) -> Vector3:
 # ---------------------------------------------------------------- Onda expansiva y edificios
 
 func _update_ring() -> void:
-	if not impacted or ring_wall == null:
+	if not impacted or ring_wall == null or stars_set:
 		return
 	var e := t - T_IMPACT
-	var r := maxf(0.5, e * 50.0)
+	var r := maxf(0.5, minf(e * 50.0, 330.0))
 	ring_wall.position = epicenter + Vector3(0, -1.5, 0)
-	var wall_h := 26.0 * (1.0 - _sm(e / 5.0)) + 3.0
+	var wall_h := 14.0 * (1.0 - _sm(e / 5.0)) + 2.0
 	ring_wall.scale = Vector3(r, wall_h, r)
-	ring_wall_mat.albedo_color = Color(1.0, lerpf(0.55, 0.3, _sm(e / 4.0)), 0.1, 0.6 * (1.0 - _sm((e - 2.0) / 3.5)))
+	ring_wall_mat.albedo_color = Color(1.0, lerpf(0.4, 0.22, _sm(e / 4.0)), 0.05, 0.4 * (1.0 - _sm((e - 1.5) / 3.5)))
 	ring_edge.position = epicenter + Vector3(0, 1.8, 0)
 	ring_edge.scale = Vector3(r, 1.0, r)
+	ring_edge_mat.albedo_color = Color(2.0, 1.5, 1.2, 1.0 - _sm((e - 4.5) / 2.0))
 	ring_disc.position = epicenter + Vector3(0, 1.4, 0)
-	ring_disc.scale = Vector3(r, 1.0, r)
-	ring_disc_mat.albedo_color = Color(1.0, 0.45, 0.1, 0.3 * (1.0 - _sm((e - 1.0) / 4.0)))
-	if e > 6.0:
+	ring_disc.scale = Vector3(r * 0.985, 1.0, r * 0.985)
+	# El suelo dentro del anillo queda oscuro y quemado, y se queda así.
+	ring_disc_mat.albedo_color = Color(0.025, 0.014, 0.01, 0.66 * _sm(e / 1.5))
+	if e > 7.0:
 		ring_wall.visible = false
-		ring_disc.visible = false
 		ring_edge.visible = false
 
 
@@ -1139,12 +1190,12 @@ func _update_overlay() -> void:
 	var w := 0.0
 	if t >= T_IMPACT:
 		var e := t - T_IMPACT
-		if e < 0.14:
-			w = e / 0.14
-		elif e < 0.9:
+		if e < 0.06:
+			w = e / 0.06
+		elif e < 0.22:
 			w = 1.0
 		else:
-			w = 1.0 - _sm((e - 0.9) / 2.4)
+			w = 1.0 - _sm((e - 0.22) / 0.5)
 	white.modulate.a = w
 	# Negro: parpadeo antes de la estela roja, fundido a negro al final
 	var b := 0.0
@@ -1207,10 +1258,11 @@ func _update_stars_and_streaks() -> void:
 	if streak_blue.is_empty():
 		var basis := fcam.global_transform.basis
 		var org := fcam.global_position
-		streak_blue = _make_streak(Color(0.35, 0.65, 1.0), org, basis,
-			[Vector3(-16.0, 5.0, 60.0), Vector3(-6.0, 22.0, 120.0), Vector3(30.0, 120.0, 420.0)])
-		streak_red = _make_streak(Color(1.0, 0.22, 0.12), org, basis,
-			[Vector3(88.0, -1.0, 420.0), Vector3(72.0, 28.0, 400.0), Vector3(58.0, 120.0, 360.0)])
+		streak_blue = _make_streak(Color(0.2, 0.5, 1.0), org, basis,
+			[Vector3(-60.0, 5.0, 60.0), Vector3(-45.0, 22.0, 120.0), Vector3(-5.0, 120.0, 420.0)])
+		# La roja nace en el horizonte opuesto, lejos (el horizonte está unos 23 grados bajo el eje de la cámara).
+		streak_red = _make_streak(Color(1.0, 0.18, 0.1), org, basis,
+			[Vector3(-170.0, -178.0, 420.0), Vector3(-140.0, -100.0, 400.0), Vector3(-85.0, 60.0, 340.0)])
 	_move_streak(streak_blue, T_STARS + 1.2, T_BLACK - 0.4, 1.0)
 	_move_streak(streak_red, T_FLICKER + 0.6, T_BLACK - 0.3, 1.0)
 
@@ -1220,14 +1272,15 @@ func _make_streak(col: Color, org: Vector3, basis: Basis, path_local: Array) -> 
 	var sm := SphereMesh.new()
 	sm.radius = 1.0
 	sm.height = 2.0
-	sm.material = _mat_unlit(col.lerp(Color.WHITE, 0.45), false, false)
+	sm.material = _mat_unlit(col.lerp(Color.WHITE, 0.12), false, false)
 	head.mesh = sm
 	head.visible = false
 	root3.add_child(head)
 	var halo := MeshInstance3D.new()
 	var hm := QuadMesh.new()
-	hm.size = Vector2(5.0, 5.0)
-	var halo_mat := _mat_unlit(Color(col.r, col.g, col.b, 0.5), true, true)
+	hm.size = Vector2(10.0, 10.0)
+	var halo_mat := _mat_unlit(Color(col.r, col.g, col.b, 0.9), true, true)
+	halo_mat.albedo_texture = _soft()
 	halo_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	hm.material = halo_mat
 	halo.mesh = hm
@@ -1241,6 +1294,7 @@ func _make_streak(col: Color, org: Vector3, basis: Basis, path_local: Array) -> 
 	tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	tm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	tm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tm.albedo_color = Color(0.9, 0.9, 0.9, 1.0)
 	trail.material_override = tm
 	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root3.add_child(trail)
@@ -1270,7 +1324,7 @@ func _move_streak(s: Dictionary, t0: float, t1: float, _w: float) -> void:
 	head.visible = true
 	var dist := p.distance_to(fcam.global_position)
 	head.position = p
-	head.scale = Vector3.ONE * dist * 0.0065
+	head.scale = Vector3.ONE * dist * 0.011
 	var hist: Array = s["hist"]
 	var times: Array = s["times"]
 	if times.is_empty() or t - float(times[times.size() - 1]) >= 0.05:
@@ -1285,25 +1339,29 @@ func _move_streak(s: Dictionary, t0: float, t1: float, _w: float) -> void:
 	im.clear_surfaces()
 	if hist.size() < 2:
 		return
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var col: Color = s["col"]
 	var n := hist.size()
 	var cam_p := fcam.global_position
-	for i in n:
-		var q: Vector3 = hist[i]
-		var prev: Vector3 = hist[maxi(i - 1, 0)]
-		var nxt: Vector3 = hist[mini(i + 1, n - 1)]
-		var dir := (nxt - prev).normalized()
-		var view_dir := (q - cam_p).normalized()
-		var side := dir.cross(view_dir).normalized()
-		var f := float(i) / float(n - 1)
-		var wdt := q.distance_to(cam_p) * 0.0055 * (0.15 + 0.85 * f)
-		var c := Color(col.r, col.g, col.b, f * f * 0.85)
-		im.surface_set_color(c)
-		im.surface_add_vertex(q + side * wdt)
-		im.surface_set_color(c)
-		im.surface_add_vertex(q - side * wdt)
-	im.surface_end()
+	# Dos pasadas: estela ancha de color y núcleo fino casi blanco.
+	for pass_i in 2:
+		var wmul := 0.019 if pass_i == 0 else 0.007
+		var cc: Color = col if pass_i == 0 else col.lerp(Color.WHITE, 0.08)
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in n:
+			var q: Vector3 = hist[i]
+			var prev: Vector3 = hist[maxi(i - 1, 0)]
+			var nxt: Vector3 = hist[mini(i + 1, n - 1)]
+			var dir := (nxt - prev).normalized()
+			var view_dir := (q - cam_p).normalized()
+			var side := dir.cross(view_dir).normalized()
+			var f := float(i) / float(n - 1)
+			var wdt := q.distance_to(cam_p) * wmul * (0.15 + 0.85 * f)
+			var c := Color(cc.r, cc.g, cc.b, clampf(f * 1.2, 0.0, 1.0) * (0.7 if pass_i == 0 else 1.0))
+			im.surface_set_color(c)
+			im.surface_add_vertex(q + side * wdt)
+			im.surface_set_color(c)
+			im.surface_add_vertex(q - side * wdt)
+		im.surface_end()
 
 
 # ---------------------------------------------------------------- Capturas
