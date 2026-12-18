@@ -1,0 +1,552 @@
+class_name Sfx
+extends Node
+## Sonido generado por código (sin archivos de audio): efectos y música de fondo.
+## Los efectos del mundo solo suenan si ocurren en pantalla y fuera de la niebla.
+
+const RATE := 22050
+const MUSIC_RATE := 16000
+const SETTINGS_PATH := "user://ajustes.cfg"
+const MUSIC_DB := -9.0
+const COOLDOWN := {
+	"chop": 0.12, "mine": 0.12, "gather": 0.3, "hammer": 0.15, "hit": 0.06, "bow": 0.08,
+	"death": 0.08, "select": 0.05, "ack": 0.1, "click": 0.04, "boom": 0.1, "catapult": 0.15,
+	"shot": 0.05, "cannon": 0.12, "club": 0.06, "clang_bronze": 0.06, "clang": 0.06, "sabre": 0.06,
+	"sling": 0.08, "crossbow": 0.08, "musket": 0.08, "rifle": 0.06, "rifle_bolt": 0.06, "mg": 0.05,
+	"assault": 0.05, "rocket": 0.1, "tank_gun": 0.12, "tank_gun2": 0.12, "fieldgun": 0.12,
+	"howitzer": 0.15, "missile": 0.15,
+	"collapse": 0.2, "alert": 1.0, "error": 0.2,
+}
+# Formas de onda
+const SINE := 0
+const SQUARE := 1
+const TRIANGLE := 2
+const SAW := 3
+
+var sounds := {}
+var players: Array = []
+var music_player: AudioStreamPlayer
+var music_cache := {}
+var music_task := -1
+var task_era := -1
+var task_result: AudioStreamWAV
+var wanted_era := 0
+var playing_era := -1
+var fade_tween: Tween
+var last_play := {}
+var sound_on := true
+var music_on := true
+var world
+var cam: Camera2D
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_load_settings()
+	for i in 14:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		players.append(p)
+	music_player = AudioStreamPlayer.new()
+	music_player.volume_db = MUSIC_DB
+	add_child(music_player)
+	_generate_effects()
+
+
+func _process(_delta: float) -> void:
+	# Termina la generación en segundo plano
+	if music_task >= 0 and WorkerThreadPool.is_task_completed(music_task):
+		WorkerThreadPool.wait_for_task_completion(music_task)
+		music_task = -1
+		music_cache[task_era] = task_result
+		task_result = null
+	# Pide la música de la época que toca si aún no existe
+	if music_task < 0 and not music_cache.has(wanted_era):
+		task_era = wanted_era
+		music_task = WorkerThreadPool.add_task(_generate_music.bind(task_era))
+	# Cambia de pista con un fundido
+	if playing_era != wanted_era and music_cache.has(wanted_era):
+		_switch_music(wanted_era)
+
+
+func _exit_tree() -> void:
+	if music_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(music_task)
+		music_task = -1
+
+
+## Cambia la música a la de la época indicada (se genera la primera vez).
+func set_music_era(era: int) -> void:
+	wanted_era = clampi(era, 0, MUSIC_STYLES.size() - 1)
+
+
+func _switch_music(era: int) -> void:
+	playing_era = era
+	if fade_tween != null and fade_tween.is_valid():
+		fade_tween.kill()
+	fade_tween = create_tween()
+	if music_player.playing:
+		fade_tween.tween_property(music_player, "volume_db", -40.0, 1.2)
+	fade_tween.tween_callback(_start_track.bind(era))
+	fade_tween.tween_property(music_player, "volume_db", MUSIC_DB, 1.5)
+
+
+func _start_track(era: int) -> void:
+	music_player.stream = music_cache[era]
+	music_player.volume_db = -40.0
+	if music_on:
+		music_player.play()
+
+
+# ---------------------------------------------------------------- Reproducción
+
+func play(sound_name: String, vol_db: float = 0.0) -> void:
+	if not sound_on or not sounds.has(sound_name):
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	var cd: float = COOLDOWN.get(sound_name, 0.03)
+	if now - float(last_play.get(sound_name, -10.0)) < cd:
+		return
+	last_play[sound_name] = now
+	for p in players:
+		if not p.playing:
+			p.stream = sounds[sound_name]
+			p.volume_db = vol_db
+			p.pitch_scale = randf_range(0.94, 1.06)
+			p.play()
+			return
+
+
+## Sonido situado en el mundo: solo si se ve en pantalla y no está bajo la niebla.
+func play_at(sound_name: String, pos: Vector2) -> void:
+	if not sound_on or cam == null or world == null:
+		return
+	if world.fog != null and not world.fog.is_visible_at(pos):
+		return
+	var vs: Vector2 = get_viewport().get_visible_rect().size / cam.zoom.x
+	var rect := Rect2(cam.position - vs * 0.5, vs).grow(60.0)
+	if not rect.has_point(pos):
+		return
+	play(sound_name, clampf(-5.0 + (cam.zoom.x - 1.0) * 5.0, -14.0, 0.0))
+
+
+func set_sound(on: bool) -> void:
+	sound_on = on
+	_save_settings()
+
+
+func set_music(on: bool) -> void:
+	music_on = on
+	if on and music_player.stream != null:
+		music_player.volume_db = MUSIC_DB
+		music_player.play()
+	else:
+		music_player.stop()
+	_save_settings()
+
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		sound_on = bool(cfg.get_value("audio", "sonido", true))
+		music_on = bool(cfg.get_value("audio", "musica", true))
+
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("audio", "sonido", sound_on)
+	cfg.set_value("audio", "musica", music_on)
+	cfg.save(SETTINGS_PATH)
+
+
+# ---------------------------------------------------------------- Síntesis
+
+## Genera un sonido: barrido de frecuencia f0→f1, mezcla de ruido filtrado y envolvente.
+func _synth(dur: float, f0: float, f1: float, wave: int, noise_mix: float, bright: float,
+		attack: float, decay_pow: float, vol: float, rate: int = RATE, rng: RandomNumberGenerator = null) -> PackedFloat32Array:
+	var n := int(dur * rate)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / float(n)
+		var f := lerpf(f0, f1, t)
+		phase = fmod(phase + f / float(rate), 1.0)
+		var s := 0.0
+		if wave == SINE:
+			s = sin(phase * TAU)
+		elif wave == SQUARE:
+			s = 1.0 if phase < 0.5 else -1.0
+		elif wave == TRIANGLE:
+			s = 4.0 * absf(phase - 0.5) - 1.0
+		else:
+			s = 2.0 * phase - 1.0
+		if noise_mix > 0.0:
+			var nz := (rng.randf() if rng != null else randf()) * 2.0 - 1.0
+			lp += (nz - lp) * bright
+			s = s * (1.0 - noise_mix) + lp * noise_mix * 1.6
+		var env := 1.0
+		var tt := t * dur
+		if attack > 0.0 and tt < attack:
+			env = tt / attack
+		env *= pow(1.0 - t, decay_pow)
+		buf[i] = s * env * vol
+	return buf
+
+
+## Suma b dentro de a a partir de offset segundos (alarga a si hace falta).
+func _mix(a: PackedFloat32Array, b: PackedFloat32Array, offset: float, rate: int = RATE) -> PackedFloat32Array:
+	var start := int(offset * rate)
+	if a.size() < start + b.size():
+		a.resize(start + b.size())
+	for i in b.size():
+		a[start + i] += b[i]
+	return a
+
+
+func _notes(freqs: Array, step: float, note_dur: float, wave: int, vol: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in freqs.size():
+		var f: float = freqs[i]
+		out = _mix(out, _synth(note_dur, f, f, wave, 0.0, 0.0, 0.01, 1.5, vol), step * i)
+	return out
+
+
+func _to_wav(buf: PackedFloat32Array, rate: int = RATE, loop: bool = false) -> AudioStreamWAV:
+	var bytes := PackedByteArray()
+	bytes.resize(buf.size() * 2)
+	for i in buf.size():
+		bytes.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.stereo = false
+	w.data = bytes
+	if loop:
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = buf.size()
+	return w
+
+
+func _generate_effects() -> void:
+	sounds["click"] = _to_wav(_synth(0.04, 1300, 900, SINE, 0.0, 0.0, 0.002, 2.0, 0.3))
+	sounds["select"] = _to_wav(_synth(0.08, 620, 880, TRIANGLE, 0.0, 0.0, 0.005, 1.5, 0.3))
+	sounds["ack"] = _to_wav(_notes([523.0, 784.0], 0.06, 0.08, TRIANGLE, 0.28))
+	sounds["error"] = _to_wav(_synth(0.2, 220, 170, SQUARE, 0.0, 0.0, 0.005, 1.0, 0.13))
+	sounds["chop"] = _to_wav(_mix(_synth(0.09, 0, 0, SINE, 1.0, 0.55, 0.002, 3.0, 0.45),
+		_synth(0.07, 200, 120, SINE, 0.0, 0.0, 0.002, 2.0, 0.4), 0.0))
+	sounds["mine"] = _to_wav(_mix(_synth(0.14, 1500, 1350, TRIANGLE, 0.0, 0.0, 0.001, 3.0, 0.25),
+		_synth(0.04, 0, 0, SINE, 1.0, 0.9, 0.001, 2.0, 0.35), 0.0))
+	sounds["gather"] = _to_wav(_synth(0.12, 0, 0, SINE, 1.0, 0.12, 0.02, 1.5, 0.3))
+	sounds["hammer"] = _to_wav(_mix(_synth(0.07, 320, 200, SINE, 0.0, 0.0, 0.001, 2.5, 0.4),
+		_synth(0.05, 0, 0, SINE, 1.0, 0.6, 0.001, 2.0, 0.3), 0.0))
+	sounds["hit"] = _to_wav(_mix(_synth(0.09, 0, 0, SINE, 1.0, 0.45, 0.001, 2.5, 0.4),
+		_synth(0.08, 150, 80, SQUARE, 0.0, 0.0, 0.001, 2.0, 0.15), 0.0))
+	sounds["bow"] = _to_wav(_mix(_synth(0.16, 0, 0, SINE, 1.0, 0.85, 0.03, 2.0, 0.22),
+		_synth(0.08, 900, 400, TRIANGLE, 0.0, 0.0, 0.001, 2.0, 0.12), 0.0))
+	sounds["catapult"] = _to_wav(_mix(_synth(0.35, 110, 50, SINE, 0.0, 0.0, 0.005, 2.0, 0.5),
+		_synth(0.2, 0, 0, SINE, 1.0, 0.3, 0.01, 2.0, 0.3), 0.0))
+	sounds["shot"] = _to_wav(_mix(_synth(0.14, 0, 0, SINE, 1.0, 0.85, 0.001, 4.0, 0.5),
+		_synth(0.07, 160, 60, SINE, 0.0, 0.0, 0.001, 2.0, 0.35), 0.0))
+	sounds["cannon"] = _to_wav(_mix(_synth(0.45, 0, 0, SINE, 1.0, 0.35, 0.001, 2.0, 0.55),
+		_synth(0.35, 100, 38, SINE, 0.0, 0.0, 0.001, 1.6, 0.55), 0.0))
+	sounds["boom"] = _to_wav(_mix(_synth(0.6, 0, 0, SINE, 1.0, 0.22, 0.002, 1.5, 0.55),
+		_synth(0.5, 80, 35, SINE, 0.0, 0.0, 0.002, 1.5, 0.5), 0.0))
+	sounds["death"] = _to_wav(_mix(_synth(0.25, 320, 110, SAW, 0.0, 0.0, 0.005, 1.5, 0.12),
+		_synth(0.12, 0, 0, SINE, 1.0, 0.4, 0.001, 2.0, 0.25), 0.0))
+	sounds["collapse"] = _to_wav(_mix(_synth(0.9, 0, 0, SINE, 1.0, 0.18, 0.01, 1.2, 0.55),
+		_synth(0.7, 70, 30, SINE, 0.0, 0.0, 0.01, 1.5, 0.4), 0.0))
+	sounds["ready"] = _to_wav(_notes([523.0, 659.0], 0.09, 0.14, TRIANGLE, 0.28))
+	sounds["complete"] = _to_wav(_notes([392.0, 523.0, 659.0], 0.1, 0.22, TRIANGLE, 0.28))
+	var fan := _notes([392.0, 523.0, 659.0, 784.0], 0.16, 0.25, SQUARE, 0.1)
+	for f in [523.0, 659.0, 784.0]:
+		fan = _mix(fan, _synth(0.9, f, f, TRIANGLE, 0.0, 0.0, 0.01, 1.2, 0.18), 0.64)
+	sounds["fanfare"] = _to_wav(fan)
+	sounds["alert"] = _to_wav(_notes([880.0, 660.0, 880.0, 660.0], 0.13, 0.12, SQUARE, 0.12))
+	var win := _notes([523.0, 659.0, 784.0, 1047.0], 0.14, 0.3, TRIANGLE, 0.25)
+	for f2 in [523.0, 659.0, 784.0, 1047.0]:
+		win = _mix(win, _synth(1.4, f2, f2, TRIANGLE, 0.0, 0.0, 0.02, 1.2, 0.14), 0.56)
+	sounds["victory"] = _to_wav(win)
+	_generate_era_effects()
+	sounds["defeat"] = _to_wav(_notes([392.0, 311.0, 262.0, 196.0], 0.3, 0.6, TRIANGLE, 0.25))
+
+
+# ---------------------------------------------------------------- Efectos por época
+
+func _generate_era_effects() -> void:
+	# Cuerpo a cuerpo: garrote de madera, bronce, acero y sable
+	sounds["club"] = _to_wav(_synth(0.13, 150, 70, SINE, 0.5, 0.25, 0.001, 3.0, 0.55))
+	var cb := _synth(0.3, 620, 600, TRIANGLE, 0.0, 0.0, 0.001, 2.5, 0.18)
+	cb = _mix(cb, _synth(0.25, 935, 920, TRIANGLE, 0.0, 0.0, 0.001, 2.8, 0.12), 0.0)
+	cb = _mix(cb, _synth(0.03, 0, 0, SINE, 1.0, 0.9, 0.001, 2.0, 0.3), 0.0)
+	sounds["clang_bronze"] = _to_wav(cb)
+	var cs := _synth(0.35, 1150, 1140, TRIANGLE, 0.0, 0.0, 0.001, 2.2, 0.16)
+	cs = _mix(cs, _synth(0.3, 1720, 1700, TRIANGLE, 0.0, 0.0, 0.001, 2.6, 0.1), 0.0)
+	cs = _mix(cs, _synth(0.2, 2950, 2900, SINE, 0.0, 0.0, 0.001, 3.0, 0.06), 0.0)
+	cs = _mix(cs, _synth(0.03, 0, 0, SINE, 1.0, 0.95, 0.001, 2.0, 0.3), 0.0)
+	sounds["clang"] = _to_wav(cs)
+	sounds["sabre"] = _to_wav(_mix(_synth(0.14, 0, 0, SINE, 1.0, 0.9, 0.05, 2.0, 0.25),
+		_synth(0.18, 1900, 1850, TRIANGLE, 0.0, 0.0, 0.001, 3.0, 0.1), 0.08))
+	# A distancia
+	sounds["sling"] = _to_wav(_mix(_synth(0.2, 0, 0, SINE, 1.0, 0.45, 0.08, 1.5, 0.22),
+		_synth(0.15, 500, 250, SINE, 0.0, 0.0, 0.05, 2.0, 0.08), 0.0))
+	sounds["crossbow"] = _to_wav(_mix(_synth(0.09, 230, 120, SINE, 0.3, 0.5, 0.001, 2.5, 0.45),
+		_synth(0.14, 310, 300, TRIANGLE, 0.0, 0.0, 0.001, 3.0, 0.15), 0.0))
+	sounds["musket"] = _to_wav(_mix(_synth(0.55, 0, 0, SINE, 1.0, 0.45, 0.001, 2.2, 0.55),
+		_synth(0.22, 120, 50, SINE, 0.0, 0.0, 0.001, 2.0, 0.45), 0.0))
+	sounds["rifle"] = _to_wav(_mix(_synth(0.28, 0, 0, SINE, 1.0, 0.7, 0.001, 3.0, 0.5),
+		_synth(0.09, 180, 70, SINE, 0.0, 0.0, 0.001, 2.0, 0.35), 0.0))
+	var rb := _mix(_synth(0.22, 0, 0, SINE, 1.0, 0.9, 0.001, 4.0, 0.55),
+		_synth(0.07, 200, 80, SINE, 0.0, 0.0, 0.001, 2.0, 0.3), 0.0)
+	rb = _mix(rb, _synth(0.015, 2200, 2200, SQUARE, 0.0, 0.0, 0.001, 1.0, 0.08), 0.2)
+	rb = _mix(rb, _synth(0.015, 1800, 1800, SQUARE, 0.0, 0.0, 0.001, 1.0, 0.08), 0.26)
+	sounds["rifle_bolt"] = _to_wav(rb)
+	var mg := PackedFloat32Array()
+	for k in 3:
+		mg = _mix(mg, _synth(0.06, 0, 0, SINE, 1.0, 0.85, 0.001, 4.0, 0.42), 0.07 * k)
+		mg = _mix(mg, _synth(0.04, 150, 80, SINE, 0.0, 0.0, 0.001, 2.0, 0.2), 0.07 * k)
+	sounds["mg"] = _to_wav(mg)
+	sounds["assault"] = _to_wav(_mix(_synth(0.12, 0, 0, SINE, 1.0, 0.95, 0.001, 5.0, 0.5),
+		_synth(0.35, 0, 0, SINE, 1.0, 0.3, 0.02, 2.0, 0.12), 0.05))
+	# Armas pesadas
+	var rk := _mix(_synth(0.35, 0, 0, SINE, 1.0, 0.6, 0.08, 1.5, 0.3), _synth(0.35, 200, 650, SAW, 0.0, 0.0, 0.05, 1.5, 0.05), 0.0)
+	sounds["rocket"] = _to_wav(_mix(rk, _synth(0.12, 0, 0, SINE, 1.0, 0.7, 0.001, 3.0, 0.35), 0.0))
+	sounds["tank_gun"] = _to_wav(_mix(_synth(0.6, 0, 0, SINE, 1.0, 0.3, 0.001, 1.8, 0.55),
+		_synth(0.5, 80, 30, SINE, 0.0, 0.0, 0.001, 1.6, 0.6), 0.0))
+	sounds["tank_gun2"] = _to_wav(_mix(_synth(0.45, 0, 0, SINE, 1.0, 0.5, 0.001, 2.5, 0.55),
+		_synth(0.4, 120, 40, SINE, 0.0, 0.0, 0.001, 1.8, 0.55), 0.0))
+	sounds["fieldgun"] = _to_wav(_mix(_synth(0.45, 0, 0, SINE, 1.0, 0.5, 0.001, 2.0, 0.55),
+		_synth(0.35, 120, 45, SINE, 0.0, 0.0, 0.001, 1.8, 0.5), 0.0))
+	sounds["howitzer"] = _to_wav(_mix(_synth(0.85, 0, 0, SINE, 1.0, 0.2, 0.001, 1.5, 0.55),
+		_synth(0.7, 70, 28, SINE, 0.0, 0.0, 0.001, 1.5, 0.6), 0.0))
+	sounds["missile"] = _to_wav(_mix(_synth(0.7, 0, 0, SINE, 1.0, 0.5, 0.05, 1.2, 0.35),
+		_synth(0.6, 150, 900, SAW, 0.0, 0.0, 0.02, 1.2, 0.07), 0.0))
+	# Fanfarria distinta al llegar a cada época
+	var fan_notes := [392.0, 523.25, 659.25, 783.99]
+	for era in MUSIC_STYLES.size():
+		var st: Dictionary = MUSIC_STYLES[era]
+		var inst: String = st["lead"]
+		var fb := PackedFloat32Array()
+		if era == 0:
+			for d in 6:
+				fb = _mix(fb, _drum("tom", RATE, null), 0.1 * d)
+			fb = _mix(fb, _instrument("flute", 0.9, 440.0, 0.3, RATE), 0.6)
+			fb = _mix(fb, _instrument("flute", 1.0, 587.33, 0.3, RATE), 1.0)
+		else:
+			var lead_inst := "horn" if era <= 3 else inst
+			for n in fan_notes.size():
+				fb = _mix(fb, _instrument(lead_inst, 0.3, float(fan_notes[n]) * (0.5 if era == 6 else 1.0) * 2.0 / 2.0, 0.32, RATE), 0.15 * n)
+			for f3 in [523.25, 659.25, 783.99]:
+				fb = _mix(fb, _instrument(lead_inst, 1.0, f3, 0.16, RATE), 0.62)
+			if era >= 5:
+				fb = _mix(fb, _drum("snare" if era < 7 else "kick", RATE, null), 0.62)
+		sounds["fanfare%d" % era] = _to_wav(fb)
+
+
+## Sonido de ataque según la unidad y su época.
+static func attack_sound(u_kind: String, u_cls: String, tier: int, ranged: bool) -> String:
+	match u_kind:
+		"hondero":
+			return "sling"
+		"ballestero":
+			return "crossbow"
+		"ametrallador":
+			return "mg"
+	if u_cls == "siege":
+		return ["catapult", "catapult", "catapult", "catapult", "cannon", "fieldgun", "howitzer", "missile"][clampi(tier, 0, 7)]
+	if ranged:
+		if u_cls == "cavalry":
+			return "tank_gun" if tier <= 6 else "tank_gun2"
+		if u_cls == "spear":
+			return "rocket"
+		return ["bow", "bow", "bow", "bow", "musket", "rifle", "rifle_bolt", "assault"][clampi(tier, 0, 7)]
+	return ["club", "clang_bronze", "clang", "clang", "sabre", "sabre", "clang", "clang"][clampi(tier, 0, 7)]
+
+
+# ---------------------------------------------------------------- Música por época
+
+## Estilo musical de cada época: tempo, nota base, escala (semitonos), progresión del bajo,
+## instrumento principal, bajo, percusión y si lleva arpegio.
+const MUSIC_STYLES := [
+	{"bpm": 84, "root": 220.0, "scale": [0, 3, 5, 7, 10], "prog": [0, -2, 3, -4], "lead": "flute", "bass": "drone", "drums": "tribal", "arp": false},
+	{"bpm": 92, "root": 293.66, "scale": [0, 1, 4, 5, 7, 8, 10], "prog": [0, 1, 0, -2], "lead": "lyre", "bass": "drone", "drums": "frame", "arp": false},
+	{"bpm": 96, "root": 329.63, "scale": [0, 2, 3, 5, 7, 9, 10], "prog": [0, -2, -4, -5], "lead": "harp", "bass": "soft", "drums": "frame", "arp": true},
+	{"bpm": 100, "root": 293.66, "scale": [0, 2, 3, 5, 7, 9, 10], "prog": [0, 0, -2, -5], "lead": "recorder", "bass": "bagpipe", "drums": "tabor", "arp": false},
+	{"bpm": 108, "root": 261.63, "scale": [0, 2, 4, 5, 7, 9, 11], "prog": [0, -3, 5, -5], "lead": "harpsichord", "bass": "pluck", "drums": "none", "arp": true},
+	{"bpm": 116, "root": 233.08, "scale": [0, 2, 4, 5, 7, 9, 11], "prog": [0, 5, -5, 0], "lead": "brass", "bass": "tuba", "drums": "march", "arp": false},
+	{"bpm": 104, "root": 220.0, "scale": [0, 2, 3, 5, 7, 8, 10], "prog": [0, -4, -2, -5], "lead": "horn", "bass": "soft", "drums": "military", "arp": false},
+	{"bpm": 124, "root": 220.0, "scale": [0, 3, 5, 7, 10], "prog": [0, -4, 3, -2], "lead": "synth", "bass": "synthbass", "drums": "electro", "arp": true},
+]
+
+
+## Voz de instrumento: onda + armónico, vibrato, filtro paso bajo y envolvente.
+func _voice(dur: float, f: float, wave: int, attack: float, decay_pow: float, vol: float,
+		lp: float, vib: float, rate: int) -> PackedFloat32Array:
+	var n := int(dur * rate)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var y := 0.0
+	for i in n:
+		var t := float(i) / float(n)
+		var tt := float(i) / float(rate)
+		var fi := f * (1.0 + vib * sin(tt * TAU * 5.0))
+		phase = fmod(phase + fi / float(rate), 1.0)
+		var s := 0.0
+		if wave == SINE:
+			s = sin(phase * TAU) + 0.18 * sin(phase * TAU * 2.0)
+		elif wave == SQUARE:
+			s = 1.0 if phase < 0.5 else -1.0
+		elif wave == TRIANGLE:
+			s = 4.0 * absf(phase - 0.5) - 1.0
+		else:
+			s = 2.0 * phase - 1.0
+		y += (s - y) * lp
+		var env := 1.0
+		if attack > 0.0 and tt < attack:
+			env = tt / attack
+		env *= pow(1.0 - t, decay_pow)
+		buf[i] = y * env * vol
+	return buf
+
+
+func _instrument(inst: String, dur: float, f: float, vol: float, rate: int) -> PackedFloat32Array:
+	match inst:
+		"flute":
+			return _voice(dur, f, SINE, 0.06, 0.8, vol, 0.6, 0.006, rate)
+		"lyre":
+			return _voice(dur, f, SAW, 0.003, 3.0, vol * 0.8, 0.25, 0.0, rate)
+		"harp":
+			return _voice(dur, f, TRIANGLE, 0.003, 2.5, vol, 0.5, 0.0, rate)
+		"recorder":
+			return _voice(dur, f, SQUARE, 0.03, 0.7, vol * 0.5, 0.12, 0.004, rate)
+		"harpsichord":
+			return _voice(dur, f, SQUARE, 0.002, 4.0, vol * 0.55, 0.35, 0.0, rate)
+		"brass":
+			return _voice(dur, f, SAW, 0.04, 0.6, vol * 0.6, 0.1, 0.003, rate)
+		"horn":
+			return _voice(dur, f, SAW, 0.08, 0.6, vol * 0.65, 0.06, 0.004, rate)
+		"synth":
+			return _voice(dur, f, SQUARE, 0.005, 1.6, vol * 0.45, 0.3, 0.002, rate)
+		"drone":
+			return _voice(dur, f, SINE, 0.5, 0.4, vol, 0.5, 0.0, rate)
+		"soft":
+			return _voice(dur, f, TRIANGLE, 0.2, 0.8, vol, 0.3, 0.0, rate)
+		"bagpipe":
+			return _voice(dur, f, SAW, 0.3, 0.2, vol * 0.45, 0.05, 0.0, rate)
+		"pluck":
+			return _voice(dur, f, TRIANGLE, 0.003, 2.0, vol, 0.4, 0.0, rate)
+		"tuba":
+			return _voice(dur, f, SQUARE, 0.02, 1.5, vol * 0.6, 0.06, 0.0, rate)
+		"synthbass":
+			return _voice(dur, f, SAW, 0.005, 1.4, vol * 0.7, 0.08, 0.0, rate)
+	return _voice(dur, f, SINE, 0.01, 1.0, vol, 1.0, 0.0, rate)
+
+
+func _drum(kind: String, rate: int, rng: RandomNumberGenerator) -> PackedFloat32Array:
+	match kind:
+		"tom":
+			return _synth(0.28, 120, 55, SINE, 0.1, 0.2, 0.002, 2.5, 0.42, rate, rng)
+		"frame":
+			return _synth(0.18, 180, 120, SINE, 0.45, 0.35, 0.002, 3.0, 0.32, rate, rng)
+		"tabor":
+			return _synth(0.12, 220, 160, SINE, 0.6, 0.5, 0.001, 3.5, 0.3, rate, rng)
+		"snare":
+			return _synth(0.16, 200, 170, SINE, 0.8, 0.85, 0.001, 3.0, 0.32, rate, rng)
+		"roll":
+			return _synth(0.07, 200, 180, SINE, 0.85, 0.9, 0.001, 2.5, 0.16, rate, rng)
+		"bass":
+			return _synth(0.25, 90, 45, SINE, 0.05, 0.2, 0.001, 2.0, 0.45, rate, rng)
+		"timpani":
+			return _synth(0.5, 92, 80, SINE, 0.1, 0.2, 0.004, 1.8, 0.38, rate, rng)
+		"kick":
+			return _synth(0.2, 140, 40, SINE, 0.0, 0.0, 0.001, 2.5, 0.55, rate, rng)
+		"hat":
+			return _synth(0.04, 0, 0, SINE, 1.0, 0.98, 0.001, 3.0, 0.14, rate, rng)
+	return PackedFloat32Array()
+
+
+## Patrón de percusión de 4 tiempos: [tiempo dentro del compás, sonido].
+func _drum_pattern(style: String) -> Array:
+	match style:
+		"tribal":
+			return [[0.0, "tom"], [1.5, "tom"], [2.0, "tom"], [3.0, "frame"], [3.5, "frame"]]
+		"frame":
+			return [[0.0, "frame"], [1.0, "tabor"], [2.0, "frame"], [2.5, "frame"], [3.0, "tabor"]]
+		"tabor":
+			return [[0.0, "tabor"], [1.0, "tabor"], [1.5, "tabor"], [2.0, "tabor"], [3.0, "frame"]]
+		"march":
+			return [[0.0, "bass"], [1.0, "snare"], [2.0, "bass"], [3.0, "snare"], [3.5, "roll"], [3.75, "roll"]]
+		"military":
+			return [[0.0, "timpani"], [1.0, "snare"], [1.5, "roll"], [2.0, "snare"], [2.75, "roll"], [3.0, "snare"]]
+		"electro":
+			return [[0.0, "kick"], [0.5, "hat"], [1.0, "kick"], [1.5, "hat"], [2.0, "kick"], [2.5, "hat"],
+				[3.0, "kick"], [3.25, "hat"], [3.5, "hat"]]
+	return []
+
+
+## Genera la pista de una época (≈20 s en bucle). Se ejecuta en un hilo aparte.
+func _generate_music(era: int) -> void:
+	var st: Dictionary = MUSIC_STYLES[era]
+	var rate := MUSIC_RATE
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1000 + era * 77
+	var beat := 60.0 / float(st["bpm"])
+	var beats := 32
+	var total := beat * beats
+	var buf := PackedFloat32Array()
+	buf.resize(int(total * rate) + rate * 2)
+	var root: float = st["root"]
+	var scale: Array = st["scale"]
+	var prog: Array = st["prog"]
+	# Bajo: un acorde cada 8 tiempos
+	for c in 4:
+		var bf := root * 0.5 * pow(2.0, float(prog[c]) / 12.0)
+		var bass_inst: String = st["bass"]
+		if bass_inst in ["pluck", "tuba", "synthbass"]:
+			# Bajo rítmico: nota en cada tiempo (alternando fundamental y quinta)
+			for b in 8:
+				var f2 := bf * (1.5 if b % 2 == 1 and bass_inst != "synthbass" else 1.0) * 0.5
+				buf = _mix(buf, _instrument(bass_inst, beat * 0.9, f2, 0.3, rate), beat * (c * 8 + b), rate)
+		else:
+			buf = _mix(buf, _instrument(bass_inst, beat * 8.0, bf * 0.5, 0.22, rate), beat * 8.0 * c, rate)
+			buf = _mix(buf, _instrument("soft", beat * 8.0, bf, 0.06, rate), beat * 8.0 * c, rate)
+	# Arpegio (harpa, clave o sintetizador)
+	if st["arp"]:
+		var arp_inst: String = "synth" if era == 7 else ("harpsichord" if era == 4 else "harp")
+		var step := 0.5 if era != 7 else 0.25
+		var n_steps := int(float(beats) / step)
+		for i in n_steps:
+			var c2 := int(float(i) * step / 8.0)
+			var cf := root * pow(2.0, float(prog[c2]) / 12.0)
+			var chord := [0, 4 if 4 in scale else 3, 7, 12]
+			var semis: int = chord[i % 4]
+			buf = _mix(buf, _instrument(arp_inst, beat * step * 1.6, cf * pow(2.0, float(semis) / 12.0), 0.09, rate),
+				beat * step * i, rate)
+	# Melodía
+	var lead: String = st["lead"]
+	var idx := 2
+	var b3 := 0
+	while b3 < beats:
+		var len_beats := 1 if rng.randf() < 0.6 else 2
+		if b3 % 8 == 7 or rng.randf() < 0.22:
+			b3 += 1
+			continue
+		idx = clampi(idx + rng.randi_range(-2, 2), 0, scale.size() + 2)
+		var oct := 1.0 if idx < scale.size() else 2.0
+		var semi: int = scale[idx % scale.size()]
+		var mf := root * oct * pow(2.0, float(semi) / 12.0)
+		buf = _mix(buf, _instrument(lead, beat * float(len_beats) * 1.1, mf, 0.13, rate), beat * b3, rate)
+		b3 += len_beats
+	# Percusión
+	var pattern := _drum_pattern(st["drums"])
+	for bar in beats / 4:
+		for hit in pattern:
+			buf = _mix(buf, _drum(hit[1], rate, rng), beat * (bar * 4 + float(hit[0])), rate)
+	# Bucle exacto: la cola sobrante se suma al principio
+	var loop_n := int(total * rate)
+	for i in range(loop_n, buf.size()):
+		buf[i - loop_n] += buf[i]
+	buf.resize(loop_n)
+	task_result = _to_wav(buf, rate, true)

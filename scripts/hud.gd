@@ -1,0 +1,753 @@
+class_name Hud
+extends CanvasLayer
+## Interfaz: barra de recursos, panel de selección con acciones, minimapa, botones rápidos y menús.
+
+signal start_requested(difficulty: int)
+
+const STATE_NAMES := ["Ocioso", "Moviéndose", "Atacando", "Recogiendo", "Llevando recursos", "Construyendo"]
+
+var world
+var controller
+var sfx
+var cam: Camera2D
+var root: Control
+var blocking: Array = []
+var game_ui: Array = []
+var res_labels := {}
+var pop_label: Label
+var epoch_label: Label
+var sel_panel: PanelContainer
+var sel_title: Label
+var sel_info: Label
+var action_grid: GridContainer
+var cost_buttons: Array = []
+var sel_signature := "#"
+var info_timer := 0.0
+var msg_label: Label
+var msg_timer := 0.0
+var place_panel: PanelContainer
+var place_label: Label
+var minimap: Control
+var minimap_timer := 0.0
+var box_btn: Button
+var menu_panel: Control
+var end_panel: Control
+var end_title: Label
+var end_stats: Label
+var pause_panel: Control
+var sound_btn: Button
+var selected_era := 0
+var lock_era := false
+var lock_btn: Button
+var music_btn: Button
+
+
+func setup(w, c, camera: Camera2D) -> void:
+	world = w
+	controller = c
+	cam = camera
+	controller.selection_changed.connect(func(): _refresh_selection())
+	world.message.connect(show_message)
+
+
+func _ready() -> void:
+	layer = 5
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	root = Control.new()
+	root.name = "HudRoot"
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.theme = _make_theme()
+	root.draw.connect(_draw_overlay)
+	_build_top_bar()
+	_build_side_buttons()
+	_build_selection_panel()
+	_build_minimap()
+	_build_messages()
+	_build_place_hint()
+	_build_menu()
+	_build_end_panel()
+	_build_pause_panel()
+	_set_game_ui_visible(false)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if world == null or not world.started or world.game_over:
+			return
+		if not get_tree().paused and controller.place_kind != "":
+			controller.cancel_place()
+		elif not get_tree().paused and not controller.selection.is_empty():
+			controller.clear_selection()
+		else:
+			_set_paused(not get_tree().paused)
+
+
+# ---------------------------------------------------------------- Construcción de la UI
+
+func _make_theme() -> Theme:
+	var th := Theme.new()
+	th.default_font_size = 20
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color(0.1, 0.08, 0.06, 0.88)
+	panel.border_color = Color(0.62, 0.5, 0.26)
+	panel.set_border_width_all(2)
+	panel.set_corner_radius_all(10)
+	panel.set_content_margin_all(10)
+	th.set_stylebox("panel", "PanelContainer", panel)
+	var btn := StyleBoxFlat.new()
+	btn.bg_color = Color(0.33, 0.25, 0.14)
+	btn.border_color = Color(0.7, 0.56, 0.3)
+	btn.set_border_width_all(2)
+	btn.set_corner_radius_all(8)
+	btn.set_content_margin_all(6)
+	var hover: StyleBoxFlat = btn.duplicate()
+	hover.bg_color = Color(0.42, 0.32, 0.18)
+	var pressed: StyleBoxFlat = btn.duplicate()
+	pressed.bg_color = Color(0.22, 0.4, 0.2)
+	th.set_stylebox("normal", "Button", btn)
+	th.set_stylebox("hover", "Button", hover)
+	th.set_stylebox("pressed", "Button", pressed)
+	th.set_stylebox("hover_pressed", "Button", pressed)
+	th.set_stylebox("disabled", "Button", btn)
+	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	th.set_color("font_color", "Button", Color(1, 0.95, 0.85))
+	th.set_color("font_pressed_color", "Button", Color(1, 1, 0.8))
+	th.set_color("font_color", "Label", Color(1, 0.96, 0.88))
+	return th
+
+
+func _button(text: String, cb: Callable, min_size: Vector2 = Vector2(128, 56), font_size: int = 18) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = min_size
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", font_size)
+	b.pressed.connect(_click)
+	b.pressed.connect(cb)
+	return b
+
+
+func _click() -> void:
+	if sfx != null:
+		sfx.play("click")
+
+
+func _error(text: String) -> void:
+	show_message(text)
+	if sfx != null:
+		sfx.play("error")
+
+
+func _build_top_bar() -> void:
+	var bar := PanelContainer.new()
+	root.add_child(bar)
+	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar.offset_left = 8
+	bar.offset_right = -8
+	bar.offset_top = 6
+	bar.offset_bottom = 54
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 22)
+	bar.add_child(hb)
+	for r in GameData.RES_TYPES:
+		var l := Label.new()
+		l.add_theme_color_override("font_color", GameData.RES_COLORS[r])
+		l.text = GameData.RES_NAMES[r]
+		hb.add_child(l)
+		res_labels[r] = l
+	pop_label = Label.new()
+	hb.add_child(pop_label)
+	epoch_label = Label.new()
+	epoch_label.add_theme_color_override("font_color", Color(0.75, 0.9, 1.0))
+	hb.add_child(epoch_label)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(spacer)
+	hb.add_child(_button("Pausa", func(): _set_paused(true), Vector2(100, 36), 18))
+	blocking.append(bar)
+	game_ui.append(bar)
+
+
+func _build_side_buttons() -> void:
+	var vb := VBoxContainer.new()
+	root.add_child(vb)
+	vb.anchor_left = 1.0
+	vb.anchor_right = 1.0
+	vb.anchor_top = 0.5
+	vb.anchor_bottom = 0.5
+	vb.offset_left = -140
+	vb.offset_right = -8
+	vb.offset_top = -200
+	vb.offset_bottom = 140
+	vb.add_theme_constant_override("separation", 8)
+	box_btn = _button("Área: No", func(): pass)
+	box_btn.toggle_mode = true
+	box_btn.toggled.connect(_on_box_toggled)
+	vb.add_child(box_btn)
+	vb.add_child(_button("Ociosos", func(): controller.select_idle_villager()))
+	vb.add_child(_button("Ejército", func(): controller.select_army()))
+	vb.add_child(_button("Centro", func(): controller.select_town_center()))
+	vb.add_child(_button("Alerta", func(): controller.focus(world.last_alert_pos)))
+	vb.add_child(_button("Deseleccionar", func(): controller.clear_selection(), Vector2(128, 56), 16))
+	blocking.append(vb)
+	game_ui.append(vb)
+
+
+func _on_box_toggled(on: bool) -> void:
+	controller.box_mode = on
+	box_btn.text = "Área: Sí" if on else "Área: No"
+
+
+func _build_selection_panel() -> void:
+	sel_panel = PanelContainer.new()
+	root.add_child(sel_panel)
+	sel_panel.anchor_left = 0.5
+	sel_panel.anchor_right = 0.5
+	sel_panel.anchor_top = 1.0
+	sel_panel.anchor_bottom = 1.0
+	sel_panel.offset_left = -345
+	sel_panel.offset_right = 345
+	sel_panel.offset_top = -150
+	sel_panel.offset_bottom = -8
+	sel_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	sel_panel.add_child(vb)
+	var title_row := HBoxContainer.new()
+	vb.add_child(title_row)
+	sel_title = Label.new()
+	sel_title.add_theme_font_size_override("font_size", 22)
+	sel_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(sel_title)
+	title_row.add_child(_button("X", func(): controller.clear_selection(), Vector2(52, 40), 22))
+	sel_info = Label.new()
+	sel_info.add_theme_font_size_override("font_size", 16)
+	sel_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(sel_info)
+	action_grid = GridContainer.new()
+	action_grid.columns = 5
+	action_grid.add_theme_constant_override("h_separation", 6)
+	action_grid.add_theme_constant_override("v_separation", 6)
+	vb.add_child(action_grid)
+	sel_panel.visible = false
+	blocking.append(sel_panel)
+
+
+func _build_minimap() -> void:
+	minimap = Control.new()
+	root.add_child(minimap)
+	minimap.anchor_top = 1.0
+	minimap.anchor_bottom = 1.0
+	minimap.offset_left = 8
+	minimap.offset_right = 208
+	minimap.offset_top = -208
+	minimap.offset_bottom = -8
+	minimap.mouse_filter = Control.MOUSE_FILTER_STOP
+	minimap.draw.connect(_draw_minimap)
+	minimap.gui_input.connect(_on_minimap_input)
+	blocking.append(minimap)
+	game_ui.append(minimap)
+
+
+func _build_messages() -> void:
+	msg_label = Label.new()
+	root.add_child(msg_label)
+	msg_label.anchor_left = 0.5
+	msg_label.anchor_right = 0.5
+	msg_label.offset_left = -420
+	msg_label.offset_right = 420
+	msg_label.offset_top = 64
+	msg_label.offset_bottom = 100
+	msg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	msg_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	msg_label.add_theme_font_size_override("font_size", 24)
+	msg_label.add_theme_color_override("font_color", Color(1, 0.92, 0.6))
+	msg_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	msg_label.add_theme_constant_override("outline_size", 6)
+
+
+func _build_place_hint() -> void:
+	place_panel = PanelContainer.new()
+	root.add_child(place_panel)
+	place_panel.anchor_left = 0.5
+	place_panel.anchor_right = 0.5
+	place_panel.offset_left = -260
+	place_panel.offset_right = 260
+	place_panel.offset_top = 104
+	place_panel.offset_bottom = 164
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	place_panel.add_child(hb)
+	place_label = Label.new()
+	place_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	place_label.add_theme_font_size_override("font_size", 18)
+	hb.add_child(place_label)
+	hb.add_child(_button("Cancelar", func(): controller.cancel_place(), Vector2(110, 44)))
+	place_panel.visible = false
+	blocking.append(place_panel)
+
+
+func _centered_overlay() -> Array:
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var cc := CenterContainer.new()
+	dim.add_child(cc)
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := PanelContainer.new()
+	cc.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	panel.add_child(vb)
+	return [dim, vb]
+
+
+func _build_menu() -> void:
+	var parts := _centered_overlay()
+	menu_panel = parts[0]
+	var vb: VBoxContainer = parts[1]
+	var title := Label.new()
+	title.text = "Mundo de Imperios"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 40)
+	title.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
+	vb.add_child(title)
+	var ver := Label.new()
+	ver.text = "versión %s" % String(ProjectSettings.get_setting("application/config/version", "?"))
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver.add_theme_font_size_override("font_size", 16)
+	ver.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
+	vb.add_child(ver)
+	var sub := Label.new()
+	sub.text = "De la Edad de Piedra a la Edad Atómica: destruye el Centro Urbano enemigo."
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 18)
+	vb.add_child(sub)
+	vb.add_theme_constant_override("separation", 8)
+	# Época inicial
+	vb.add_child(_menu_label("Época en la que quieres jugar:"))
+	var era_grid := GridContainer.new()
+	era_grid.columns = 4
+	era_grid.add_theme_constant_override("h_separation", 10)
+	era_grid.add_theme_constant_override("v_separation", 8)
+	var era_center := CenterContainer.new()
+	era_center.add_child(era_grid)
+	vb.add_child(era_center)
+	var group := ButtonGroup.new()
+	var era_names: Array = GameData.EPOCH_SHORT
+	for e in era_names.size():
+		var era: int = e
+		var eb := _button(era_names[e], func(): selected_era = era, Vector2(150, 46), 19)
+		eb.toggle_mode = true
+		eb.button_group = group
+		eb.button_pressed = e == 0
+		era_grid.add_child(eb)
+	lock_btn = _button("Avance de épocas: Libre", func(): _toggle_lock(), Vector2(380, 48), 18)
+	var lock_row := HBoxContainer.new()
+	lock_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	lock_row.add_child(lock_btn)
+	vb.add_child(lock_row)
+	# Dificultad: al tocarla empieza la partida
+	vb.add_child(_menu_label("Dificultad (toca para empezar):"))
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 14)
+	vb.add_child(hb)
+	for d in 3:
+		var diff: int = d
+		hb.add_child(_button(GameData.DIFFICULTY_NAMES[d], func(): _on_start(diff), Vector2(170, 62), 24))
+	var help := Label.new()
+	help.add_theme_font_size_override("font_size", 13)
+	help.text = "Toca para seleccionar y toca el suelo, un recurso o un enemigo para dar órdenes · arrastra = cámara · pellizca = zoom\n" \
+		+ "Doble toque = todas las unidades iguales · «Área» = seleccionar arrastrando · X o mantener pulsado = deseleccionar\n" \
+		+ "Religiosos (Templo): curan a los tuyos y, si tocas un enemigo, lo convierten a tu bando"
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help.add_theme_color_override("font_color", Color(0.85, 0.85, 0.8))
+	vb.add_child(help)
+	menu_panel.visible = false
+
+
+func _menu_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 17)
+	l.add_theme_color_override("font_color", Color(0.95, 0.85, 0.6))
+	return l
+
+
+func _toggle_lock() -> void:
+	lock_era = not lock_era
+	lock_btn.text = "Avance de épocas: Solo esta época" if lock_era else "Avance de épocas: Libre"
+
+
+func _build_end_panel() -> void:
+	var parts := _centered_overlay()
+	end_panel = parts[0]
+	var vb: VBoxContainer = parts[1]
+	end_title = Label.new()
+	end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	end_title.add_theme_font_size_override("font_size", 48)
+	vb.add_child(end_title)
+	end_stats = Label.new()
+	end_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(end_stats)
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(hb)
+	hb.add_child(_button("Jugar otra vez", func(): _restart(), Vector2(220, 64), 22))
+	end_panel.visible = false
+
+
+func _build_pause_panel() -> void:
+	var parts := _centered_overlay()
+	pause_panel = parts[0]
+	var vb: VBoxContainer = parts[1]
+	var t := Label.new()
+	t.text = "Pausa  (v%s)" % String(ProjectSettings.get_setting("application/config/version", "?"))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_font_size_override("font_size", 40)
+	vb.add_child(t)
+	vb.add_child(_button("Continuar", func(): _set_paused(false), Vector2(240, 60), 22))
+	sound_btn = _button("Sonido: Sí", func(): _toggle_sound(), Vector2(240, 60), 22)
+	vb.add_child(sound_btn)
+	music_btn = _button("Música: Sí", func(): _toggle_music(), Vector2(240, 60), 22)
+	vb.add_child(music_btn)
+	vb.add_child(_button("Reiniciar partida", func(): _restart(), Vector2(240, 60), 22))
+	vb.add_child(_button("Salir del juego", func(): get_tree().quit(), Vector2(240, 60), 22))
+	pause_panel.visible = false
+
+
+# ---------------------------------------------------------------- Estados de pantalla
+
+func show_menu() -> void:
+	menu_panel.visible = true
+	_set_game_ui_visible(false)
+
+
+func on_game_started() -> void:
+	menu_panel.visible = false
+	_set_game_ui_visible(true)
+
+
+func show_end(victory: bool) -> void:
+	end_title.text = "¡Victoria!" if victory else "Derrota"
+	end_title.add_theme_color_override("font_color", Color(1, 0.85, 0.3) if victory else Color(1, 0.4, 0.35))
+	var s: Dictionary = world.stats[GameData.PLAYER]
+	var mins := int(world.elapsed / 60.0)
+	var secs := int(world.elapsed) % 60
+	end_stats.text = "Duración: %d:%02d\nUnidades creadas: %d · Perdidas: %d · Enemigos destruidos: %d\nRecursos recogidos: %d · Época alcanzada: %s" % [
+		mins, secs, int(s["trained"]), int(s["lost"]), int(s["kills"]), int(s["gathered"]),
+		GameData.epoch_name(world.epoch(GameData.PLAYER))]
+	end_panel.visible = true
+	pause_panel.visible = false
+
+
+func _on_start(diff: int) -> void:
+	start_requested.emit(diff)
+
+
+func _set_game_ui_visible(v: bool) -> void:
+	for c in game_ui:
+		c.visible = v
+	if not v:
+		sel_panel.visible = false
+		place_panel.visible = false
+
+
+func _set_paused(p: bool) -> void:
+	get_tree().paused = p
+	pause_panel.visible = p
+	_update_audio_buttons()
+
+
+func _update_audio_buttons() -> void:
+	if sfx == null:
+		return
+	sound_btn.text = "Sonido: Sí" if sfx.sound_on else "Sonido: No"
+	music_btn.text = "Música: Sí" if sfx.music_on else "Música: No"
+
+
+func _toggle_sound() -> void:
+	if sfx != null:
+		sfx.set_sound(not sfx.sound_on)
+		_update_audio_buttons()
+
+
+func _toggle_music() -> void:
+	if sfx != null:
+		sfx.set_music(not sfx.music_on)
+		_update_audio_buttons()
+
+
+func _restart() -> void:
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
+func is_over_ui(p: Vector2) -> bool:
+	if menu_panel.visible or end_panel.visible or pause_panel.visible:
+		return true
+	for c in blocking:
+		if c.is_visible_in_tree() and c.get_global_rect().has_point(p):
+			return true
+	return false
+
+
+func show_place_hint(k: String) -> void:
+	var d: Dictionary = GameData.BUILDINGS[k]
+	place_label.text = "Toca el mapa para colocar: %s (%s)" % [d["name"], GameData.cost_text(d["cost"])]
+	place_panel.visible = true
+
+
+func hide_place_hint() -> void:
+	place_panel.visible = false
+
+
+func show_message(text: String) -> void:
+	msg_label.text = text
+	msg_label.modulate.a = 1.0
+	msg_timer = 3.5
+
+
+func queue_overlay_redraw() -> void:
+	root.queue_redraw()
+
+
+# ---------------------------------------------------------------- Actualización
+
+func _process(delta: float) -> void:
+	if world == null or not world.started:
+		return
+	for r in GameData.RES_TYPES:
+		res_labels[r].text = "%s %d" % [GameData.RES_NAMES[r], int(world.res(GameData.PLAYER, r))]
+	pop_label.text = "Población %d/%d" % [world.pop(GameData.PLAYER), world.pop_cap(GameData.PLAYER)]
+	var ep: int = world.epoch(GameData.PLAYER)
+	var et := GameData.epoch_name(ep)
+	if world.is_advancing(GameData.PLAYER):
+		et += "  (avanzando %d%%)" % int(world.advance_progress(GameData.PLAYER) * 100.0)
+	epoch_label.text = et
+	if msg_timer > 0.0:
+		msg_timer -= delta
+		msg_label.modulate.a = clampf(msg_timer, 0.0, 1.0)
+	info_timer -= delta
+	if info_timer <= 0.0:
+		info_timer = 0.2
+		_refresh_selection()
+	minimap_timer -= delta
+	if minimap_timer <= 0.0:
+		minimap_timer = 0.2
+		minimap.queue_redraw()
+	if controller.box_active:
+		root.queue_redraw()
+
+
+func _kind_of(s) -> String:
+	if s is ResourceNode:
+		return "res:" + String(s.res_type)
+	return String(s.kind)
+
+
+func _signature(sel: Array) -> String:
+	var parts: Array = []
+	if sel.size() == 1:
+		parts.append(str(sel[0].get_instance_id()))
+		if sel[0] is Building:
+			parts.append(str(sel[0].complete))
+			parts.append(str(sel[0].queue.is_empty()))
+	var kinds := {}
+	for s in sel:
+		kinds[_kind_of(s)] = true
+	var keys: Array = kinds.keys()
+	keys.sort()
+	parts.append_array(keys)
+	parts.append(str(world.epoch(GameData.PLAYER)))
+	parts.append(str(world.is_advancing(GameData.PLAYER)))
+	return "|".join(PackedStringArray(parts))
+
+
+func _refresh_selection() -> void:
+	if world == null or not world.started:
+		return
+	var sel: Array = controller.selection
+	sel_panel.visible = not sel.is_empty() and not menu_panel.visible
+	if sel.is_empty():
+		sel_signature = ""
+		return
+	var sig := _signature(sel)
+	if sig != sel_signature:
+		sel_signature = sig
+		_rebuild_actions()
+	_update_info(sel)
+	for pair in cost_buttons:
+		var btn = pair[0]
+		if is_instance_valid(btn):
+			var ok: bool = world.can_afford(GameData.PLAYER, pair[1])
+			btn.modulate = Color(1, 1, 1) if ok else Color(1, 0.55, 0.55, 0.8)
+
+
+func _rebuild_actions() -> void:
+	for c in action_grid.get_children():
+		action_grid.remove_child(c)
+		c.queue_free()
+	cost_buttons.clear()
+	var ep: int = world.epoch(GameData.PLAYER)
+	var mine: Array = controller.my_units()
+	var b = controller.selected_building()
+	if controller.has_villagers():
+		for k in GameData.BUILD_ORDER:
+			var d: Dictionary = GameData.BUILDINGS[k]
+			if int(d["epoch"]) > ep:
+				continue
+			var kk: String = k
+			_add_action("%s\n%s" % [d["name"], GameData.cost_text(d["cost"])], func(): controller.begin_place(kk), d["cost"])
+	if not mine.is_empty():
+		_add_action("Detener", func(): controller.stop_selected())
+	elif b != null and b.complete:
+		for k in b.trainable_units():
+			var ud: Dictionary = GameData.UNITS[k]
+			var uk: String = k
+			_add_action("%s\n%s" % [ud["name"], GameData.cost_text(ud["cost"])], func(): _train(b, uk), ud["cost"])
+		if b.kind == "centro" and world.can_advance(GameData.PLAYER):
+			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(GameData.PLAYER))
+		if not b.queue.is_empty():
+			_add_action("Cancelar\núltimo", func(): b.cancel_last())
+
+
+func _add_action(text: String, cb: Callable, cost: Dictionary = {}) -> void:
+	var btn := _button(text, cb, Vector2(126, 62), 16)
+	action_grid.add_child(btn)
+	if not cost.is_empty():
+		cost_buttons.append([btn, cost])
+
+
+func _train(b, k: String) -> void:
+	if not Entity.alive(b):
+		return
+	var err: String = b.enqueue(k)
+	if err != "":
+		_error(err)
+
+
+func _advance() -> void:
+	var err: String = world.start_advance(GameData.PLAYER)
+	if err != "":
+		_error(err)
+
+
+func _update_info(sel: Array) -> void:
+	if sel.size() > 1:
+		var counts := {}
+		for s in sel:
+			var n: String = s.display_name()
+			counts[n] = int(counts.get(n, 0)) + 1
+		var parts: Array = []
+		for n in counts:
+			parts.append("%d %s" % [counts[n], n])
+		sel_title.text = "%d unidades" % sel.size()
+		sel_info.text = ", ".join(PackedStringArray(parts))
+		return
+	var s = sel[0]
+	if s is ResourceNode:
+		sel_title.text = s.display_name()
+		sel_info.text = "Quedan %d de %s" % [int(s.amount), GameData.RES_NAMES[s.res_type]]
+		return
+	var enemy: bool = s.team != GameData.PLAYER
+	sel_title.text = s.display_name() + ("  (enemigo)" if enemy else "")
+	var lines: Array = []
+	if s is Unit and s.is_religious():
+		lines.append("Vida %d/%d · Cura %d por segundo · Convierte en %d s · Alcance %d" % [
+			int(s.hp), int(s.max_hp), int(s.heal_rate), int(s.convert_time), int(s.attack_range)])
+		if not enemy:
+			if s.convert_fraction() > 0.0:
+				lines.append("Convirtiendo: %d%%" % int(s.convert_fraction() * 100.0))
+			else:
+				lines.append("Toca una unidad enemiga para convertirla")
+		lines.append(String(s.def.get("desc", "")))
+	elif s is Unit:
+		lines.append("Vida %d/%d · Ataque %d · Armadura %d · Alcance %d" % [
+			int(s.hp), int(s.max_hp), int(s.atk), int(s.armor), int(s.attack_range)])
+		if not enemy:
+			var st: String = STATE_NAMES[s.state]
+			if s.state == Unit.State.GATHER and s.gather_type != "":
+				st = "Recogiendo %s" % String(GameData.RES_NAMES[s.gather_type]).to_lower()
+			if s.carry > 0.0:
+				st += " · lleva %d de %s" % [int(s.carry), String(GameData.RES_NAMES[s.carry_type]).to_lower()]
+			lines.append(st)
+		lines.append(String(s.def.get("desc", "")))
+	elif s is Building:
+		lines.append("Vida %d/%d" % [int(s.hp), int(s.max_hp)])
+		if not s.complete:
+			lines.append("En construcción: %d%%" % int(s.progress / s.build_time * 100.0))
+		elif not enemy:
+			if not s.queue.is_empty():
+				var uname: String = GameData.UNITS[s.queue[0]]["name"]
+				lines.append("Entrenando %s: %d%% (%d en cola)" % [uname, int(s.train_progress() * 100.0), s.queue.size()])
+			if s.kind == "centro":
+				if world.is_advancing(GameData.PLAYER):
+					lines.append("Avanzando de época: %d%%" % int(world.advance_progress(GameData.PLAYER) * 100.0))
+				elif world.can_advance(GameData.PLAYER):
+					lines.append("Siguiente época (%s): %s" % [GameData.epoch_name(world.epoch(GameData.PLAYER) + 1),
+						GameData.cost_text(world.advance_cost(GameData.PLAYER))])
+			if s.def.get("trains", []).size() > 0:
+				lines.append("Toca el suelo para fijar el punto de reunión")
+		lines.append(String(s.def.get("desc", "")))
+	sel_info.text = "\n".join(PackedStringArray(lines))
+
+
+# ---------------------------------------------------------------- Dibujo
+
+func _draw_overlay() -> void:
+	if controller == null or not controller.box_active:
+		return
+	var a: Vector2 = controller.box_from
+	var b: Vector2 = controller.box_to
+	if a.distance_to(b) < 6.0:
+		return
+	var r := Rect2(a, Vector2.ZERO).expand(b)
+	root.draw_rect(r, Color(0.4, 1, 0.4, 0.15))
+	root.draw_rect(r, Color(0.4, 1, 0.4, 0.9), false, 2.0)
+
+
+func _draw_minimap() -> void:
+	if world == null or not world.started:
+		return
+	var sz := minimap.size
+	var k: Vector2 = sz / World.MAP_SIZE
+	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.2, 0.32, 0.16))
+	for r in world.resources:
+		var rp: Vector2 = r.position
+		minimap.draw_rect(Rect2(rp * k - Vector2(1, 1), Vector2(2, 2)), GameData.RES_COLORS[r.res_type])
+	if world.fog != null:
+		minimap.draw_texture_rect(world.fog.tex, Rect2(Vector2.ZERO, sz), false)
+	for b in world.buildings:
+		if not b.visible:
+			continue
+		var bp: Vector2 = b.position
+		minimap.draw_rect(Rect2(bp * k - Vector2(3, 3), Vector2(6, 6)), GameData.TEAM_COLORS[b.team])
+	for u in world.units:
+		if not u.visible:
+			continue
+		var up: Vector2 = u.position
+		var c: Color = GameData.TEAM_COLORS[u.team]
+		minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))
+	var vs: Vector2 = get_viewport().get_visible_rect().size / cam.zoom.x
+	minimap.draw_rect(Rect2((cam.position - vs * 0.5) * k, vs * k), Color(1, 1, 1, 0.9), false, 1.5)
+	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.62, 0.5, 0.26), false, 2.0)
+
+
+func _on_minimap_input(ev) -> void:
+	var go := false
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		go = true
+	elif ev is InputEventMouseMotion and (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+		go = true
+	if go:
+		var lp: Vector2 = ev.position
+		controller.focus(lp / minimap.size * World.MAP_SIZE)
+		minimap.queue_redraw()
