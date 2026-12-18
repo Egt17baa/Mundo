@@ -1,0 +1,96 @@
+# Arquitectura técnica — Mundo de Imperios 3D
+
+RTS en **Godot 4.3** (GDScript) para Android y PC. Todo se genera por código: no hay recursos de pago ni ficheros de modelos o de audio.
+
+## 1. Principio: simulación en 2D, presentación en 3D
+Es el patrón clásico de los RTS: la lógica vive en un plano lógico 2D y la escena 3D solo la representa.
+
+- **Simulación (sin cambios de reglas):** `World`, `Unit`, `Building`, `ResourceNode`, `Projectile` y `Fog` siguen siendo nodos lógicos con `position: Vector2` en píxeles lógicos (mapa de 3200 × 3200). La IA, el combate, la economía y las búsquedas espaciales no cambian.
+- El `World` (Node2D) y sus hijos **no se dibujan**: `World.visible = false` y ninguna entidad tiene `_draw()`. Así no hay coste de dibujo 2D, pero `_process` sigue ejecutándose.
+- **Presentación 3D:** cada entidad lógica tiene una vista 3D (`EntityView3D`) bajo `View3D`. La vista lee el estado de la entidad en cada fotograma y nunca lo modifica.
+
+### Conversión de coordenadas (`scripts/coords.gd`, `class_name Coords`, solo `static`)
+- `const PX_PER_M := 16.0` → el mapa mide 200 × 200 m.
+- `to3(p: Vector2, y := 0.0) -> Vector3` = `Vector3(p.x / PX_PER_M, y, p.y / PX_PER_M)`.
+- `to2(v: Vector3) -> Vector2` = `Vector2(v.x, v.z) * PX_PER_M`.
+- `ground_height(p: Vector2) -> float`: altura del terreno en ese punto (determinista, a partir de un ruido con semilla fija). Lo usan las vistas y el raycast. El terreno es **casi llano en la zona jugable** (relieve suave de ±0,6 m), así la lógica no cambia. Las colinas y montañas altas van solo en un anillo decorativo fuera de `MAP_SIZE`.
+
+## 2. Escena
+
+```
+Main (Node)                         main.gd: orquesta y lleva el modo autotest/captura
+├─ World (Node2D, invisible)        simulación
+├─ View3D (Node3D)                  presentación
+│  ├─ WorldEnvironment              cielo procedural, niebla de distancia, glow, tonemap filmic
+│  ├─ DirectionalLight3D            sol con sombras
+│  ├─ Terrain (MeshInstance3D)      malla en rejilla con colores por vértice + shader de niebla de guerra
+│  ├─ Water (MeshInstance3D)        agua animada fuera del área jugable
+│  ├─ Entities (Node3D)             una EntityView3D por entidad
+│  └─ RtsCamera (Node3D + Camera3D) cámara RTS
+├─ Controller (Node)                entrada (táctil y ratón)
+├─ Overlay (CanvasLayer, capa 1)    barras de vida, recuadro de selección y textos flotantes en espacio de pantalla
+├─ Hud (CanvasLayer, capa 10)       interfaz existente
+└─ Sfx (Node)
+```
+
+## 3. Cámara (`scripts/rts_camera.gd`, `class_name RtsCamera`)
+Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógicas, para que el código que la usa cambie poco:
+- `var focus: Vector2`: punto lógico al que mira. `var zoom: float` en [0,35, 2,2]; un valor mayor acerca la cámara, como antes. `var yaw: float`: giro.
+- Inclinación de 55° y distancia `lerp(140, 22, t)` m, con `t` según el zoom. El movimiento se suaviza.
+- `screen_to_world(screen: Vector2) -> Vector2`: lanza un rayo y lo corta con el terreno (plano y = 0 corregido con `ground_height`).
+- `world_to_screen(p: Vector2, y := 0.0) -> Vector2` y `is_on_screen(p) -> bool`.
+- `visible_world_rect() -> Rect2`: rectángulo que envuelve el trapecio de visión (para el minimapa y la selección en pantalla).
+- `clamp_to_map()`.
+- Gestos: arrastrar con un dedo desplaza, pellizcar hace zoom y girar con dos dedos cambia el `yaw`. En PC, la rueda hace zoom, Q/E giran y WASD o el botón central desplazan.
+
+## 4. Vistas (`scripts/view/`)
+- `entity_view_3d.gd` (`class_name EntityView3D`, extends Node3D): `bind(entity)`. En cada fotograma copia la posición, la orientación, la visibilidad (`entity.visible`, que la niebla ya gestiona) y el destello al recibir daño. Cuando la entidad deja de ser válida, hace una animación de muerte (se hunde y se desvanece en 1 s) y se libera.
+- `unit_model.gd`: modelo low-poly por `kind`, `epoch_tier` y equipo, hecho con primitivas (`CapsuleMesh`, `BoxMesh`, `CylinderMesh`, `SphereMesh` y `PrismMesh`). Materiales compartidos mediante la caché `Materials`. Animación procedural: andar, atacar y trabajar.
+- `building_model.gd`: modelo por tipo y época (piedra, estuco, ladrillo, hormigón), estado «en obras» con andamios y altura según `progress`, y bandera del equipo.
+- `resource_model.gd`: árboles con variantes, bayas, rocas, oro y granjas con surcos. Se encogen según la cantidad que queda.
+- `projectile_view.gd` y `fx_view.gd`: proyectiles por época y marcadores de orden como anillos en el suelo.
+- La selección es un anillo plano en el suelo. Las barras de vida se dibujan en `Overlay` proyectando con `world_to_screen`.
+
+## 5. Niebla de guerra en 3D
+`Fog` conserva su lógica (`explored` y `seen`) y su `ImageTexture`, pero deja de ser un `Sprite2D` y pasa a extender `Node`. El shader del terreno recibe esa textura como uniform: oscurece lo explorado y tapa lo no explorado. Las vistas enemigas siguen la visibilidad que ya calcula `Fog`.
+
+## 6. Interfaz y controles
+- `Hud` mantiene su estructura y solo cambia `Camera2D` por `RtsCamera`. El minimapa dibuja el área visible.
+- `PlayerController` usa `cam.screen_to_world()` y `cam.world_to_screen()`. La vista previa al colocar un edificio es un modelo 3D translúcido, verde o rojo. El recuadro de selección se dibuja en `Overlay`.
+- `Sfx`: el sonido posicional usa `cam.focus`.
+
+## 7. Renderizado, calidad y rendimiento
+**Renderizador.** `forward_plus` en escritorio y `mobile` en Android (`project.godot`), con `import_etc2_astc` activo para exportar texturas a Android. Todo funciona también con `--rendering-driver opengl3` (compatibilidad), que degrada sin errores (sin SSAO, SSIL, SDFGI ni niebla volumétrica). En Godot 4.3 no existe un ajuste de recurso a OpenGL cuando falta Vulkan (solo `fallback_to_vulkan` y `fallback_to_d3d12` en el sentido contrario), así que un móvil sin Vulkan necesitaría un APK con `gl_compatibility`.
+
+**Calidad** (`scripts/settings/graphics.gd`, `GraphicsSettings`, estático, persistido en `user://ajustes.cfg`): 0 Baja, 1 Media, 2 Alta (por defecto Alta en PC y Media en Android). `GraphicsSettings.apply(view3d)` ajusta sombras (atlas, distancia y cascadas), SSAO, SSIL, SDFGI (solo Alta, Forward+ y con GPU real), niebla volumétrica, glow, MSAA/FXAA, escala 3D (FSR), densidad de hierba, partículas, luces nocturnas, resolución de las texturas y modo de proyección. Para los ajustes del HUD: `GraphicsSettings.set_quality(q, view3d)`, `set_vibration(on)`, `get_quality()`, `is_vibration()`, `vibrate(ms)`.
+
+**Materiales.**
+- Los modelos son procedurales con color por vértice. `MeshUtil.part` además escribe en UV la capa de textura (`UV.x` = capa + 1; se deduce del color y del dominio: edificio, unidad, recurso o vehículo; `BuildingModel.palette` registra pistas por estilo con `MeshUtil.hint`), la densidad (`UV.y`), el peso del viento (`UV2.x`) y el factor metálico (`UV2.y`).
+- `Materials.vertex()` es un único `ShaderMaterial` (`pbr_object.gdshader`) compartido por todas las mallas: proyección triplanar en espacio de objeto con tres `Texture2DArray` (albedo, normal y rugosidad; 11 capas: madera, piedra, ladrillo, estuco, tejas, hormigón, metal, tela, cuero, corteza y roca). El albedo es color de vértice por detalle de la textura normalizado a su media, así que la paleta de época y el tinte del equipo se conservan. Si cambian los albedo de `assets/textures`, hay que recalcular los colores medios (`LAYER_AVG` y `T_AVG` en los shaders).
+- Terreno (`terrain_shader.gdshader`): hierba, tierra, roca y arena mezcladas por pendiente, altura, ruido y las máscaras de tierra pisada y de orilla (UV2 de la malla), con dos escalas giradas para evitar la repetición, orilla mojada y la niebla de guerra (`fog_common.gdshaderinc`). Agua (`water_shader.gdshader`): normales procedurales a dos escalas, profundidad, fresnel con el cielo actual, reflejo del entorno y espuma.
+- Texturas y HDRI CC0 de Poly Haven: ver `assets/CREDITOS.md` (tope de 40 MB en `assets/`).
+
+**Cielo, día y clima** (`scripts/fx/atmosphere.gd`, `Atmosphere`, hijo de `View3D`). El cielo visible es una cúpula con el HDRI (`sky_dome.gdshader`: tinte, brillo, sol, luna y estrellas); el `ProceduralSkyMaterial` del entorno se conserva para la luz ambiente y los reflejos (y porque la campaña lo anima). Ciclo de 10 minutos por día: el sol y la luna giran, amanecer y atardecer cálidos y noche azulada legible. Clima aleatorio con transiciones suaves: despejado, nublado, lluvia (partículas alrededor de la cámara, suelo mojado) y niebla matinal; las nubes proyectan sombras móviles en los shaders. Variables globales de shader (`project.godot`): `g_wet`, `g_cloud`, `g_wind`, `g_night`. Viento en hierba y árboles por shader de vértice. De noche, `NightLamp` (farolas y antorchas de los edificios) brilla por emisión y `Atmosphere` enciende como mucho 12 `OmniLight3D` en las más cercanas a la cámara.
+- API de `View3D`: `set_time_of_day(h)` (0-24), `set_weather(kind, instant)` (`clear`, `cloudy`, `rain`, `mist`, `auto`), `freeze_cycle(bool)` y `set_quality(q)`. Si otro código cambia por su cuenta el color o la energía del sol (tweens de la campaña), el ciclo se rinde y no escribe más en el sol ni en el entorno. En `--autotest*` y `--finale` el ciclo y el clima arrancan congelados. Para capturas: `-- --hour=18 --weather=rain`.
+- Vibración: `FxView.explosion` llama a `GraphicsSettings.vibrate` (más fuerte cerca de la cámara).
+
+**Rendimiento (móvil).** Mallas y materiales cacheados (un solo material PBR para todo), sombras solo del sol, `MultiMesh` para la vegetación (con densidad según la calidad), luces nocturnas limitadas y nada creado por fotograma. En Media (móvil): sombras de 2048 con 2 cascadas, sin SSAO/SSIL/SDFGI/niebla volumétrica, texturas de objetos a 512, escala 3D 0,85 con FSR y 8 luces nocturnas como máximo. Objetivo: 60 FPS con 150 unidades en un móvil de gama media.
+
+## 8. Verificación
+- `godot --headless --editor --quit`: importa y comprueba la sintaxis.
+- `godot --headless -- --autotest`: partida IA contra IA acelerada. Tiene que acabar con `AUTOTEST OK` y sin `SCRIPT ERROR` ni `Invalid ...`. Las vistas 3D también se crean en headless, así que también se prueban.
+- `xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/ruta/captura.png`: genera capturas para revisarlas visualmente. Con Vulkan por software (lavapipe): `source /opt/lavapipe/use-lavapipe.sh` no sirve como script de shell (es para Chromium); basta exportar `VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json` y usar `--rendering-driver vulkan`.
+
+## 9. Evolución: núcleo en Rust (opcional, futuro)
+Godot ya exporta a Linux, Windows, macOS, Android e iOS con el mismo GDScript; para iOS solo se necesita un Mac con Xcode y una cuenta de desarrollador de Apple. Rust **no** hace falta para la portabilidad.
+
+Un núcleo en Rust compensa solo si:
+- una medición demuestra que GDScript es el cuello de botella (cientos de unidades, búsqueda de caminos o IA pesadas en móviles), o
+- la V2 necesita **multijugador sincronizado**, que exige una simulación determinista: en cada fotograma, mismas órdenes ⇒ mismo estado.
+
+Cómo hacerlo:
+- **godot-rust (gdext)** como GDExtension: una librería nativa por plataforma que Godot expone como clases. En iOS se enlaza como librería estática, con soporte menos maduro.
+- **Migración por partes**, gracias a la separación de §1: primero las búsquedas espaciales y los caminos, después combate y economía, y por último la IA. La presentación 3D, el HUD y la campaña no cambian, porque solo leen el estado.
+- Para el multijugador: aritmética de punto fijo, orden de iteración estable, PRNG con semilla dentro del estado y paso de simulación fijo.
+
+Coste: una cadena de herramientas por plataforma (NDK para Android, Xcode para iOS) y CI más lento. Hay que decidirlo al empezar la V2.

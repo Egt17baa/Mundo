@@ -33,3 +33,16 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Godot
+.godot/
+export_credentials.cfg
+*.translation
+*.import
+!icon.svg.import
+*.exe
+*.x86_64
+*.pck
+
+# Clave de depuración fija (pública a propósito) para que las actualizaciones se instalen encima
+!android/debug.keystore

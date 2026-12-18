@@ -1,0 +1,129 @@
+name: Compilar juego
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.3"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Poner número de versión (0.1.<número de compilación>)
+        run: |
+          v="0.1.${GITHUB_RUN_NUMBER}"
+          sed -i "s/^version\/code=.*/version\/code=${GITHUB_RUN_NUMBER}/; s/^version\/name=.*/version\/name=\"$v\"/" export_presets.cfg
+          sed -i "s/^config\/version=.*/config\/version=\"$v\"/" project.godot
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          grep -n "version" export_presets.cfg project.godot
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Godot y plantillas de exportación
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          sudo mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          mv templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          rm -rf templates *.zip *.tpz
+          godot --version
+
+      - name: Importar el proyecto
+        run: timeout 300 godot --headless --editor --quit 2>&1 | tee import.log || true
+
+      - name: Prueba automática (partida IA contra IA)
+        run: |
+          timeout 600 godot --headless -- --autotest 2>&1 | tee autotest.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" autotest.log import.log; then
+            echo "::error::Hay errores de script"; exit 1
+          fi
+          grep -q "AUTOTEST OK" autotest.log || { echo "::error::La prueba automática no terminó"; exit 1; }
+
+      - name: Prueba automática de la campaña
+        run: |
+          timeout 900 godot --headless -- --autotest-campaign 2>&1 | tee campaign.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" campaign.log; then
+            echo "::error::Hay errores de script en la campaña"; exit 1
+          fi
+          grep -q "CAMPAIGN AUTOTEST OK" campaign.log || { echo "::error::La prueba de la campaña no terminó"; exit 1; }
+
+      - name: Capturas de pantalla del juego
+        run: |
+          sudo apt-get install -y -qq xvfb > /dev/null 2>&1 || true
+          mkdir -p build/capturas
+          timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
+            -- --screenshot="$PWD/build/capturas/partida.png" 2>&1 | grep -v "^$" | tail -n 30 || true
+          # Cinemática final (varias capturas: fin_alerta.png, fin_onda.png, fin_estelas.png...)
+          timeout 400 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
+            -- --finale --screenshot="$PWD/build/capturas/fin.png" 2>&1 | grep -v "^$" | tail -n 15 || true
+          ls -la build/capturas || true
+
+      - name: Configurar firma de Android (clave fija del repositorio)
+        run: |
+          cp android/debug.keystore "$RUNNER_TEMP/debug.keystore"
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          for f in editor_settings-4.tres editor_settings-${GODOT_VERSION}.tres; do
+            mkdir -p "$HOME/.config/godot"
+            cat > "$HOME/.config/godot/$f" <<EOS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$sdk"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$RUNNER_TEMP/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOS
+            sed -i 's/^          //' "$HOME/.config/godot/$f"
+          done
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Exportar Android, Windows y Linux
+        run: |
+          mkdir -p build/android build/windows build/linux
+          godot --headless --export-debug "Android" build/android/MundoDeImperios.apk 2>&1 | tee export_android.log
+          godot --headless --export-release "Windows Desktop" build/windows/MundoDeImperios.exe 2>&1 | tee export_windows.log
+          godot --headless --export-release "Linux" build/linux/MundoDeImperios.x86_64 2>&1 | tee export_linux.log
+          ls -la build/*
+          test -s build/android/MundoDeImperios.apk
+          cd build/windows && zip -q ../MundoDeImperios-Windows.zip * && cd ../..
+          cd build/linux && zip -q ../MundoDeImperios-Linux.zip * && cd ../..
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MundoDeImperios
+          path: |
+            build/android/MundoDeImperios.apk
+            build/MundoDeImperios-Windows.zip
+            build/MundoDeImperios-Linux.zip
+
+      - name: Publicar versión de prueba descargable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ultima-version --yes --cleanup-tag || true
+          gh release create ultima-version \
+            build/android/MundoDeImperios.apk \
+            build/MundoDeImperios-Windows.zip \
+            build/MundoDeImperios-Linux.zip \
+            $(ls build/capturas/*.png 2>/dev/null) \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Mundo de Imperios v${APP_VERSION}" \
+            --notes "Versión ${APP_VERSION} (commit ${GITHUB_SHA}). Descarga el APK desde el móvil e instálalo. La versión aparece en el menú principal del juego."

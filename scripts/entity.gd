@@ -1,0 +1,52 @@
+class_name Entity
+extends Node2D
+## Base común de unidades y edificios: equipo, vida y daño (la presentación vive en scripts/view/).
+
+var world
+var team := 0
+var kind := ""
+var def: Dictionary = {}
+var hp := 1.0
+var max_hp := 1.0
+var radius := 10.0
+var armor := 0.0
+var cls := ""
+var selected := false
+var dead := false
+var hit_flash := 0.0
+
+
+static func alive(e) -> bool:
+	return e != null and is_instance_valid(e) and not e.dead
+
+
+func set_selected(v: bool) -> void:
+	selected = v
+
+
+func display_name() -> String:
+	return String(def.get("name", kind))
+
+
+func take_damage(amount: float, attacker) -> void:
+	if dead or bool(def.get("invulnerable", false)):
+		return
+	hp -= maxf(1.0, amount - armor)
+	hit_flash = 0.12
+	if team == GameData.PLAYER and Entity.alive(attacker):
+		world.notify_once("attacked", "¡Te están atacando!", 15.0, position)
+	_on_damaged(attacker)
+	if hp <= 0.0:
+		die()
+
+
+func _on_damaged(_attacker) -> void:
+	pass
+
+
+func die() -> void:
+	if dead:
+		return
+	dead = true
+	world.on_entity_died(self)
+	queue_free()

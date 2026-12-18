@@ -1,2 +1,135 @@
-# Mundo
-Juego de Mundo de Imperios
+# Mundo de Imperios
+
+Juego de estrategia en tiempo real (RTS) gratuito para **Android** y **PC**: recoge recursos,
+construye tu ciudad, avanza de la **Edad de Piedra** a la **Edad Media** y destruye el
+Centro Urbano enemigo.
+
+Hecho con [Godot 4.3](https://godotengine.org) (gratis y de código abierto). Los gráficos
+se dibujan por código, así que no hace falta ningún recurso de pago.
+
+## Cómo jugar en el móvil (Android)
+
+1. Cada vez que se sube código, GitHub Actions compila el juego automáticamente.
+2. En el móvil, abre la página **Releases** del repositorio → **«Última versión»** y descarga
+   `MundoDeImperios.apk`.
+3. Ábrelo y permite «instalar apps de origen desconocido» cuando Android lo pida.
+
+En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desde la misma página.
+
+> **Requisito:** el móvil debe soportar **Vulkan** (Android 7+ con GPU compatible). Con Godot 4.3 el juego no tiene
+> recurso automático a OpenGL: en un móvil sin Vulkan no arrancará.
+
+> El APK va firmado con una clave de depuración: sirve para jugar tú, no para publicarlo en Google Play.
+
+## Controles
+
+| Acción | Móvil | PC |
+|---|---|---|
+| Seleccionar | Tocar una unidad o edificio | Clic izquierdo |
+| Seleccionar varias | Botón **Área** + arrastrar · doble toque = todas las iguales en pantalla | Arrastrar con clic izquierdo · doble clic |
+| Mover / atacar / recoger / construir | Con algo seleccionado, tocar el suelo, un enemigo, un recurso o una obra | Clic derecho |
+| Deseleccionar | Botón **X** del panel · tocar otra vez la unidad · mantener pulsado el mapa · botón Atrás | `Esc` · clic en el suelo |
+| Mover cámara | Arrastrar con un dedo · tocar el minimapa | WASD / flechas · botón central · minimapa |
+| Zoom | Pellizcar | Rueda del ratón |
+| Girar la cámara | Girar con dos dedos | `Q` / `E` |
+| Pausa | Botón **Pausa** o botón Atrás | Botón **Pausa** |
+| Atajos | Botones laterales: Ociosos, Ejército, Centro, Alerta | `.` aldeano ocioso · `,` ejército · `H` centro · `Esc` cancelar |
+
+## Campaña: «La Crónica del Árbol Madre»
+
+Desde el menú principal, **Campaña** abre la lista de 8 capítulos, uno por época (los que aún no has
+desbloqueado aparecen con candado). **Partida libre** es el modo de siempre, con épocas y dificultad a elegir.
+
+La narra **Ilen, la Cronista**. Hace milenios una gran crecida arrasó el valle de Aldar y solo dos hermanos,
+Aren y Kael, se salvaron abrazados a las raíces de un árbol inmenso. Discutieron al bajar las aguas y se
+separaron para siempre. Tú diriges al pueblo de Aren, los **Aldaros** (azul), junto al **Árbol Madre**, que
+crece con cada época; enfrente están los descendientes de Kael, los **Kharos** (rojo). Cada capítulo tiene
+objetivos por fases, una introducción y un epílogo. Si pierdes el Centro Urbano **o el Árbol Madre**
+(y, en el último capítulo, el Arca), el capítulo se pierde. Lo que ocurre al final de la crónica,
+mejor descubrirlo jugando.
+
+- **Objetivos**: panel plegable arriba a la izquierda con casillas; cada fase se activa al completar la anterior.
+  Hay objetivos de recoger, construir, entrenar, población, época, sobrevivir, destruir, explorar y capturar.
+- **Historia**: diapositivas con efecto de máquina de escribir (un toque o Intro revela el texto; el siguiente avanza)
+  mientras la cámara orbita sobre el mapa.
+- **Progreso**: se guarda en `user://campana.cfg` en el instante en que cumples los objetivos de un capítulo.
+- Datos de los capítulos: `scripts/campaign/chapters.gd`; guion y reglas: `docs/HISTORIA.md`.
+
+## Contenido del prototipo (v0.1)
+
+- **8 épocas**: Piedra → Bronce → Hierro → Media → Pólvora → Industrial → Moderna → Atómica.
+  Se avanza desde el Centro Urbano.
+  En el menú eliges la **época en la que quieres jugar** y si se puede avanzar o te quedas en ella.
+- **4 recursos**: comida (bayas y granjas), madera (árboles), piedra y oro.
+- **33 unidades**: desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
+  ametralladoras, tanques, bazucas y lanzamisiles. Los menús solo muestran las de la época actual y la anterior.
+- Religiosos del **Templo** en cada época: Chamán, Sacerdote, Profeta, Monje, Predicador, Misionero,
+  Capellán y Guía espiritual (curan a los tuyos y convierten enemigos).
+- **10 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio y Fábrica (tanques).
+  Los edificios cambian de aspecto con la época (piedra, estuco, ladrillo, hormigón).
+- **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
+- **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
+- **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
+  Las zonas exploradas quedan oscurecidas y en ellas no ves las tropas enemigas.
+- **Sonido y música** generados por código (sin archivos de audio), **distintos en cada época**:
+  música tribal, de lira, de arpa, medieval, de clave, de banda militar, de tambores y horns, y electrónica;
+  armas que suenan según su época (garrote, bronce, acero, mosquete, fusil, ametralladora, tanque, misil...)
+  y una fanfarria propia al avanzar de época. Se pueden desactivar desde la pausa.
+- Personas animadas (caminan, trabajan y atacan) con ropa, armaduras y cascos que cambian con cada época.
+- Minimapa, punto de reunión, cola de entrenamiento y pantalla de victoria o derrota.
+- **Gráficos realistas**: texturas PBR CC0 (Poly Haven, ver `assets/CREDITOS.md`) en terreno, edificios y unidades,
+  cielo HDRI, agua con olas y espuma, sombras suaves, **ciclo de día y noche** de 10 minutos (con farolas y antorchas
+  encendidas de noche), **clima** variable (lluvia, nubes con sombra y niebla matinal) y viento en hierba y árboles.
+  **Ajustes** en el menú principal y en el de pausa: «Calidad: Baja/Media/Alta» (un botón que cicla; se aplica al instante y se
+  guarda; Alta en PC y Media en Android por defecto) y «Vibración: Sí/No» (vibra al explotar en el móvil).
+  Funciona con Vulkan (Forward+ y Mobile); con `--rendering-driver opengl3` se ve algo más sencillo, sin SSAO ni SDFGI.
+
+## Estructura
+
+```
+project.godot          Configuración (horizontal, táctil; Forward+ en PC y Mobile en Android)
+scenes/main.tscn       Escena principal
+scripts/data.gd        Balance: épocas, unidades, edificios, costes y bonificaciones
+scripts/world.gd       Mapa, economía, épocas y búsquedas espaciales
+scripts/unit.gd        Unidades (movimiento, recolección, construcción, combate)
+scripts/building.gd    Edificios (construcción, entrenamiento, defensa)
+scripts/ai.gd          IA del enemigo
+scripts/player_controller.gd  Controles táctiles y de ratón
+scripts/hud.gd         Interfaz, minimapa y menús
+scripts/fog.gd         Niebla de guerra (lógica y textura para el shader del terreno)
+scripts/coords.gd      Conversión píxeles lógicos 2D <-> metros 3D y altura del terreno
+scripts/rts_camera.gd  Cámara RTS 3D (zoom, giro, proyecciones)
+scripts/view/          Presentación 3D: terreno, modelos, shaders PBR, overlay de barras de vida (ver docs/ARQUITECTURA.md)
+scripts/fx/            Ciclo de día y noche, clima y luces nocturnas (Atmosphere, NightLamp)
+scripts/settings/      Ajustes gráficos persistentes (GraphicsSettings)
+assets/                Texturas PBR y HDRI CC0 (assets/CREDITOS.md)
+scripts/sfx.gd         Efectos de sonido y música sintetizados
+scripts/campaign/      Campaña: datos (chapters.gd), gestor de objetivos y enemigo (campaign.gd),
+                       interfaz de historia y objetivos (campaign_ui.gd), efectos del capítulo 8 (chapter_fx.gd)
+                       y cinemática final (finale.gd)
+.github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
+```
+
+Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
+`godot --headless -- --autotest` juega una partida IA contra IA acelerada para comprobar que todo funciona.
+
+### Modos de prueba
+
+```bash
+godot --headless --editor --quit                              # importar y comprobar la sintaxis
+godot --headless -- --autotest                                # partida libre IA contra IA (imprime AUTOTEST OK)
+godot --headless -- --autotest-campaign                       # recorre los 8 capítulos acelerados, la cinemática hasta V2
+                                                              # y una derrota aislada (imprime CAMPAIGN AUTOTEST OK;
+                                                              # no escribe en user://campana.cfg)
+godot -- --hour=18 --weather=rain                              # fija la hora (0-24) y el clima (clear, cloudy, rain, mist)
+godot -- --finale                                             # cinemática final con una distribución fija
+xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --finale --screenshot=/tmp/fin.png
+                                                              # capturas: _despegue, _destello, _onda, _ceniza, _estelas, _v2
+xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --campaign-shot=/tmp/cap.png
+                                                              # capturas de una diapositiva y del panel de objetivos
+```
+
+## Próximos pasos posibles
+
+Héroes, aviones y barcos,
+mejoras tecnológicas, murallas, mapas con agua y barcos, guardar partida y multijugador.

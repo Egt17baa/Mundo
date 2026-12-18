@@ -1,0 +1,238 @@
+class_name EntityView3D
+extends Node3D
+## Vista 3D de una entidad lógica (Unit, Building o ResourceNode).
+## Lee el estado de la entidad en cada fotograma (posición, rumbo, visibilidad, selección, destello)
+## y nunca lo modifica. Cuando la entidad desaparece, se hunde durante 1 s y se libera.
+
+const DEATH_TIME := 1.0
+
+var entity
+var model: Node3D
+var is_unit := false
+var is_building := false
+var is_resource := false
+
+var _team := -1
+var _kind := ""
+var _epoch := -1
+var _progress := -1.0
+var _complete := false
+var _yaw := 0.0
+var _prev2 := Vector2.ZERO
+var _last_pos := Vector3.ZERO
+var _dying := false
+var _death_t := 0.0
+var _flash_on := false
+var _flash_meshes: Array = []
+var _ring: MeshInstance3D
+var _ring_r := 1.0
+
+static var _ring_mesh: TorusMesh
+
+
+## Altura aproximada (m) de la parte superior de una entidad lógica; la usa el overlay de barras de vida.
+static func top_height(e) -> float:
+	if e is Unit:
+		return UnitModel.height_of(e)
+	if e is Building:
+		return BuildingModel.height_of(e.kind)
+	if e is ResourceNode:
+		return ResourceModel.height_of(e)
+	return 2.0
+
+
+static func release() -> void:
+	_ring_mesh = null
+
+
+func bind(e) -> void:
+	entity = e
+	_kind = String(e.kind) if "kind" in e else ""
+	is_unit = e is Unit
+	is_building = e is Building
+	is_resource = e is ResourceNode
+	_prev2 = e.position
+	_build_model()
+	_sync_transform(0.0, true)
+	if is_resource:
+		set_process(false)   # los recursos se actualizan con poll() desde View3D
+		poll()
+
+
+func _build_model() -> void:
+	if model != null:
+		model.queue_free()
+		model = null
+	_flash_meshes.clear()
+	_flash_on = false
+	var e = entity
+	if is_unit:
+		model = UnitModel.build(e)
+		_team = e.team
+	elif is_building:
+		model = BuildingModel.build(e)
+		_team = e.team
+		_epoch = e.world.epoch(e.team) if e.world != null else 0
+		_progress = e.progress
+		_complete = e.complete
+	else:
+		model = ResourceModel.build(e)
+	add_child(model)
+
+
+func _valid() -> bool:
+	return entity != null and is_instance_valid(entity) and not entity.dead
+
+
+func _process(delta: float) -> void:
+	if _dying:
+		_do_death(delta)
+		return
+	if not _valid():
+		_start_death()
+		return
+	var e = entity
+	visible = e.visible
+	if is_unit:
+		if e.team != _team:
+			_build_model()   # conversión: recolorear el modelo
+		_sync_transform(delta, false)
+		if visible:
+			model.animate(e, delta)
+	elif is_building:
+		var ep: int = e.world.epoch(e.team) if e.world != null else 0
+		if ep != _epoch or e.complete != _complete or absf(e.progress - _progress) > 0.01:
+			_epoch = ep
+			_complete = e.complete
+			_progress = e.progress
+			model.refresh(e)
+	_update_selection(e.selected)
+	_update_flash(e.hit_flash > 0.0)
+
+
+## Actualización lenta de los recursos (varias veces por segundo en lugar de cada fotograma).
+func poll() -> void:
+	if _dying:
+		return
+	if not _valid():
+		_start_death()
+		set_process(true)
+		return
+	var r = entity
+	var vis := true
+	var fog = r.world.fog if r.world != null else null
+	if fog != null and not (r.is_farm and r.team == GameData.PLAYER):
+		vis = fog.is_explored_at(r.position)
+	visible = vis
+	model.refresh(r)
+	_update_selection(r.selected)
+
+
+func _sync_transform(delta: float, first: bool) -> void:
+	var p: Vector2 = entity.position
+	var y := Coords.ground_height(p)
+	position = Coords.to3(p, y)
+	_last_pos = position
+	if is_unit:
+		var e = entity
+		var mv: Vector2 = p - _prev2
+		_prev2 = p
+		var want := _yaw
+		if e.state == Unit.State.ATTACK and Entity.alive(e.target) and not e.is_walking:
+			var to: Vector2 = e.target.position - p
+			if to.length_squared() > 1.0:
+				want = atan2(to.x, to.y)
+		elif mv.length_squared() > 0.0004:
+			want = atan2(mv.x, mv.y)
+		if first:
+			_yaw = want
+		else:
+			_yaw = lerp_angle(_yaw, want, 1.0 - exp(-12.0 * delta))
+		rotation.y = _yaw
+
+
+# ---------------------------------------------------------------- Selección y destello
+
+func _update_selection(sel: bool) -> void:
+	if sel and _ring == null:
+		_make_ring()
+	if _ring != null:
+		_ring.visible = sel
+
+
+func _make_ring() -> void:
+	if _ring_mesh == null:
+		_ring_mesh = TorusMesh.new()
+		_ring_mesh.inner_radius = 0.93
+		_ring_mesh.outer_radius = 1.0
+		_ring_mesh.rings = 32
+		_ring_mesh.ring_segments = 4
+	_ring = MeshInstance3D.new()
+	_ring.mesh = _ring_mesh
+	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var col := Color(0.35, 1.0, 0.35)
+	if is_resource:
+		col = Color(1.0, 1.0, 0.4)
+	elif entity.team != GameData.PLAYER:
+		col = Color(1.0, 0.4, 0.3)
+	_ring.material_override = Materials.unlit(col)
+	var r: float = entity.radius / Coords.PX_PER_M
+	if is_unit:
+		var f := 0.75
+		if entity.cls == "cavalry":
+			f = 1.5 if entity.epoch_tier >= 6 else 0.9
+		elif entity.cls == "siege":
+			f = 0.9
+		r = UnitModel.scale_of(entity) * f + 0.25
+	else:
+		r += 0.5
+	_ring.scale = Vector3(r, 1.0, r)
+	_ring.position = Vector3(0, 0.1, 0)
+	add_child(_ring)
+
+
+func _update_flash(on: bool) -> void:
+	if on == _flash_on:
+		return
+	_flash_on = on
+	if _flash_meshes.is_empty():
+		_collect_meshes(model)
+	for m in _flash_meshes:
+		if is_instance_valid(m):
+			m.material_overlay = Materials.flash() if on else null
+
+
+func _collect_meshes(n: Node) -> void:
+	if n is MeshInstance3D:
+		_flash_meshes.append(n)
+	for c in n.get_children():
+		_collect_meshes(c)
+
+
+# ---------------------------------------------------------------- Muerte
+
+func _start_death() -> void:
+	if is_building and _kind == "granja":
+		queue_free()   # la obra se transforma en cultivo: no hay derrumbe
+		return
+	_dying = true
+	_death_t = 0.0
+	if _ring != null:
+		_ring.visible = false
+	_update_flash(false)
+	entity = null
+	if not visible:
+		queue_free()
+
+
+func _do_death(delta: float) -> void:
+	_death_t += delta
+	var k := clampf(_death_t / DEATH_TIME, 0.0, 1.0)
+	var sink := 1.2 if not is_building else 3.5
+	if is_resource:
+		sink = 1.0
+	position.y = _last_pos.y - sink * k * k
+	var s := 1.0 - 0.35 * k
+	scale = Vector3(s, 1.0 - 0.5 * k, s)
+	if k >= 1.0:
+		queue_free()
