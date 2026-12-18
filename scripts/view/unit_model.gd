@@ -23,9 +23,16 @@ const STYLES := {
 }
 
 
-## Factor de escala visual según el radio lógico de la unidad.
+const VEHICLE_SCALE := 0.5
+
+
+## Factor de escala visual según el radio lógico de la unidad. Los vehículos (asedio y blindados) se reducen
+## para que guarden proporción con los edificios que los fabrican y con las personas.
 static func scale_of(u) -> float:
-	return u.radius / 10.0 * 1.2
+	var s: float = u.radius / 10.0 * 1.2
+	if u.cls == "siege" or (u.cls == "cavalry" and u.epoch_tier >= 6):
+		s *= VEHICLE_SCALE
+	return s
 
 
 static func height_of(u) -> float:
