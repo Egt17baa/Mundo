@@ -20,11 +20,3 @@ func _process(delta: float) -> void:
 	if t >= duration:
 		queue_free()
 		return
-	queue_redraw()
-
-
-func _draw() -> void:
-	var k := t / duration
-	var c := color
-	c.a = 1.0 - k
-	draw_arc(Vector2.ZERO, max_r * (0.3 + k), 0.0, TAU, 28, c, 2.5)

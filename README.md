@@ -28,6 +28,7 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 | Deseleccionar | Botón **X** del panel · tocar otra vez la unidad · mantener pulsado el mapa · botón Atrás | `Esc` · clic en el suelo |
 | Mover cámara | Arrastrar con un dedo · tocar el minimapa | WASD / flechas · botón central · minimapa |
 | Zoom | Pellizcar | Rueda del ratón |
+| Girar la cámara | Girar con dos dedos | `Q` / `E` |
 | Pausa | Botón **Pausa** o botón Atrás | Botón **Pausa** |
 | Atajos | Botones laterales: Ociosos, Ejército, Centro, Alerta | `.` aldeano ocioso · `,` ejército · `H` centro · `Esc` cancelar |
 
@@ -66,7 +67,10 @@ scripts/building.gd    Edificios (construcción, entrenamiento, defensa)
 scripts/ai.gd          IA del enemigo
 scripts/player_controller.gd  Controles táctiles y de ratón
 scripts/hud.gd         Interfaz, minimapa y menús
-scripts/fog.gd         Niebla de guerra
+scripts/fog.gd         Niebla de guerra (lógica y textura para el shader del terreno)
+scripts/coords.gd      Conversión píxeles lógicos 2D <-> metros 3D y altura del terreno
+scripts/rts_camera.gd  Cámara RTS 3D (zoom, giro, proyecciones)
+scripts/view/          Presentación 3D: terreno, modelos, overlay de barras de vida (ver docs/ARQUITECTURA.md)
 scripts/sfx.gd         Efectos de sonido y música sintetizados
 .github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
 ```

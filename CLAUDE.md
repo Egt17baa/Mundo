@@ -1,6 +1,6 @@
 # Mundo de Imperios — instrucciones para Claude
 
-RTS en 3D hecho con Godot 4.3 (GDScript) para Android y PC. Arquitectura: `docs/ARQUITECTURA.md`. Contenido y controles: `README.md`. Balance: `scripts/data.gd`.
+RTS en 3D hecho con Godot 4.3 (GDScript) para Android y PC. Arquitectura: `docs/ARQUITECTURA.md`. Historia y campaña: `docs/HISTORIA.md`. Contenido y controles: `README.md`. Balance: `scripts/data.gd`.
 
 El usuario ha delegado el diseño del juego: decide tú las mecánicas nuevas, con coherencia con lo que ya hay. Prioridades: 3D bonito, buena jugabilidad en el móvil y cero errores.
 

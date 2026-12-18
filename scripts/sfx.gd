@@ -36,7 +36,7 @@ var last_play := {}
 var sound_on := true
 var music_on := true
 var world
-var cam: Camera2D
+var cam: RtsCamera
 
 
 func _ready() -> void:
@@ -122,11 +122,9 @@ func play_at(sound_name: String, pos: Vector2) -> void:
 		return
 	if world.fog != null and not world.fog.is_visible_at(pos):
 		return
-	var vs: Vector2 = get_viewport().get_visible_rect().size / cam.zoom.x
-	var rect := Rect2(cam.position - vs * 0.5, vs).grow(60.0)
-	if not rect.has_point(pos):
+	if not cam.is_on_screen(pos, 60.0):
 		return
-	play(sound_name, clampf(-5.0 + (cam.zoom.x - 1.0) * 5.0, -14.0, 0.0))
+	play(sound_name, clampf(-5.0 + (cam.zoom - 1.0) * 5.0, -14.0, 0.0))
 
 
 func set_sound(on: bool) -> void:

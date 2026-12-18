@@ -5,6 +5,8 @@ extends Node2D
 signal message(text: String)
 signal game_finished(victory: bool)
 signal epoch_changed(team: int, epoch: int)
+## Se emite al crear cualquier entidad (unidad, edificio, recurso, proyectil o marcador).
+signal entity_spawned(e)
 
 const MAP_SIZE := Vector2(3200, 3200)
 const CELL := 64.0
@@ -23,7 +25,6 @@ var objects: Node2D
 var fx: Node2D
 var fog: Fog
 var sfx = null
-var ground_spots: Array = []
 var grid := {}
 var notified := {}
 var pop_count := [0, 0]
@@ -45,11 +46,9 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 		randomize()
 	objects = Node2D.new()
 	objects.name = "Objects"
-	objects.y_sort_enabled = true
 	add_child(objects)
 	fx = Node2D.new()
 	fx.name = "FX"
-	fx.z_index = 10
 	add_child(fx)
 	teams = []
 	for i in 2:
@@ -57,7 +56,6 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 		for r in GameData.RES_TYPES:
 			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
 		teams.append(t)
-	_make_ground()
 	_generate_map()
 	_recompute_caps()
 	fog = Fog.new()
@@ -65,7 +63,6 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 	add_child(fog)
 	fog.setup(self, GameData.PLAYER)
 	started = true
-	queue_redraw()
 
 
 func _process(delta: float) -> void:
@@ -87,27 +84,10 @@ func _process(delta: float) -> void:
 					sound("fanfare%d" % int(td["epoch"]))
 				else:
 					message.emit("El enemigo ha avanzado a la %s" % ename)
-				for b in buildings:
-					if b.team == t:
-						b.queue_redraw()
 				epoch_changed.emit(t, int(td["epoch"]))
 
 
 # ---------------------------------------------------------------- Generación del mapa
-
-func _make_ground() -> void:
-	ground_spots.clear()
-	for i in 260:
-		var p := Vector2(randf() * MAP_SIZE.x, randf() * MAP_SIZE.y)
-		var r := randf_range(40.0, 160.0)
-		var c := Color(0.3, 0.47, 0.22).lerp(Color(0.42, 0.55, 0.26), randf())
-		if randf() < 0.15:
-			c = Color(0.52, 0.5, 0.32)
-		ground_spots.append([p, r, c])
-	for i in 500:
-		var p2 := Vector2(randf() * MAP_SIZE.x, randf() * MAP_SIZE.y)
-		ground_spots.append([p2, randf_range(2.0, 5.0), Color(0.25, 0.4, 0.18)])
-
 
 func _generate_map() -> void:
 	var bases := [Vector2(520, MAP_SIZE.y - 520), Vector2(MAP_SIZE.x - 520, 520)]
@@ -203,6 +183,7 @@ func spawn_unit(t: int, k: String, p: Vector2) -> Unit:
 	units.append(u)
 	pop_count[t] += 1
 	stats[t]["trained"] += 1
+	entity_spawned.emit(u)
 	return u
 
 
@@ -214,6 +195,7 @@ func spawn_building(t: int, k: String, p: Vector2, built: bool) -> Building:
 		b.visible = fog.is_explored_at(p)
 	objects.add_child(b)
 	buildings.append(b)
+	entity_spawned.emit(b)
 	return b
 
 
@@ -223,6 +205,7 @@ func spawn_resource(type: String, p: Vector2, amount: float, farm: bool = false,
 	r.position = p
 	objects.add_child(r)
 	resources.append(r)
+	entity_spawned.emit(r)
 	return r
 
 
@@ -231,6 +214,7 @@ func spawn_projectile(src, tgt, dmg: float, siege: bool) -> void:
 	pr.world = self
 	pr.setup(src, tgt, dmg, siege)
 	fx.add_child(pr)
+	entity_spawned.emit(pr)
 
 
 func spawn_marker(p: Vector2, c: Color, size: float = 18.0, dur: float = 0.5) -> void:
@@ -239,6 +223,7 @@ func spawn_marker(p: Vector2, c: Color, size: float = 18.0, dur: float = 0.5) ->
 	var m := FxMarker.new()
 	m.setup(p, c, size, dur)
 	fx.add_child(m)
+	entity_spawned.emit(m)
 
 
 # ---------------------------------------------------------------- Eventos
@@ -275,7 +260,6 @@ func convert_unit(u, new_team: int) -> void:
 	u.carry = 0.0
 	u.set_selected(false)
 	u.visible = new_team == GameData.PLAYER or fog == null or fog.is_visible_at(u.position)
-	u.queue_redraw()
 	spawn_marker(u.position, Color(1, 0.95, 0.6), 26.0, 0.9)
 	if new_team == GameData.PLAYER:
 		message.emit("¡Has convertido a un %s enemigo!" % u.display_name())
@@ -667,12 +651,3 @@ func get_tc(t: int):
 		if b.team == t and b.kind == "centro" and not b.dead:
 			return b
 	return null
-
-
-# ---------------------------------------------------------------- Dibujo del terreno
-
-func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, MAP_SIZE), Color(0.33, 0.5, 0.24))
-	for s in ground_spots:
-		draw_circle(s[0], s[1], s[2])
-	draw_rect(Rect2(Vector2.ZERO, MAP_SIZE), Color(0.12, 0.16, 0.08), false, 12.0)

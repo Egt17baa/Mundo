@@ -1,10 +1,11 @@
 class_name PlayerController
 extends Node
 ## Controles del jugador.
-## Móvil: tocar = seleccionar/ordenar, arrastrar = mover cámara, pellizcar = zoom,
+## Móvil: tocar = seleccionar/ordenar, arrastrar = mover cámara, pellizcar = zoom, girar con dos dedos = rotar,
 ##        modo "Área" para seleccionar arrastrando, doble toque = todas las unidades iguales en pantalla.
 ## PC: clic izq. = seleccionar (arrastrar = recuadro), clic der. = ordenar, rueda = zoom,
-##     WASD/flechas o botón central = mover cámara, Esc = cancelar.
+##     WASD/flechas o botón central = mover cámara, Q/E = girar, Esc = cancelar.
+## La selección en 3D elige la entidad más cercana al punto dentro de un radio en píxeles de pantalla.
 
 signal selection_changed
 
@@ -13,15 +14,18 @@ const ZOOM_MAX := 2.2
 const TAP_SLOP := 14.0
 const DOUBLE_TAP_MS := 350
 const LONG_PRESS_MS := 550
+## Radio de selección en pantalla (px) a zoom 1; crece un poco al acercar.
+const PICK_PX := 28.0
+const ROTATE_SPEED := 1.6
 
 var world
-var cam: Camera2D
+var cam: RtsCamera
+var view
 var hud
 var active := false
 var selection: Array = []
 var place_kind := ""
 var box_mode := false
-var overlay: Node2D
 
 var touches := {}
 var touch_start := Vector2.ZERO
@@ -31,6 +35,7 @@ var long_press_done := false
 var multi_touch := false
 var pinch_dist := 1.0
 var pinch_zoom := 1.0
+var pinch_angle := 0.0
 var box_active := false
 var box_from := Vector2.ZERO
 var box_to := Vector2.ZERO
@@ -42,20 +47,56 @@ var using_mouse := false
 var hover_world := Vector2.ZERO
 
 
-func setup(w, c: Camera2D, h) -> void:
+func setup(w, c: RtsCamera, h, v = null) -> void:
 	world = w
 	cam = c
 	hud = h
-	overlay = Node2D.new()
-	overlay.name = "PlayerOverlay"
-	overlay.z_index = 50
-	world.add_child(overlay)
-	overlay.draw.connect(_draw_world_overlay)
+	view = v
 
 
 func screen_to_world(p: Vector2) -> Vector2:
-	var vs := get_viewport().get_visible_rect().size
-	return cam.position + (p - vs * 0.5) / cam.zoom.x
+	return cam.screen_to_world(p)
+
+
+## Radio de selección en píxeles de pantalla, algo mayor cuanto más cerca está la cámara.
+func pick_radius() -> float:
+	return PICK_PX * clampf(0.75 + 0.25 * cam.zoom, 0.8, 1.3)
+
+
+## Entidad más cercana a un punto de pantalla: primero unidades, luego edificios y por último recursos.
+func pick_screen(sp: Vector2, tol: float):
+	var best = null
+	var bd := INF
+	for u in world.units:
+		if not u.visible:
+			continue
+		var d := sp.distance_to(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5))
+		if d <= tol and d < bd:
+			bd = d
+			best = u
+	if best != null:
+		return best
+	for b in world.buildings:
+		if not b.visible:
+			continue
+		var c := cam.world_to_screen(b.position, BuildingModel.height_of(b.kind) * 0.4)
+		var app := c.distance_to(cam.world_to_screen(b.position + Vector2(b.radius * 0.8, 0.0), BuildingModel.height_of(b.kind) * 0.4))
+		var d2 := sp.distance_to(c)
+		if d2 <= app + tol * 0.5 and d2 < bd:
+			bd = d2
+			best = b
+	if best != null:
+		return best
+	for r in world.resources:
+		if not r.is_farm and not world.fog.is_explored_at(r.position):
+			continue
+		var rc := cam.world_to_screen(r.position, 1.0)
+		var ra := rc.distance_to(cam.world_to_screen(r.position + Vector2(r.radius, 0.0), 1.0))
+		var d3 := sp.distance_to(rc)
+		if d3 <= maxf(ra, 6.0) + tol * 0.5 and d3 < bd:
+			bd = d3
+			best = r
+	return best
 
 
 func _process(delta: float) -> void:
@@ -72,13 +113,30 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		pan.y += 1
 	if pan != Vector2.ZERO:
-		cam.position += pan.normalized() * 700.0 * delta / cam.zoom.x
-		_clamp_cam()
+		cam.move_relative(pan.normalized() * 700.0 * delta / cam.zoom)
+	var turn := 0.0
+	if Input.is_key_pressed(KEY_Q):
+		turn -= 1.0
+	if Input.is_key_pressed(KEY_E):
+		turn += 1.0
+	if turn != 0.0:
+		cam.rotate_by(turn * ROTATE_SPEED * delta)
 	_check_long_press()
 	if mouse_left and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		mouse_left = false
 		box_active = false
-	overlay.queue_redraw()
+	_update_ghost()
+
+
+## Vista previa translúcida del edificio que se va a colocar (solo con ratón).
+func _update_ghost() -> void:
+	if view == null:
+		return
+	if place_kind != "" and using_mouse:
+		var ok: bool = world.check_place(GameData.PLAYER, place_kind, hover_world) == ""
+		view.set_ghost(place_kind, hover_world, ok)
+	else:
+		view.clear_ghost()
 
 
 ## Mantener pulsado sobre el mapa (sin mover el dedo) quita la selección.
@@ -185,8 +243,8 @@ func select_town_center() -> void:
 
 
 func focus(p: Vector2) -> void:
-	cam.position = p
-	_clamp_cam()
+	cam.focus = p
+	cam.clamp_to_map()
 
 
 func stop_selected() -> void:
@@ -195,20 +253,19 @@ func stop_selected() -> void:
 
 
 func _select_same_kind_on_screen(k: String) -> void:
-	var vs := get_viewport().get_visible_rect().size
-	var rect := Rect2(screen_to_world(Vector2.ZERO), vs / cam.zoom.x)
 	var out: Array = []
-	for u in world.units_in_rect(rect, GameData.PLAYER):
-		if u.kind == k:
+	for u in world.team_units(GameData.PLAYER):
+		if u.kind == k and u.visible and cam.is_on_screen(u.position):
 			out.append(u)
 	select(out)
 
 
 func _box_select(a: Vector2, b: Vector2, additive: bool) -> void:
-	var wa := screen_to_world(a)
-	var wb := screen_to_world(b)
-	var rect := Rect2(wa, Vector2.ZERO).expand(wb)
-	var found: Array = world.units_in_rect(rect, GameData.PLAYER)
+	var rect := Rect2(a, Vector2.ZERO).expand(b)
+	var found: Array = []
+	for u in world.team_units(GameData.PLAYER):
+		if u.visible and rect.has_point(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5)):
+			found.append(u)
 	if additive:
 		for s in selection:
 			if not found.has(s):
@@ -316,7 +373,7 @@ func _tap(screen_pos: Vector2) -> void:
 	if place_kind != "":
 		_try_place(wp)
 		return
-	var e = world.pick(wp, 26.0 / cam.zoom.x)
+	var e = pick_screen(screen_pos, pick_radius())
 	if e is Entity and e.team == GameData.PLAYER:
 		if e is Building and not e.complete and has_villagers():
 			_command(e, wp)
@@ -343,8 +400,8 @@ func _tap(screen_pos: Vector2) -> void:
 
 
 ## Clic izquierdo con ratón: solo selecciona.
-func _left_click(wp: Vector2, additive: bool) -> void:
-	var e = world.pick(wp, 8.0 / cam.zoom.x)
+func _left_click(sp: Vector2, additive: bool) -> void:
+	var e = pick_screen(sp, pick_radius() * 0.6)
 	if e == null:
 		if not additive:
 			clear_selection()
@@ -411,7 +468,8 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 			var a: Vector2 = pts[0]
 			var b: Vector2 = pts[1]
 			pinch_dist = maxf(1.0, a.distance_to(b))
-			pinch_zoom = cam.zoom.x
+			pinch_zoom = cam.zoom
+			pinch_angle = (b - a).angle()
 	else:
 		if not touches.has(e.index):
 			return
@@ -428,8 +486,7 @@ func _on_touch(e: InputEventScreenTouch) -> void:
 			elif not touch_moved and not multi_touch:
 				_tap(e.position)
 		elif touches.size() == 1:
-			pinch_zoom = cam.zoom.x
-	hud.queue_overlay_redraw()
+			pinch_zoom = cam.zoom
 
 
 func _on_drag(e: InputEventScreenDrag) -> void:
@@ -441,7 +498,6 @@ func _on_drag(e: InputEventScreenDrag) -> void:
 	if touches.size() == 1 and not multi_touch:
 		if box_active:
 			box_to = e.position
-			hud.queue_overlay_redraw()
 		elif touch_moved:
 			_pan(e.relative)
 	elif touches.size() >= 2:
@@ -450,6 +506,9 @@ func _on_drag(e: InputEventScreenDrag) -> void:
 		var b: Vector2 = pts[1]
 		var d := a.distance_to(b)
 		_set_zoom(pinch_zoom * d / pinch_dist, (a + b) * 0.5)
+		var ang := (b - a).angle()
+		cam.rotate_by(angle_difference(pinch_angle, ang))
+		pinch_angle = ang
 		_pan(e.relative * 0.5)
 
 
@@ -458,10 +517,10 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 	match e.button_index:
 		MOUSE_BUTTON_WHEEL_UP:
 			if e.pressed:
-				_set_zoom(cam.zoom.x * 1.12, e.position)
+				_set_zoom(cam.zoom * 1.12, e.position)
 		MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
-				_set_zoom(cam.zoom.x / 1.12, e.position)
+				_set_zoom(cam.zoom / 1.12, e.position)
 		MOUSE_BUTTON_MIDDLE:
 			mouse_mid = e.pressed
 		MOUSE_BUTTON_LEFT:
@@ -479,15 +538,14 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 				if box_from.distance_to(e.position) > 8.0:
 					_box_select(box_from, e.position, e.shift_pressed)
 				else:
-					_left_click(screen_to_world(e.position), e.shift_pressed)
-			hud.queue_overlay_redraw()
+					_left_click(e.position, e.shift_pressed)
 		MOUSE_BUTTON_RIGHT:
 			if e.pressed:
 				if place_kind != "":
 					cancel_place()
 					return
 				var wp := screen_to_world(e.position)
-				_command(world.pick(wp, 8.0 / cam.zoom.x), wp)
+				_command(pick_screen(e.position, pick_radius() * 0.6), wp)
 
 
 func _on_mouse_motion(e: InputEventMouseMotion) -> void:
@@ -497,7 +555,6 @@ func _on_mouse_motion(e: InputEventMouseMotion) -> void:
 		_pan(e.relative)
 	if mouse_left:
 		box_to = e.position
-		hud.queue_overlay_redraw()
 
 
 func _on_key(e: InputEventKey) -> void:
@@ -521,40 +578,8 @@ func _on_key(e: InputEventKey) -> void:
 # ---------------------------------------------------------------- Cámara
 
 func _pan(rel: Vector2) -> void:
-	cam.position -= rel / cam.zoom.x
-	_clamp_cam()
+	cam.pan_screen(rel)
 
 
 func _set_zoom(z: float, focus_screen: Vector2) -> void:
-	var before := screen_to_world(focus_screen)
-	var nz := clampf(z, ZOOM_MIN, ZOOM_MAX)
-	cam.zoom = Vector2(nz, nz)
-	var after := screen_to_world(focus_screen)
-	cam.position += before - after
-	_clamp_cam()
-
-
-func _clamp_cam() -> void:
-	var ms: Vector2 = World.MAP_SIZE
-	cam.position = Vector2(clampf(cam.position.x, 0.0, ms.x), clampf(cam.position.y, 0.0, ms.y))
-
-
-# ---------------------------------------------------------------- Dibujo en el mundo
-
-func _draw_world_overlay() -> void:
-	var b = selected_building()
-	if b != null and b.has_rally:
-		var rp: Vector2 = b.rally
-		overlay.draw_line(b.position, rp, Color(1, 1, 1, 0.45), 2.0)
-		overlay.draw_line(rp, rp + Vector2(0, -20), Color(0.9, 0.9, 0.9), 2.0)
-		overlay.draw_colored_polygon(PackedVector2Array([rp + Vector2(0, -20), rp + Vector2(12, -16), rp + Vector2(0, -12)]),
-			GameData.TEAM_COLORS[GameData.PLAYER])
-	if place_kind != "" and using_mouse:
-		var r := float(GameData.BUILDINGS[place_kind]["radius"])
-		var ok: bool = world.check_place(GameData.PLAYER, place_kind, hover_world) == ""
-		var c := Color(0.3, 1, 0.3, 0.35) if ok else Color(1, 0.2, 0.2, 0.35)
-		overlay.draw_circle(hover_world, r, c)
-		overlay.draw_arc(hover_world, r, 0.0, TAU, 32, Color(c, 0.9), 2.0)
-	for u in my_units():
-		if u.state == Unit.State.MOVE:
-			overlay.draw_line(u.position, u.move_target, Color(1, 1, 1, 0.12), 1.0)
+	cam.zoom_at(z, focus_screen)

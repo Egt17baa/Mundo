@@ -1,7 +1,8 @@
 class_name Fog
-extends Sprite2D
+extends Node
 ## Niebla de guerra del jugador.
 ## Negro = sin explorar · oscurecido = explorado pero sin visión · transparente = a la vista.
+## No se dibuja por sí misma: expone `tex` (canal alfa = oscuridad) al shader del terreno en 3D.
 ## Las unidades enemigas solo se ven dentro del área visible; los edificios enemigos,
 ## una vez descubiertos.
 
@@ -33,11 +34,6 @@ func setup(wd, t: int) -> void:
 	img = Image.create(w, h, false, Image.FORMAT_LA8)
 	img.fill(Color(0, 0, 0, 1))
 	tex = ImageTexture.create_from_image(img)
-	texture = tex
-	centered = false
-	scale = Vector2(CELL, CELL)
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	z_index = 30
 	update_now()
 
 

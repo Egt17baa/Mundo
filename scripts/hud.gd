@@ -9,7 +9,7 @@ const STATE_NAMES := ["Ocioso", "Moviéndose", "Atacando", "Recogiendo", "Llevan
 var world
 var controller
 var sfx
-var cam: Camera2D
+var cam: RtsCamera
 var root: Control
 var blocking: Array = []
 var game_ui: Array = []
@@ -42,7 +42,7 @@ var lock_btn: Button
 var music_btn: Button
 
 
-func setup(w, c, camera: Camera2D) -> void:
+func setup(w, c, camera: RtsCamera) -> void:
 	world = w
 	controller = c
 	cam = camera
@@ -59,7 +59,6 @@ func _ready() -> void:
 	add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.theme = _make_theme()
-	root.draw.connect(_draw_overlay)
 	_build_top_bar()
 	_build_side_buttons()
 	_build_selection_panel()
@@ -515,10 +514,6 @@ func show_message(text: String) -> void:
 	msg_timer = 3.5
 
 
-func queue_overlay_redraw() -> void:
-	root.queue_redraw()
-
-
 # ---------------------------------------------------------------- Actualización
 
 func _process(delta: float) -> void:
@@ -543,8 +538,6 @@ func _process(delta: float) -> void:
 	if minimap_timer <= 0.0:
 		minimap_timer = 0.2
 		minimap.queue_redraw()
-	if controller.box_active:
-		root.queue_redraw()
 
 
 func _kind_of(s) -> String:
@@ -700,22 +693,10 @@ func _update_info(sel: Array) -> void:
 	sel_info.text = "\n".join(PackedStringArray(lines))
 
 
-# ---------------------------------------------------------------- Dibujo
-
-func _draw_overlay() -> void:
-	if controller == null or not controller.box_active:
-		return
-	var a: Vector2 = controller.box_from
-	var b: Vector2 = controller.box_to
-	if a.distance_to(b) < 6.0:
-		return
-	var r := Rect2(a, Vector2.ZERO).expand(b)
-	root.draw_rect(r, Color(0.4, 1, 0.4, 0.15))
-	root.draw_rect(r, Color(0.4, 1, 0.4, 0.9), false, 2.0)
-
+# ---------------------------------------------------------------- Minimapa
 
 func _draw_minimap() -> void:
-	if world == null or not world.started:
+	if world == null or not world.started or cam == null:
 		return
 	var sz := minimap.size
 	var k: Vector2 = sz / World.MAP_SIZE
@@ -736,8 +717,15 @@ func _draw_minimap() -> void:
 		var up: Vector2 = u.position
 		var c: Color = GameData.TEAM_COLORS[u.team]
 		minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))
-	var vs: Vector2 = get_viewport().get_visible_rect().size / cam.zoom.x
-	minimap.draw_rect(Rect2((cam.position - vs * 0.5) * k, vs * k), Color(1, 1, 1, 0.9), false, 1.5)
+	# Trapecio que ve la cámara 3D (se gira con ella).
+	var poly := cam.visible_world_polygon()
+	var pts := PackedVector2Array()
+	for p in poly:
+		pts.append(p * k)
+	pts.append(pts[0])
+	var frame := PackedVector2Array([Vector2.ZERO, Vector2(sz.x, 0), sz, Vector2(0, sz.y)])
+	for line in Geometry2D.intersect_polyline_with_polygon(pts, frame):
+		minimap.draw_polyline(line, Color(1, 1, 1, 0.9), 1.5)
 	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.62, 0.5, 0.26), false, 2.0)
 
 

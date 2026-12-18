@@ -65,24 +65,3 @@ func _process(delta: float) -> void:
 		return
 	position += to / d * step
 	rotation = to.angle()
-
-
-func _draw() -> void:
-	if style == "bullet":
-		draw_line(Vector2(-6, 0), Vector2(2, 0), Color(1.0, 0.95, 0.6, 0.9), 1.6)
-		return
-	if style == "shell":
-		draw_circle(Vector2.ZERO, 2.6, Color(0.2, 0.2, 0.2))
-		draw_line(Vector2(-8, 0), Vector2(-2, 0), Color(0.8, 0.8, 0.8, 0.4), 2.0)
-		return
-	if style == "missile":
-		draw_line(Vector2(-6, 0), Vector2(5, 0), Color(0.9, 0.9, 0.88), 2.6)
-		draw_colored_polygon(PackedVector2Array([Vector2(-6, 0), Vector2(-12, -2.5), Vector2(-12, 2.5)]), Color(1.0, 0.6, 0.15))
-		draw_circle(Vector2(-16, 0), 2.5, Color(0.7, 0.7, 0.7, 0.5))
-		return
-	if siege:
-		draw_circle(Vector2.ZERO, 5.0, Color(0.35, 0.3, 0.25))
-	else:
-		draw_line(Vector2(-8, 0), Vector2(5, 0), Color(0.95, 0.9, 0.7), 2.0)
-		draw_line(Vector2(5, 0), Vector2(2, -2), Color(0.8, 0.8, 0.8), 1.5)
-		draw_line(Vector2(5, 0), Vector2(2, 2), Color(0.8, 0.8, 0.8), 1.5)

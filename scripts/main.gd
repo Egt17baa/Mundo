@@ -1,10 +1,12 @@
-extends Node2D
-## Punto de entrada: crea el mundo, la cámara, la IA, los controles y la interfaz.
+extends Node
+## Punto de entrada: crea el mundo (lógica 2D invisible), la vista 3D, la cámara, la IA, los controles y la interfaz.
 ## Con el argumento "-- --autotest" juega una partida IA contra IA acelerada y sale
 ## (lo usa la integración continua para comprobar que el juego funciona).
 
 var world: World
-var cam: Camera2D
+var view: View3D
+var cam: RtsCamera
+var overlay: Overlay
 var ai: EnemyAI
 var ai_player: EnemyAI
 var controller: PlayerController
@@ -26,16 +28,23 @@ func _ready() -> void:
 	world = World.new()
 	world.name = "World"
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
+	world.visible = false   # la simulación vive en 2D pero solo se dibuja en 3D
 	add_child(world)
-	cam = Camera2D.new()
-	cam.name = "Camera"
-	add_child(cam)
-	cam.make_current()
-	cam.position = World.MAP_SIZE * 0.5
+	view = View3D.new()
+	view.name = "View3D"
+	add_child(view)
+	view.setup(world)
+	cam = view.cam
+	cam.focus = World.MAP_SIZE * 0.5
+	cam.snap()
 	controller = PlayerController.new()
 	controller.name = "Controller"
 	controller.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(controller)
+	overlay = Overlay.new()
+	overlay.name = "Overlay"
+	add_child(overlay)
+	overlay.setup(world, cam, controller)
 	sfx = Sfx.new()
 	sfx.name = "Sfx"
 	add_child(sfx)
@@ -46,7 +55,7 @@ func _ready() -> void:
 	hud.name = "Hud"
 	hud.sfx = sfx
 	add_child(hud)
-	controller.setup(world, cam, hud)
+	controller.setup(world, cam, hud, view)
 	hud.setup(world, controller, cam)
 	hud.start_requested.connect(_start_game)
 	world.game_finished.connect(_on_game_finished)
@@ -71,10 +80,13 @@ func _start_game(diff: int) -> void:
 	ai.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ai)
 	ai.setup(world, GameData.ENEMY, diff)
+	view.on_game_started()
 	var tc = world.get_tc(GameData.PLAYER)
 	if tc != null:
-		cam.position = tc.position + Vector2(0, -60)
-	cam.zoom = Vector2(1.0, 1.0)
+		cam.focus = tc.position + Vector2(0, -60)
+	cam.zoom = 1.0
+	cam.yaw = 0.0
+	cam.snap()
 	controller.active = true
 	hud.on_game_started()
 	if autotest or shot_path != "":
@@ -144,8 +156,9 @@ func _take_screenshots() -> void:
 	var enemy = world.spawn_unit(GameData.ENEMY, "garrotero", show_at + Vector2(300, 70))
 	shown[22].order_attack(enemy)
 	shown[1].hp = 40.0
-	cam.position = show_at + Vector2(120, 80)
-	cam.zoom = Vector2(2.0, 2.0)
+	cam.focus = show_at + Vector2(120, 80)
+	cam.zoom = 2.1
+	cam.snap()
 	controller.select([shown[15]])
 	await get_tree().create_timer(2.5, true, false, true).timeout
 	for idx in [2, 7, 12, 13, 15, 20, 21]:
@@ -155,9 +168,10 @@ func _take_screenshots() -> void:
 	get_viewport().get_texture().get_image().save_png(shot_path)
 	print("CAPTURA guardada: ", shot_path)
 	controller.clear_selection()
-	cam.zoom = Vector2(0.5, 0.5)
+	cam.zoom = 0.5
 	if tc != null:
-		cam.position = tc.position + Vector2(500, -350)
+		cam.focus = tc.position + Vector2(500, -350)
+	cam.snap()
 	await get_tree().create_timer(0.5, true, false, true).timeout
 	await RenderingServer.frame_post_draw
 	var p2 := shot_path.replace(".png", "_mapa.png")
@@ -169,6 +183,17 @@ func _take_screenshots() -> void:
 	var p3 := shot_path.replace(".png", "_pausa.png")
 	get_viewport().get_texture().get_image().save_png(p3)
 	print("CAPTURA guardada: ", p3)
+	_quit()
+
+
+## Cierra el juego liberando antes la vista 3D y sus cachés estáticas (evita errores al apagar el renderizador).
+func _quit() -> void:
+	controller.active = false
+	overlay.cam = null
+	sfx.cam = null
+	hud.cam = null
+	view.free()
+	View3D.release_caches()
 	get_tree().quit(0)
 
 
@@ -184,4 +209,4 @@ func _finish_autotest(reason: String) -> void:
 	var max_epoch := maxi(world.epoch(0), world.epoch(1))
 	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
 	Engine.time_scale = 1.0
-	get_tree().quit(0)
+	_quit()
