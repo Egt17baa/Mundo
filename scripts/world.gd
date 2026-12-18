@@ -13,6 +13,8 @@ signal entity_spawned(e)
 
 const MAP_SIZE := Vector2(3200, 3200)
 const CELL := 64.0
+## Radio del tronco de un árbol para el movimiento (px): las unidades se cuelan entre árboles pero no los atraviesan.
+const TRUNK_R := 9.0
 
 var units: Array = []
 var buildings: Array = []
@@ -29,6 +31,12 @@ var fx: Node2D
 var fog: Fog
 var sfx = null
 var grid := {}
+## Rejilla espacial de árboles vivos (celdas de CELL px): los árboles no se mueven.
+var tree_grid := {}
+## Rutas: rejilla de navegación gruesa con A* (ver pathfinder.gd).
+var nav: Pathfinder
+## Misma rejilla con más margen, para unidades grandes (asedio, caballería).
+var nav_big: Pathfinder
 var notified := {}
 ## Campaña: la partida la gestiona el gestor de campaña (la destrucción del CU enemigo no termina sola).
 var campaign_mode := false
@@ -70,7 +78,13 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 		for r in GameData.RES_TYPES:
 			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
 		teams.append(t)
+	nav = Pathfinder.new()
+	nav.setup(MAP_SIZE, 13.0)
+	nav_big = Pathfinder.new()
+	nav_big.setup(MAP_SIZE, 19.0)
 	_generate_map()
+	nav.label_now()
+	nav_big.label_now()
 	_recompute_caps()
 	fog = Fog.new()
 	fog.name = "Fog"
@@ -84,6 +98,8 @@ func _process(delta: float) -> void:
 		return
 	elapsed += delta
 	_rebuild_grid()
+	nav.process(delta)
+	nav_big.process(delta)
 	for t in 2:
 		var td: Dictionary = teams[t]
 		if td["advancing"]:
@@ -211,6 +227,8 @@ func spawn_building(t: int, k: String, p: Vector2, built: bool) -> Building:
 		b.visible = fog.is_explored_at(p)
 	objects.add_child(b)
 	buildings.append(b)
+	nav.add_building(p, b.radius)
+	nav_big.add_building(p, b.radius)
 	entity_spawned.emit(b)
 	return b
 
@@ -221,6 +239,14 @@ func spawn_resource(type: String, p: Vector2, amount: float, farm: bool = false,
 	r.position = p
 	objects.add_child(r)
 	resources.append(r)
+	if type == "wood" and not farm:
+		var tk := Vector2i(int(p.x / CELL), int(p.y / CELL))
+		if tree_grid.has(tk):
+			tree_grid[tk].append(r)
+		else:
+			tree_grid[tk] = [r]
+		nav.add_tree(p)
+		nav_big.add_tree(p)
 	entity_spawned.emit(r)
 	return r
 
@@ -255,6 +281,8 @@ func on_entity_died(e) -> void:
 		pop_count[t] -= 1
 	elif e is Building:
 		buildings.erase(e)
+		nav.remove_building(e.position, e.radius)
+		nav_big.remove_building(e.position, e.radius)
 		_recompute_caps()
 		building_destroyed.emit(e.kind, t, e)
 		if e.kind == "centro" and get_tc(t) == null and not game_over:
@@ -291,6 +319,12 @@ func convert_unit(u, new_team: int) -> void:
 
 func on_resource_depleted(r) -> void:
 	resources.erase(r)
+	if r.res_type == "wood" and not r.is_farm:
+		var tk := Vector2i(int(r.position.x / CELL), int(r.position.y / CELL))
+		if tree_grid.has(tk):
+			tree_grid[tk].erase(r)
+		nav.remove_tree(r.position)
+		nav_big.remove_tree(r.position)
 
 
 func on_building_completed(b) -> void:
@@ -300,6 +334,8 @@ func on_building_completed(b) -> void:
 			if u.target == b:
 				u.order_gather(farm)
 		buildings.erase(b)
+		nav.remove_building(b.position, b.radius)
+		nav_big.remove_building(b.position, b.radius)
 		b.dead = true
 		b.queue_free()
 		return
@@ -517,7 +553,8 @@ func units_near(p: Vector2) -> Array:
 
 
 ## Desvía una dirección para rodear edificios que estén delante.
-func avoid_buildings(u, dir: Vector2, ignore) -> Vector2:
+## skip_pos/skip_r: los árboles a menos de skip_r de skip_pos no se esquivan (el árbol que se tala y sus vecinos).
+func avoid_buildings(u, dir: Vector2, ignore, skip_pos: Vector2 = Vector2.ZERO, skip_r: float = 0.0) -> Vector2:
 	var upos: Vector2 = u.position
 	var urad: float = u.radius
 	var out := dir
@@ -537,7 +574,92 @@ func avoid_buildings(u, dir: Vector2, ignore) -> Vector2:
 			tangent = -tangent
 		var strength := 1.0 - (dist - br - urad) / 26.0
 		out += tangent * clampf(strength, 0.2, 1.5) * 1.6
+	# Troncos cercanos (solo celdas vecinas de la rejilla; alcance de anticipación corto)
+	var cx := int(upos.x / CELL)
+	var cy := int(upos.y / CELL)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var k := Vector2i(cx + dx, cy + dy)
+			if not tree_grid.has(k):
+				continue
+			for t in tree_grid[k]:
+				var to_t: Vector2 = t.position - upos
+				var treach := TRUNK_R + urad + 14.0
+				var td := to_t.length()
+				if td > treach or td < 0.01 or dir.dot(to_t) <= 0.0:
+					continue
+				if skip_r > 0.0 and t.position.distance_to(skip_pos) < skip_r:
+					continue
+				var tt := Vector2(-to_t.y, to_t.x) / td
+				if tt.dot(dir) < 0.0:
+					tt = -tt
+				var ts := 1.0 - (td - TRUNK_R - urad) / 14.0
+				out += tt * clampf(ts, 0.2, 1.5) * 1.2
 	return out.normalized()
+
+
+## Empuja a la unidad fuera de los troncos que solapa (desliza). Devuelve la posición corregida.
+func push_out_of_trees(p: Vector2, urad: float, skip_pos: Vector2 = Vector2.ZERO, skip_r: float = 0.0) -> Vector2:
+	var md := TRUNK_R + urad
+	var cx := int(p.x / CELL)
+	var cy := int(p.y / CELL)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var k := Vector2i(cx + dx, cy + dy)
+			if not tree_grid.has(k):
+				continue
+			for t in tree_grid[k]:
+				var tp: Vector2 = t.position
+				var diff := p - tp
+				if diff.length_squared() >= md * md:
+					continue
+				if skip_r > 0.0 and tp.distance_to(skip_pos) < skip_r:
+					continue
+				var dd := diff.length()
+				if dd < 0.01:
+					diff = Vector2.DOWN
+					dd = 1.0
+				p = tp + diff / dd * md
+	return p
+
+
+## Saca un punto de destino fuera de troncos y edificios (una unidad de radio urad podría quedarse
+## para siempre empujada contra ellos sin llegar). Los edificios solo se tocan si el punto cae dentro.
+func reachable_point(p: Vector2, urad: float) -> Vector2:
+	p = clamp_pos(p)
+	for it in 3:
+		p = push_out_of_trees(p, urad + 1.0)
+		for b in buildings:
+			var diff: Vector2 = p - b.position
+			var md: float = b.radius + urad + 2.0
+			if diff.length_squared() < md * md:
+				var dd := diff.length()
+				if dd < 0.01:
+					diff = Vector2.DOWN
+					dd = 1.0
+				p = b.position + diff / dd * md
+	return clamp_pos(p)
+
+
+## Posición del tronco con el que la unidad está en contacto y hacia el que apunta dir (INF si ninguno).
+func tree_in_contact(p: Vector2, urad: float, dir: Vector2) -> Vector2:
+	var md := TRUNK_R + urad + 4.0
+	var best := Vector2(INF, INF)
+	var bd := INF
+	var cx := int(p.x / CELL)
+	var cy := int(p.y / CELL)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var k := Vector2i(cx + dx, cy + dy)
+			if not tree_grid.has(k):
+				continue
+			for t in tree_grid[k]:
+				var to_t: Vector2 = t.position - p
+				var td := to_t.length()
+				if td < md and td < bd and to_t.dot(dir) > 0.0:
+					bd = td
+					best = t.position
+	return best
 
 
 func find_resource(type: String, near: Vector2, max_d: float, t: int = -1):

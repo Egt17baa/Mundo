@@ -26,16 +26,16 @@ const WEATHER := {
 
 # Fotogramas clave por hora: [hora, cima del cielo, horizonte, ambiente, energía ambiente, niebla, exposición].
 const KEYS: Array = [
-	[0.0, Color(0.02, 0.04, 0.12), Color(0.06, 0.1, 0.22), Color(0.45, 0.55, 0.95), 0.95, Color(0.07, 0.1, 0.2), 1.25],
-	[4.6, Color(0.02, 0.04, 0.12), Color(0.07, 0.1, 0.22), Color(0.45, 0.55, 0.95), 0.95, Color(0.07, 0.1, 0.2), 1.25],
+	[0.0, Color(0.04, 0.07, 0.18), Color(0.1, 0.15, 0.3), Color(0.55, 0.65, 1.0), 1.35, Color(0.1, 0.14, 0.26), 1.4],
+	[4.6, Color(0.04, 0.07, 0.18), Color(0.1, 0.15, 0.3), Color(0.55, 0.65, 1.0), 1.35, Color(0.1, 0.14, 0.26), 1.4],
 	[5.8, Color(0.3, 0.38, 0.62), Color(1.0, 0.6, 0.38), Color(0.95, 0.75, 0.7), 0.6, Color(0.95, 0.68, 0.5), 1.05],
 	[7.3, Color(0.3, 0.5, 0.84), Color(0.95, 0.82, 0.68), Color(0.85, 0.88, 1.0), 0.7, Color(0.88, 0.82, 0.74), 1.0],
 	[10.0, Color(0.27, 0.5, 0.86), Color(0.78, 0.84, 0.9), Color(0.8, 0.86, 1.0), 0.66, Color(0.82, 0.84, 0.84), 1.0],
 	[15.5, Color(0.27, 0.5, 0.86), Color(0.8, 0.82, 0.86), Color(0.82, 0.85, 1.0), 0.66, Color(0.84, 0.83, 0.8), 1.0],
 	[17.6, Color(0.3, 0.42, 0.74), Color(1.0, 0.76, 0.52), Color(1.0, 0.82, 0.72), 0.65, Color(0.95, 0.75, 0.55), 1.02],
 	[18.7, Color(0.26, 0.28, 0.52), Color(1.0, 0.45, 0.25), Color(0.85, 0.6, 0.65), 0.58, Color(0.9, 0.5, 0.35), 1.08],
-	[20.0, Color(0.02, 0.04, 0.12), Color(0.06, 0.1, 0.22), Color(0.45, 0.55, 0.95), 0.95, Color(0.07, 0.1, 0.2), 1.25],
-	[24.0, Color(0.02, 0.04, 0.12), Color(0.06, 0.1, 0.22), Color(0.45, 0.55, 0.95), 0.95, Color(0.07, 0.1, 0.2), 1.25],
+	[20.0, Color(0.04, 0.07, 0.18), Color(0.1, 0.15, 0.3), Color(0.55, 0.65, 1.0), 1.35, Color(0.1, 0.14, 0.26), 1.4],
+	[24.0, Color(0.04, 0.07, 0.18), Color(0.1, 0.15, 0.3), Color(0.55, 0.65, 1.0), 1.35, Color(0.1, 0.14, 0.26), 1.4],
 ]
 
 var hour := 9.0
@@ -310,8 +310,9 @@ func apply_time(force: bool) -> void:
 		var me := clampf(-e, 22.0, 55.0)
 		light_dir = Vector3(-s.x, sin(deg_to_rad(me)), -s.z).normalized()
 		col = Color(0.5, 0.62, 1.0)
-		energy = smoothstep(-2.0, -12.0, e) * 0.62
-	energy *= 1.0 - 0.55 * overcast
+		energy = smoothstep(-2.0, -12.0, e) * 0.95   # luna generosa: la noche se juega, no solo se mira
+	# Las nubes apagan el sol, pero de noche menos: con lluvia nocturna el campo quedaba a oscuras.
+	energy *= 1.0 - lerpf(0.55, 0.25, night) * overcast
 	# Dirección: la luz apunta hacia el origen desde la posición del astro.
 	var d := Vector3(light_dir.x, light_dir.y, light_dir.z)
 	var write_env := not externally_controlled

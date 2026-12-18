@@ -16,9 +16,9 @@ const CREDITS: Array[String] = [
 	"Mundo de Imperios",
 	"La Crónica del Árbol Madre",
 	"Una crónica creada con Godot",
-	"Gráficos y sonido generados por código",
+	"Personajes MakeHuman, animaciones de Quaternius, texturas de Poly Haven (CC0)",
 	"Música sintetizada en tiempo real",
-	"Narración: Ilen, la Cronista",
+	"Voz de Ilen: Inmaculada, generada con ElevenLabs (elevenlabs.io)",
 	"Gracias por recordar a Aren, a Kael y a su árbol",
 	"Fin de la primera crónica",
 ]

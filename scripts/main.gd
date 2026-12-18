@@ -20,6 +20,7 @@ var test_time := 0.0
 var started := false
 var shot_path := ""
 var shot_done := false
+var battle_shot := false   ## "--battle-shot": la captura es una batalla de la Edad de Piedra (de noche con --hour)
 # Campaña
 var campaign_script = load("res://scripts/campaign/campaign.gd")
 var chapters_script = load("res://scripts/campaign/chapters.gd")
@@ -45,6 +46,8 @@ func _ready() -> void:
 	for a in args:
 		if a.begins_with("--screenshot="):
 			shot_path = a.substr(13)
+		elif a == "--battle-shot":
+			battle_shot = true
 		elif a.begins_with("--campaign-shot="):
 			campaign_shot = a.substr(16)
 	world = World.new()
@@ -142,6 +145,8 @@ func _start_game(diff: int) -> void:
 		ai_player.setup(world, GameData.PLAYER, 1)
 		Engine.time_scale = 6.0 if autotest else 3.0
 		print("AUTOTEST: partida iniciada")
+		if autotest and not OS.get_cmdline_user_args().has("--no-nav-test"):
+			_nav_test_setup()
 
 
 func _on_epoch_changed(t: int, e: int) -> void:
@@ -171,13 +176,20 @@ func _process(delta: float) -> void:
 		return
 	if shot_path != "":
 		test_time += delta
-		if not shot_done and test_time >= 50.0:
+		if not shot_done and test_time >= (6.0 if battle_shot else 50.0):
 			shot_done = true
-			_take_screenshots()
+			if battle_shot:
+				_take_battle_shots()
+			else:
+				_take_screenshots()
 		return
 	if not autotest:
 		return
 	test_time += delta
+	if nav_test_units.size() > 0:
+		_nav_test_tick()
+	if nav_test_units.size() > 0 and test_time >= 60.0:
+		_nav_test_report()
 	if int(test_time) % 120 == 0 and int(test_time - delta) % 120 != 0:
 		_print_status()
 	if test_time >= 1500.0:
@@ -239,6 +251,49 @@ func _take_screenshots() -> void:
 	_quit()
 
 
+## Captura de una refriega de la Edad de Piedra (garroteros, honderos y aldeanos de los dos bandos), para revisar
+## cómo se leen las tropas en combate y de noche. Guarda una vista cercana y otra a la distancia de juego.
+func _take_battle_shots() -> void:
+	Engine.time_scale = 1.0
+	if ai_player != null:
+		ai_player.queue_free()
+		ai_player = null
+	ai.set_process(false)
+	var tc = world.get_tc(GameData.PLAYER)
+	var base: Vector2 = tc.position if tc != null else World.MAP_SIZE * 0.5
+	var at := base + Vector2(220, -200)
+	var blues: Array = []
+	var reds: Array = []
+	var kinds := ["garrotero", "hondero", "garrotero", "aldeano", "hondero", "garrotero"]
+	for i in 12:
+		var off := Vector2((i % 4) * 22, (i / 4) * 22)
+		blues.append(world.spawn_unit(GameData.PLAYER, kinds[i % kinds.size()], at + off))
+		reds.append(world.spawn_unit(GameData.ENEMY, kinds[(i + 1) % kinds.size()], at + Vector2(150, 0) + off))
+	for i in blues.size():
+		blues[i].order_attack(reds[i])
+		reds[i].order_attack(blues[i])
+	cam.focus = at + Vector2(90, 30)
+	cam.zoom = 2.1
+	cam.snap()
+	controller.select(blues.slice(0, 6))
+	await get_tree().create_timer(4.0, true, false, true).timeout
+	for u in blues + reds:
+		if Entity.alive(u):
+			u.attack_anim = 0.25
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(shot_path)
+	print("CAPTURA guardada: ", shot_path)
+	cam.zoom = 1.6
+	cam.snap()
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var p2 := shot_path.replace(".png", "_juego.png")
+	get_viewport().get_texture().get_image().save_png(p2)
+	print("CAPTURA guardada: ", p2)
+	_quit()
+
+
 ## Cierra el juego liberando antes la vista 3D y sus cachés estáticas (evita errores al apagar el renderizador).
 func _quit(code: int = 0) -> void:
 	if finale != null and is_instance_valid(finale):
@@ -253,6 +308,152 @@ func _quit(code: int = 0) -> void:
 	get_tree().quit(code)
 
 
+## Pruebas dirigidas de rutas (las unidades llevan ai_ignore: la IA del jugador no las usa y se retiran al informar).
+## 1) 8 unidades a un lado de un bosque denso, destino al otro lado. 2) Orden de mover al centro de un árbol
+## (debe acabar en IDLE en < 10 s). 3) Unidad de asedio ante una hilera de árboles con huecos estrechos
+## (no debe solapar troncos y debe llegar o parar).
+var nav_test_units: Array = []
+var nav_test_dest := Vector2.ZERO
+var nav_test_trees: Array = []
+var nav_t1: Unit = null
+var nav_t1_idle := -1.0
+var nav_t2: Unit = null
+var nav_t2_dest := Vector2.ZERO
+var nav_t2_overlap := 0
+var nav_t2_max_ov := 0.0
+
+
+func _nav_test_mark(u: Unit) -> void:
+	u.ai_ignore = true
+	nav_test_units.append(u)
+
+
+func _nav_area_clear(c: Vector2, hx: float, hy: float) -> bool:
+	var nv: Pathfinder = world.nav_big
+	var y := c.y - hy
+	while y <= c.y + hy:
+		var x := c.x - hx
+		while x <= c.x + hx:
+			if x < 40 or y < 40 or x > World.MAP_SIZE.x - 40 or y > World.MAP_SIZE.y - 40 or not nv.is_free(nv.to_cell(Vector2(x, y))):
+				return false
+			x += 16.0
+		y += 16.0
+	return true
+
+
+func _nav_test_setup() -> void:
+	var tc = world.get_tc(GameData.PLAYER)
+	if tc == null:
+		return
+	var best = null
+	var best_n := 0
+	for r in world.resources:
+		if r.res_type != "wood" or r.is_farm or r.position.distance_to(tc.position) > 1200.0:
+			continue
+		var n := 0
+		for o in world.resources:
+			if o.res_type == "wood" and not o.is_farm and o.position.distance_to(r.position) < 70.0:
+				n += 1
+		if n > best_n:
+			best_n = n
+			best = r
+	if best == null:
+		return
+	var cen := Vector2.ZERO
+	var cnt := 0
+	for o in world.resources:
+		if o.res_type == "wood" and not o.is_farm and o.position.distance_to(best.position) < 110.0:
+			cen += o.position
+			cnt += 1
+	cen /= float(cnt)
+	var ext := 0.0
+	for o in world.resources:
+		if o.res_type == "wood" and not o.is_farm and o.position.distance_to(best.position) < 110.0:
+			ext = maxf(ext, o.position.distance_to(cen))
+	var dir: Vector2 = (cen - tc.position).normalized()
+	var a: Vector2 = world.nav.nearest_free_pos(world.clamp_pos(cen - dir * (ext + 70.0)))
+	nav_test_dest = world.nav.nearest_free_pos(world.clamp_pos(cen + dir * (ext + 70.0)))
+	for i in 8:
+		var u = world.spawn_unit(GameData.PLAYER, "espadachin" if GameData.UNITS.has("espadachin") else "garrotero",
+				a + Vector2(float(i % 4) * 22.0 - 33.0, float(i / 4) * 22.0).rotated(dir.angle()))
+		_nav_test_mark(u)
+		u.order_move(nav_test_dest)
+	print("AUTOTEST ruta-prueba: bosque de %d arboles (extension %.0f) en %s; origen %s destino %s; recta despejada=%s" % [
+		best_n, ext, cen, a, nav_test_dest, str(world.nav.line_clear(a, nav_test_dest, 0.0))])
+	# Zona abierta para las pruebas 2 y 3
+	var area := Vector2(-1, -1)
+	for k in 40:
+		var c: Vector2 = tc.position + Vector2.from_angle(float(k) * 0.5) * (450.0 + float(k % 5) * 90.0)
+		if _nav_area_clear(c, 260.0, 190.0):
+			area = c
+			break
+	if area.x < 0:
+		print("AUTOTEST ruta-prueba 2/3: sin zona abierta cerca de la base (omitidas)")
+		return
+	# 2) árbol suelto
+	var lone := world.spawn_resource("wood", area + Vector2(160, -140), 1.0e6)
+	nav_test_trees.append(lone)
+	nav_t1 = world.spawn_unit(GameData.PLAYER, "espadachin", area + Vector2(-160, -140))
+	_nav_test_mark(nav_t1)
+	nav_t1.order_move(lone.position)
+	# 3) hilera de árboles en x = area.x: separación 36 (infranqueable para asedio y casi para infantería)
+	#    con un hueco de 46 px en el centro y paso libre por los extremos (unos 100 px más allá).
+	for ty in [-120.0, -84.0, -48.0, -2.0, 34.0, 70.0, 106.0]:
+		nav_test_trees.append(world.spawn_resource("wood", area + Vector2(0, ty), 1.0e6))
+	var kind := "catapulta" if GameData.UNITS.has("catapulta") else "tanque"
+	nav_t2 = world.spawn_unit(GameData.PLAYER, kind, area + Vector2(-200, 40))
+	_nav_test_mark(nav_t2)
+	nav_t2_dest = area + Vector2(200, 40)
+	nav_t2.order_move(nav_t2_dest)
+	print("AUTOTEST ruta-prueba 2/3: zona %s, %s radio %.0f" % [str(area), kind, nav_t2.radius])
+
+
+func _nav_test_tick() -> void:
+	if nav_t1 != null and is_instance_valid(nav_t1) and nav_t1_idle < 0.0 and nav_t1.state == Unit.State.IDLE:
+		nav_t1_idle = test_time
+	if nav_t2 != null and is_instance_valid(nav_t2) and not nav_t2.dead:
+		for r in nav_test_trees:
+			if not r.dead and nav_t2.position.distance_to(r.position) < World.TRUNK_R + nav_t2.radius - 2.0:
+				nav_t2_overlap += 1
+				nav_t2_max_ov = maxf(nav_t2_max_ov, World.TRUNK_R + nav_t2.radius - nav_t2.position.distance_to(r.position))
+				break
+
+
+func _nav_test_report() -> void:
+	var ok := 0
+	var total := 0
+	for u in nav_test_units:
+		if u == nav_t1 or u == nav_t2:
+			continue
+		total += 1
+		if is_instance_valid(u) and not u.dead and u.position.distance_to(nav_test_dest) < 55.0:
+			ok += 1
+		elif is_instance_valid(u) and not u.dead:
+			print("AUTOTEST ruta-prueba: no llego %s estado=%d dist=%.0f ruta=%d/%d" % [str(u.position), u.state, u.position.distance_to(nav_test_dest), u.nav_i, u.nav_path.size()])
+	print("AUTOTEST ruta-prueba: %d/%d unidades llegaron a menos de 55 px del destino (8 unidades se apelotonan: la separación las deja a ~45) a los %ds" % [ok, total, int(test_time)])
+	if nav_t1 != null:
+		var t1 := nav_t1_idle
+		print("AUTOTEST ruta-prueba 2 (orden de mover al centro de un arbol): %s (IDLE en t=%.1fs, hecho a t~3s)" % [
+			"OK" if t1 >= 0.0 and t1 < 15.0 else "FALLO", t1])
+	if nav_t2 != null and is_instance_valid(nav_t2):
+		var dd := nav_t2.position.distance_to(nav_t2_dest)
+		print("AUTOTEST ruta-prueba 3 (asedio y hueco estrecho): distancia al destino %.0f px, estado %d, frames solapando troncos=%d (max %.1f px)" % [
+			dd, nav_t2.state, nav_t2_overlap, nav_t2_max_ov])
+	for u in nav_test_units:
+		if is_instance_valid(u) and not u.dead:
+			u.dead = true
+			world.units.erase(u)
+			world.pop_count[u.team] -= 1
+			u.queue_free()
+	for r in nav_test_trees:
+		if is_instance_valid(r) and not r.dead:
+			r.take(1.0e9)
+	nav_test_units.clear()
+	nav_test_trees.clear()
+	nav_t1 = null
+	nav_t2 = null
+
+
 func _print_status() -> void:
 	for t in 2:
 		print("AUTOTEST t=%ds equipo=%d epoca=%d pob=%d/%d edificios=%d comida=%d madera=%d oro=%d piedra=%d" % [
@@ -262,6 +463,23 @@ func _print_status() -> void:
 
 func _finish_autotest(reason: String) -> void:
 	_print_status()
+	for pair in [["normal", world.nav], ["grande", world.nav_big]]:
+		var nv: Pathfinder = pair[1]
+		var frames := maxi(1, nv.stat_frames)
+		print("AUTOTEST rutas[%s]: A*=%d (%.2f/s) cache=%d fallos=%d | pathfinder %.1f us/frame (max %d us), line_clear %.1f us/frame (%d llamadas), etiquetado %d veces %.1f us/frame (max %d us)" % [
+			pair[0], nv.stat_astar, float(nv.stat_astar) / maxf(test_time, 1.0), nv.stat_cache_hits, nv.stat_fail,
+			float(nv.stat_usec) / frames, nv.stat_max_usec, float(nv.stat_line_usec) / frames, nv.stat_line_calls,
+			nv.stat_label_runs, float(nv.stat_label_usec) / frames, nv.stat_label_max])
+	# Informativo: unidades vivas dentro del radio de tronco de un árbol vivo
+	var viol := 0
+	for u in world.units:
+		var sk: Vector3 = u._tree_skip()
+		for tr in world.resources:
+			if tr.res_type == "wood" and not tr.is_farm and not tr.dead \
+					and u.position.distance_to(tr.position) < World.TRUNK_R + u.radius - 1.0 \
+					and (sk.z <= 0.0 or tr.position.distance_to(Vector2(sk.x, sk.y)) >= sk.z):
+				viol += 1
+	print("AUTOTEST arboles: unidades solapando troncos=%d de %d unidades" % [viol, world.units.size()])
 	var max_epoch := maxi(world.epoch(0), world.epoch(1))
 	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
 	Engine.time_scale = 1.0

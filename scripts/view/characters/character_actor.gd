@@ -12,22 +12,27 @@ const RUN_STRIDE := 3.2
 const LOD_DIST := 26.0       ## más lejos: malla ligera
 const SHADOW_DIST := 60.0    ## más lejos: sin sombra propia
 
-## Animaciones lógicas -> candidatas (se usa la primera que exista en el modelo).
+## Animaciones lógicas -> candidatas (se usa la primera que exista en la librería común, ver tools/characters/).
 const PREFS := {
-	"idle": ["Idle"],
-	"idle_arm": ["Idle_Weapon", "Idle"],
-	"walk": ["Walk"],
-	"run": ["Run"],
-	"run_arm": ["Run_Weapon", "Run"],
-	"melee": ["Sword_Attack", "Staff_Attack", "Punch", "Attack"],
-	"shoot": ["Bow_Attack_Shoot", "Idle_Attacking", "Punch", "Attack"],
-	"aim": ["Idle_Attacking", "Attack_Idle", "Punch", "Attack"],
-	"cast": ["Spell1", "Staff_Attack", "Punch", "Attack"],
-	"punch": ["Punch", "Attack", "Attack2"],
-	"pick": ["PickUp", "Punch", "Attack"],
-	"death": ["Death"],
+	"idle": ["idle"],
+	"idle_arm": ["idle_arm", "idle"],
+	"idle_gun": ["idle_gun", "idle_arm", "idle"],
+	"walk": ["walk"],
+	"walk_arm": ["walk_arm", "walk"],
+	"walk_gun": ["walk_gun", "walk_arm", "walk"],
+	"run": ["run"],
+	"run_arm": ["run_arm", "run"],
+	"run_gun": ["run_gun", "run_arm", "run"],
+	"melee": ["melee", "punch"],
+	"shoot": ["shoot", "aim", "punch"],
+	"aim": ["aim", "shoot", "punch"],
+	"thrust": ["melee", "thrust", "punch"],
+	"cast": ["cast", "punch"],
+	"punch": ["punch"],
+	"pick": ["pick", "punch"],
+	"death": ["death"],
 }
-const LOOPING := ["idle", "idle_arm", "walk", "run", "run_arm", "punch", "pick"]
+const LOOPING := ["idle", "idle_arm", "idle_gun", "walk", "walk_arm", "walk_gun", "run", "run_arm", "run_gun", "punch", "pick"]
 
 static var _names := {}   # modelo -> {lógica: nombre real}
 
@@ -77,58 +82,49 @@ func build(u, parent: Node3D, sit: bool = false) -> void:
 	var n := CharacterLibrary.scene(model).instantiate() as Node3D
 	n.scale = Vector3.ONE * norm
 	skel = n.find_child("Skeleton3D", true, false) as Skeleton3D
-	var body: MeshInstance3D
-	for c in skel.get_children():
-		if c is MeshInstance3D:
-			body = c
+	var body := CharacterLibrary._body_of(skel, model)
+	var lod_node := CharacterLibrary._body_of(skel, model, true)
+	if lod_node != null:
+		skel.remove_child(lod_node)
+		lod_node.free()
 	var bk := CharacterLibrary.baked(u)
 	body.mesh = bk.mesh
 	body.skin = bk.skin
 	body_mi = body
 	_mesh_full = bk.mesh
 	_mesh_lod = bk.lod
-	body.material_override = CharacterLibrary.body_material(model, u.epoch_tier)
-	var native: String = CharacterLibrary.MODELS[model]["native"]
-	for c in skel.get_children():
-		if not (c is BoneAttachment3D):
-			continue
-		if spec.weapon == "native" and native != "" and c.name == native:
-			for m in c.find_children("*", "MeshInstance3D", true, false):
-				(m as MeshInstance3D).material_override = CharacterLibrary.weapon_material(model)
-				(m as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			continue
-		skel.remove_child(c)
-		c.free()
+	body.material_override = CharacterLibrary.body_material(model, String(spec.variant), u.epoch_tier, u.team)
 	armed = spec.weapon != "none"
 	root = n
 	parent.add_child(n)
 	# Herramienta del aldeano, fogonazo del arma de fuego y bulto de carga
-	var hand_rest: Transform3D = d["hand_rest"]
+	var hand_rest: Transform3D = d["hand_rest_r"]
 	var inv := hand_rest.affine_inverse()
 	if spec.tool:
-		tool_mi = _attach("Weapon.R", inv * CharacterLibrary.hand_frame(model))
+		tool_mi = _attach(CharacterLibrary.BONE.hand_r, inv * CharacterLibrary.hand_frame(model, false, "work"))
 		tool_mi.material_override = Materials.vertex()
 		tool_mi.visible = false
-	if style == "gun" or style == "sling":
-		flash = _attach("Weapon.R", inv * CharacterLibrary.hand_frame(model) * Transform3D(Basis.IDENTITY, UnitParts.muzzle_of(u.kind) - UnitParts.HAND))
+	# Fogonazo solo en armas de fuego: ni la honda ni la ballesta escupen fuego.
+	if style == "gun" and u.kind != "ballestero":
+		flash = _attach(CharacterLibrary.BONE.hand_r, inv * CharacterLibrary.hand_frame(model, false, "gun") * Transform3D(Basis.IDENTITY, UnitParts.muzzle_of(u.kind) - UnitParts.HAND))
 		flash.mesh = UnitParts.flash_mesh()
 		flash.material_override = Materials.unlit(Color(1.0, 0.85, 0.4))
 		flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flash.visible = false
 	if u.cls == "villager":
 		var a: Transform3D = d["a"]
-		var tr: Transform3D = a * skel.get_bone_global_rest(skel.find_bone("Torso"))
-		var bx := Transform3D(Basis.from_scale(Vector3.ONE * 1.6), Vector3(0, d["torso_y"] + 0.05, float(d["chest_z0"]) - 0.22))
-		bundle_mi = _attach("Torso", tr.affine_inverse() * bx)
+		var tr: Transform3D = a * skel.get_bone_global_rest(skel.find_bone(CharacterLibrary.BONE.chest))
+		var bk_s := CharacterLibrary.weapon_k(model)
+		var bx := Transform3D(Basis.from_scale(Vector3.ONE * bk_s), Vector3(0, d["torso_y"] + 0.05, float(d["chest_z0"]) - 0.22 * bk_s / 1.6))
+		bundle_mi = _attach(CharacterLibrary.BONE.chest, tr.affine_inverse() * bx)
 		bundle_mi.material_override = Materials.vertex()
 		bundle_mi.visible = false
 		bundle_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	player = n.find_child("AnimationPlayer", true, false) as AnimationPlayer
-	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	player = CharacterLibrary.make_player(n)
 	player.playback_default_blend_time = BLEND
 	_prepare_names()
 	_acc = float(UnitParts.look_hash(u) % 97) * 0.001
-	_play("idle_arm" if armed else "idle", 1.0, float(UnitParts.look_hash(u) % 100) * 0.01)
+	_play(_idle_key(), 1.0, float(UnitParts.look_hash(u) % 100) * 0.01)
 
 
 func _attach(bone: String, local: Transform3D) -> MeshInstance3D:
@@ -146,7 +142,7 @@ func _prepare_names() -> void:
 		var map := {}
 		var avail := {}
 		for a in player.get_animation_list():
-			avail[String(a).get_slice("|", 1)] = a
+			avail[String(a)] = a
 		for k in PREFS:
 			for cand in PREFS[k]:
 				if avail.has(cand):
@@ -179,22 +175,44 @@ func _play(key: String, speed: float, from: float = -1.0) -> void:
 
 
 ## Pone la pose de montar: las piernas abiertas hacia delante (se reaplica tras cada avance de la animación).
+## Se gira en el espacio del esqueleto (el personaje mira a +Z), así no depende de los ejes locales de cada hueso.
 func _sit_pose() -> void:
-	for side in ["L", "R"]:
-		var up := skel.find_bone("UpperLeg." + side)
-		var lo := skel.find_bone("LowerLeg." + side)
-		var sgn := 1.0 if side == "L" else -1.0
-		skel.set_bone_pose_rotation(up, skel.get_bone_rest(up).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, 1.35) * Quaternion(Vector3.FORWARD, sgn * 0.25))
-		skel.set_bone_pose_rotation(lo, skel.get_bone_rest(lo).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, -1.1))
+	for side in ["l", "r"]:
+		var sgn := 1.0 if side == "l" else -1.0
+		var up := skel.find_bone(CharacterLibrary.BONE["thigh_" + side])
+		var lo := skel.find_bone(CharacterLibrary.BONE["calf_" + side])
+		var up_rest := skel.get_bone_global_rest(up).basis.orthonormalized()
+		var want_up := Basis(Quaternion(Vector3.RIGHT, -1.35)) * Basis(Quaternion(Vector3.FORWARD, sgn * 0.25)) * up_rest
+		var par := skel.get_bone_parent(up)
+		var par_g := CharacterLibrary.global_pose(skel, par).basis.orthonormalized()
+		skel.set_bone_pose_rotation(up, (par_g.inverse() * want_up).get_rotation_quaternion())
+		var want_lo := Basis(Quaternion(Vector3.RIGHT, 1.1)) * want_up * (up_rest.inverse() * skel.get_bone_global_rest(lo).basis.orthonormalized())
+		skel.set_bone_pose_rotation(lo, (want_up.inverse() * want_lo).get_rotation_quaternion())
 
 
 # ---------------------------------------------------------------- Animación
+
+## Animación de reposo: sin arma, con arma blanca/bastón o con arma de fuego/arco.
+func _idle_key() -> String:
+	if not armed:
+		return "idle"
+	return "idle_gun" if CharacterLibrary.family_of_style(style) else "idle_arm"
+
+
+## Animación de marcha: con arma el brazo va quieto (empuñándola), según el tipo de agarre.
+func _move_key(run: bool) -> String:
+	var base := "run" if run else "walk"
+	if not armed:
+		return base
+	return base + ("_gun" if CharacterLibrary.family_of_style(style) else "_arm")
+
 
 ## Animación de ataque según el estilo de la unidad: [clave lógica, velocidad].
 func _attack_key() -> Array:
 	match style:
 		"bow": return ["shoot", 1.0]
-		"gun", "sling", "thrust", "lance": return ["aim", 2.6]
+		"gun", "sling": return ["shoot", 1.5]
+		"thrust", "lance": return ["thrust", 1.3]
 		"sword": return ["melee", 1.15]
 		"staff": return ["cast", 1.0]
 	return ["punch", 1.3]
@@ -213,7 +231,7 @@ func _decide(u, delta: float) -> void:
 		var run := pace > 3.0
 		var sp := clampf(pace / ((RUN_STRIDE if run else WALK_STRIDE) * sc), 0.7, 2.2)
 		_in_attack = false
-		_play(("run_arm" if armed else "run") if run else "walk", sp)
+		_play(_move_key(run), sp)
 		return
 	var healing: bool = u.cls == "religious" and u.heal_fx_t > 0.0
 	if healing and not _was_healing and not _in_attack:
@@ -237,7 +255,7 @@ func _decide(u, delta: float) -> void:
 		var food := st == Unit.State.GATHER and String(u.gather_type) == "food"
 		_play("pick" if food else "punch", 0.8 if food else 1.0)
 		return
-	_play("idle_arm" if armed else "idle", 1.0)
+	_play(_idle_key(), 1.0)
 
 
 ## Avanza la animación. `dist` = distancia a la cámara; `visible_now` = dentro del encuadre.

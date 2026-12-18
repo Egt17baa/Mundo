@@ -42,9 +42,10 @@ func _draw_all() -> void:
 	# Píxeles de pantalla por píxel lógico en el centro de la vista.
 	var c0 := cam.focus
 	var ppu := cam.world_to_screen(c0 + Vector2(16, 0)).distance_to(cam.world_to_screen(c0)) / 16.0
+	# Unidades: barra fina y corta (en una refriega hay decenas; con la barra grande se tapaban entre sí y a las tropas).
 	for u in world.units:
 		if u.visible and (u.selected or u.hp < u.max_hp):
-			_bar(u, screen, ppu, maxf(22.0, u.radius * 2.6 * ppu))
+			_unit_bar(u, screen, ppu)
 	for b in world.buildings:
 		if b.visible and (b.selected or b.hp < b.max_hp):
 			_bar(b, screen, ppu, clampf(b.radius * 1.7 * ppu, 34.0, 140.0))
@@ -67,6 +68,21 @@ func _bar(e, screen: Rect2, _ppu: float, width: float) -> void:
 		col = Color(1.0, 0.35, 0.28) if frac > 0.3 else Color(1.0, 0.15, 0.15)
 	_canvas.draw_rect(Rect2(p, Vector2(width * frac, 8)), col)
 	_canvas.draw_rect(Rect2(p, Vector2(width * frac, 3)), col.lightened(0.35))
+
+
+func _unit_bar(u, screen: Rect2, ppu: float) -> void:
+	var s := cam.world_to_screen(u.position, EntityView3D.top_height(u) + 0.35)
+	if not screen.has_point(s):
+		return
+	var width := clampf(u.radius * 1.8 * ppu, 16.0, 30.0)
+	var h := 5.0 if u.selected else 4.0
+	var frac := clampf(u.hp / u.max_hp, 0.0, 1.0)
+	var p := s - Vector2(width * 0.5, 0.0)
+	var col := Color(0.35, 0.95, 0.35) if frac > 0.6 else (Color(1.0, 0.85, 0.2) if frac > 0.3 else Color(1.0, 0.3, 0.2))
+	if u.team != GameData.PLAYER:
+		col = Color(1.0, 0.36, 0.3)
+	_canvas.draw_rect(Rect2(p - Vector2(1, 1), Vector2(width + 2, h + 2)), Color(0, 0, 0, 0.75))
+	_canvas.draw_rect(Rect2(p, Vector2(width * frac, h)), col)
 
 
 func _draw_orders() -> void:

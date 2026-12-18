@@ -1,6 +1,6 @@
 class_name UnitModel
 extends RefCounted
-## Modelos 3D de las unidades. Las personas (fase G) son personajes CC0 de Quaternius con esqueleto y animaciones
+## Modelos 3D de las unidades. Las personas (fase G) son personajes CC0 de MakeHuman con esqueleto y animaciones (retargeteadas del Quaternius UAL)
 ## (scripts/view/characters/: CharacterLibrary, CharacterActor, HorseActor); los vehículos y el asedio siguen siendo
 ## figuras procedurales articuladas con animación por código (y también las personas si faltara algún modelo).
 ## API estable:
@@ -204,7 +204,7 @@ class Rig extends Node3D:
 			tool_mi.material_override = Materials.vertex()
 			tool_mi.visible = false
 			hand_r.add_child(tool_mi)
-		if style == "gun":
+		if style == "gun" and kind != "ballestero":
 			flash = MeshInstance3D.new()
 			flash.mesh = UnitParts.flash_mesh()
 			flash.material_override = Materials.unlit(Color(1.0, 0.85, 0.4))

@@ -1,23 +1,37 @@
 class_name CharacterLibrary
 extends RefCounted
-## Biblioteca de personajes de las personas (fase G): modelos CC0 de Quaternius con esqueleto y animaciones
-## (ver assets/CREDITOS.md). Cada FBX se carga una sola vez; por cada (unidad, equipo) se hornea una única malla
-## con piel (cuerpo + adornos + casco + capa del equipo + arma), cacheada y compartida entre todas las instancias.
-## Los materiales son compartidos por modelo y época. No toca la simulación: solo lee los datos de la unidad.
+## Biblioteca de personajes de las personas: modelos humanos realistas de MakeHuman/MPFB (CC0, ver assets/CREDITOS.md y
+## tools/characters/) con esqueleto "game_engine" sin dedos. Cada GLB se carga una sola vez; por cada (unidad, equipo) se
+## hornea una única malla con piel (cuerpo + capa del equipo + casco + arma procedurales), cacheada y compartida entre
+## todas las instancias. Las animaciones (retargeteadas del Quaternius UAL) viven en una librería común (anims.glb).
+## Los materiales son compartidos por modelo, variante de piel y época. No toca la simulación: solo lee los datos.
 
-const DIR := "res://assets/characters/"
+const DIR := "res://assets/characters/mh/"
 const BODY_HEIGHT := 1.7           ## altura de una persona (m) antes de la escala de vista
-const OLD_TO_NEW := 1.62           ## escala de las armas procedurales (pensadas para 1,7 m) al personaje sin normalizar
+const WEAPON_SCALE := 0.95         ## tamaño final de las armas procedurales (pensadas para una persona de 1,7 m)
 const FLAT := 0.0                  ## COLOR.a: color plano mate
 const METAL := 0.33                ## COLOR.a: color plano metálico
 
-## Modelos: textura del cuerpo, textura y hueso del arma propia (si la tiene) y adornos que se funden en el cuerpo.
+## Modelos: variantes de piel (atlas `<modelo>_<variante>.png`).
 const MODELS := {
-	"warrior": {"native": "Warrior_Sword", "pads": ["ShoulderPad_L", "ShoulderPad_R"]},
-	"ranger": {"native": "Ranger_Bow", "pads": []},
-	"wizard": {"native": "Wizard_Staff", "pads": []},
-	"monk": {"native": "", "pads": []},
+	"civil_m": {"variants": ["a", "b"]},
+	"civil_f": {"variants": ["a", "b"]},
+	"guerrero_antiguo": {"variants": ["a"]},
+	"soldado_medieval": {"variants": ["a"]},
+	"soldado_moderno": {"variants": ["a"]},
+	"religioso": {"variants": ["a"]},
 }
+
+## Huesos del esqueleto "game_engine" (los mismos en todos los modelos). Aquí se centraliza para no repetir nombres.
+const BONE := {
+	"hips": "pelvis", "torso": "spine_02", "chest": "spine_03", "head": "head",
+	"hand_r": "hand_r", "hand_l": "hand_l", "elbow_r": "lowerarm_r", "elbow_l": "lowerarm_l",
+	"arm_r": "upperarm_r", "arm_l": "upperarm_l",
+	"thigh_l": "thigh_l", "thigh_r": "thigh_r", "calf_l": "calf_l", "calf_r": "calf_r",
+}
+## Familias de agarre -> animación de referencia (de la librería común).
+const FAMILY_ANIM := {"arm": "idle_arm", "gun": "idle_gun", "work": "punch"}
+const PALM := 0.075      ## de la muñeca al centro de la palma (m, modelo sin normalizar)
 
 ## Tinte y saturación del atlas por época (multiplican el color del atlas).
 const ERA_TINT := [
@@ -35,6 +49,7 @@ static var _scenes := {}     # nombre -> PackedScene
 static var _info := {}       # nombre -> datos medidos del modelo
 static var _baked := {}      # clave -> {mesh, skin}
 static var _mats := {}       # clave -> material
+static var _lib: AnimationLibrary   # animaciones compartidas por todos los modelos
 static var _prims := {}      # primitivas unitarias normalizadas
 static var _hooked := false
 ## Si es false se usan las figuras procedurales antiguas (solo para comparar el rendimiento en las pruebas).
@@ -45,6 +60,7 @@ static func release() -> void:
 	_scenes.clear()
 	_info.clear()
 	_baked.clear()
+	_lib = null
 	HorseActor.release()
 	CharacterActor.release()
 	_mats.clear()
@@ -63,90 +79,78 @@ static func _hook() -> void:
 
 # ---------------------------------------------------------------- Especificación por unidad
 
+## Modelo de soldado según la época: antigüedad, edad media o moderna.
+static func soldier_model(tier: int) -> String:
+	if tier <= 1:
+		return "guerrero_antiguo"
+	if tier <= 4:
+		return "soldado_medieval"
+	return "soldado_moderno"
+
+
 ## Qué modelo, arma, casco y adornos lleva una unidad humana.
 static func spec_of(u) -> Dictionary:
 	var t: int = u.epoch_tier
 	var h := UnitParts.look_hash(u)
-	var sp := {"model": "warrior", "weapon": "proc", "hat": "none", "mantle": "full", "drop": [], "tool": false}
+	var sp := {"model": soldier_model(t), "variant": "a", "weapon": "proc", "hat": "none", "mantle": "full", "drop": [], "tool": false, "left": false}
 	match String(u.kind):
 		"aldeano":
-			var female := h % 2 == 1
-			sp.model = "ranger" if female else "monk"
+			sp.model = "civil_f" if h % 2 == 1 else "civil_m"
+			var vs: Array = MODELS[sp.model]["variants"]
+			sp.variant = vs[(h / 2) % vs.size()]
 			sp.weapon = "none"
 			sp.mantle = "yoke"
-			sp.drop = ["Pouch"]
 			sp.tool = true
 			if t >= 5:
 				sp.hat = "cap"
-		"garrotero": sp.hat = "none"
-		"hondero": sp.model = "ranger"
 		"lancero": sp.hat = "bronze"
 		"arquero":
-			sp.model = "ranger"
-			sp.weapon = "native"
 			sp.hat = "cap"
-		"espadachin":
-			sp.weapon = "native"
-			sp.hat = "helm"
-		"jinete":
-			sp.weapon = "proc"
-			sp.hat = "helm"
-		"caballero":
-			sp.weapon = "proc"
-			sp.hat = "helm"
+			sp.left = true       # el arco va en la mano izquierda
+		"espadachin": sp.hat = "helm"
+		"jinete": sp.hat = "helm"
+		"caballero": sp.hat = "helm"
 		"ballestero": sp.hat = "cap"
-		"rodelero":
-			sp.weapon = "native"
-			sp.hat = "morion"
+		"rodelero": sp.hat = "morion"
 		"piquero": sp.hat = "morion"
 		"arcabucero": sp.hat = "morion"
-		"coracero":
-			sp.weapon = "native"
-			sp.hat = "morion"
+		"coracero": sp.hat = "morion"
 		"granadero": sp.hat = "shako"
 		"fusilero": sp.hat = "shako"
-		"husar":
-			sp.weapon = "native"
-			sp.hat = "shako"
-		"soldado":
-			sp.hat = "helmet"
-		"ametrallador":
-			sp.hat = "helmet"
+		"husar": sp.hat = "shako"
+		"soldado": sp.hat = "helmet"
+		"ametrallador": sp.hat = "helmet"
 		"antitanque": sp.hat = "helmet"
 		"comando": sp.hat = "helmet2"
 		"bazuca": sp.hat = "helmet2"
-		"chaman":
-			sp.model = "monk"
-			sp.mantle = "cape"
-		"monje":
-			sp.model = "monk"
-			sp.mantle = "cape"
-		"sacerdote":
-			sp.model = "monk"
-			sp.mantle = "cape"
 		"profeta":
-			sp.model = "wizard"
-			sp.weapon = "native"
+			sp.model = "religioso"
 			sp.mantle = "cape"
 		"predicador":
-			sp.model = "wizard"
+			sp.model = "religioso"
 			sp.weapon = "none"
 			sp.mantle = "cape"
+			sp.left = true       # el libro
 		"misionero":
-			sp.model = "wizard"
+			sp.model = "religioso"
 			sp.mantle = "cape"
-		"capellan":
-			sp.model = "monk"
+			sp.left = true
+		"chaman", "monje", "sacerdote", "capellan", "guia":
+			sp.model = "religioso"
 			sp.mantle = "cape"
-		"guia":
-			sp.model = "wizard"
-			sp.mantle = "cape"
+		"garrotero", "hondero": pass
 		_:
 			sp.weapon = "none"
-	# Sin armadura en las épocas primitivas
-	if t <= 1 and sp.model == "warrior":
-		sp.drop = sp.drop + ["ShoulderPad_L", "ShoulderPad_R"]
 	return sp
+
+
+## Familia de agarre de la unidad: armas de fuego, arcos y hondas se sujetan como una pistola; el resto, como una espada.
+static func family_of(u) -> String:
+	return "gun" if family_of_style(UnitModel.style_of(u)) else "arm"
+
+
+static func family_of_style(style: String) -> bool:
+	return style in ["gun", "bow", "sling"]
 
 
 ## Todos los modelos necesarios están cargados (si falta alguno, se usa la figura procedural).
@@ -163,15 +167,34 @@ static func is_supported(u) -> bool:
 
 static func scene(name: String) -> PackedScene:
 	if not _scenes.has(name):
-		_scenes[name] = load("%s%s.fbx" % [DIR, name]) as PackedScene
+		_scenes[name] = load("%s%s.glb" % [DIR, name]) as PackedScene
 	return _scenes[name]
 
 
-static func tex(name: String) -> Texture2D:
-	return load("%stex/%s.png" % [DIR, name]) as Texture2D
+static func tex(model: String, variant: String) -> Texture2D:
+	return load("%s%s_%s.png" % [DIR, model, variant]) as Texture2D
 
 
-## Transformación del esqueleto (Z arriba, centímetros) al espacio de la escena importada.
+## Librería de animaciones común (el mismo esqueleto en todos los modelos). Nombres lógicos: idle, walk, melee...
+static func anim_lib() -> AnimationLibrary:
+	if _lib == null:
+		var n := (load(DIR + "anims.glb") as PackedScene).instantiate()
+		var ap := n.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_lib = ap.get_animation_library(ap.get_animation_library_list()[0])
+		n.free()
+	return _lib
+
+
+## Crea un AnimationPlayer en modo manual con la librería común, colgado de `root` (el nodo raíz del GLB del modelo).
+static func make_player(root: Node) -> AnimationPlayer:
+	var ap := AnimationPlayer.new()
+	root.add_child(ap)
+	ap.add_animation_library("", anim_lib())
+	ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	return ap
+
+
+## Transformación del esqueleto a la escena importada.
 static func _skel_to_scene(sk: Skeleton3D) -> Transform3D:
 	var t := sk.transform
 	var p := sk.get_parent()
@@ -185,14 +208,54 @@ static func _find_skel(n: Node) -> Skeleton3D:
 	return n.find_child("Skeleton3D", true, false) as Skeleton3D
 
 
-static func _body_of(sk: Skeleton3D) -> MeshInstance3D:
-	for c in sk.get_children():
-		if c is MeshInstance3D:
-			return c
-	return null
+## Malla del cuerpo (LOD0) y malla ligera (LOD1) del GLB del modelo.
+static func _body_of(sk: Skeleton3D, model: String, lod: bool = false) -> MeshInstance3D:
+	return sk.get_node_or_null(model + ("_lod1" if lod else "")) as MeshInstance3D
 
 
-## Datos medidos una vez por modelo: factor de escala, cabeza, hombros, caderas, marco de la mano.
+## Pose global de un hueso calculada a partir de las poses locales (get_bone_global_pose puede ir con retraso mientras el
+## AnimationPlayer está en modo manual).
+static func global_pose(sk: Skeleton3D, i: int) -> Transform3D:
+	var t := sk.get_bone_pose(i)
+	var p := sk.get_bone_parent(i)
+	return t if p < 0 else global_pose(sk, p) * t
+
+
+## Giro mundial de una mano en la animación `anim` (instante 0,01 s) respecto a su pose de reposo. Se calcula leyendo
+## las pistas de la animación directamente (sin AnimationPlayer ni árbol de escena, que al arrancar está ocupado).
+static func _hand_turn(sk: Skeleton3D, ab: Basis, bone: String, anim: String) -> Basis:
+	var hb := sk.find_bone(bone)
+	var an := anim_lib().get_animation(anim)
+	var pose := _anim_global(sk, an, hb, 0.01).basis.orthonormalized()
+	var rst := sk.get_bone_global_rest(hb).basis.orthonormalized()
+	return ab.orthonormalized() * (pose * rst.inverse()) * ab.orthonormalized().inverse()
+
+
+## Pose global del hueso `i` en el instante `t` de la animación `an` (los huesos sin pista usan su pose de reposo).
+static func _anim_global(sk: Skeleton3D, an: Animation, i: int, t: float) -> Transform3D:
+	var rest := sk.get_bone_rest(i)
+	var pos := rest.origin
+	var rot := rest.basis.get_rotation_quaternion()
+	var scl := rest.basis.get_scale()
+	if an != null:
+		var bname := sk.get_bone_name(i)
+		for k in an.get_track_count():
+			var path := String(an.track_get_path(k))
+			if path.get_slice(":", 1) != bname:
+				continue
+			match an.track_get_type(k):
+				Animation.TYPE_POSITION_3D:
+					pos = an.position_track_interpolate(k, t)
+				Animation.TYPE_ROTATION_3D:
+					rot = an.rotation_track_interpolate(k, t)
+				Animation.TYPE_SCALE_3D:
+					scl = an.scale_track_interpolate(k, t)
+	var local := Transform3D(Basis(rot).scaled(scl), pos)
+	var p := sk.get_bone_parent(i)
+	return local if p < 0 else _anim_global(sk, an, p, t) * local
+
+
+## Datos medidos una vez por modelo: factor de escala, cabeza, hombros, caderas, marco de las manos.
 static func info(model: String) -> Dictionary:
 	if _info.has(model):
 		return _info[model]
@@ -201,7 +264,7 @@ static func info(model: String) -> Dictionary:
 	var sk := _find_skel(n)
 	var a := _skel_to_scene(sk)
 	var ab := a.basis
-	var body := _body_of(sk)
+	var body := _body_of(sk, model)
 	var arr := body.mesh.surface_get_arrays(0)
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var top := -1e9
@@ -212,15 +275,21 @@ static func info(model: String) -> Dictionary:
 	d["norm"] = BODY_HEIGHT / top
 	var rest := func(bone: String) -> Transform3D:
 		return a * sk.get_bone_global_rest(sk.find_bone(bone))
-	d["head_y"] = rest.call("Head").origin.y
-	d["hips_y"] = rest.call("Hips").origin.y
-	d["torso_y"] = rest.call("Torso").origin.y
-	d["shoulder_l"] = rest.call("UpperArm.L").origin
-	d["shoulder_r"] = rest.call("UpperArm.R").origin
-	d["hand"] = rest.call("Weapon.R").origin
+	d["head_y"] = rest.call(BONE.head).origin.y
+	d["hips_y"] = rest.call(BONE.hips).origin.y
+	d["torso_y"] = rest.call(BONE.torso).origin.y
+	d["shoulder_l"] = rest.call(BONE.arm_l).origin
+	d["shoulder_r"] = rest.call(BONE.arm_r).origin
 	d["a"] = a
-	d["hand_rest"] = rest.call("Weapon.R")
-	d["hips_rest"] = rest.call("Hips")
+	d["hips_rest"] = rest.call(BONE.hips)
+	# Manos: el origen del marco es el centro de la palma (la muñeca más PALM hacia fuera del antebrazo)
+	for side in ["r", "l"]:
+		var w: Transform3D = rest.call(BONE["hand_" + side])
+		var e: Transform3D = rest.call(BONE["elbow_" + side])
+		d["hand_rest_" + side] = w
+		d["hand_" + side] = w.origin + (w.origin - e.origin).normalized() * PALM
+	d["hand"] = d["hand_r"]
+	d["hand_rest"] = d["hand_rest_r"]
 	# Cabeza: vértices por encima del hueso de la cabeza
 	var hy: float = d["head_y"]
 	var minz := 1e9
@@ -235,45 +304,31 @@ static func info(model: String) -> Dictionary:
 	d["head_cz"] = (minz + maxz) * 0.5
 	d["head_rx"] = maxx
 	d["head_rz"] = (maxz - minz) * 0.5
-	# Torso: profundidad y anchura a la altura del pecho
+	# Torso: profundidad y anchura a la altura del pecho (sin los brazos)
 	var cy: float = (float(d["torso_y"]) + float(d["shoulder_l"].y)) * 0.5
 	var tz0 := 1e9
 	var tz1 := -1e9
 	var tx := 0.0
+	var xmax: float = absf(float(d["shoulder_l"].x)) * 0.95
 	for v in vs:
 		var g2 := a * v
-		if absf(g2.y - cy) < 0.12 and absf(g2.x) < 0.55:
+		if absf(g2.y - cy) < 0.12 and absf(g2.x) < xmax:
 			tz0 = minf(tz0, g2.z)
 			tz1 = maxf(tz1, g2.z)
 			tx = maxf(tx, absf(g2.x))
 	d["chest_z0"] = tz0
 	d["chest_z1"] = tz1
 	d["chest_rx"] = tx
-	# Marco de la mano: el eje del arma propia (espada) apunta a lo largo de su hueso
-	var wb := sk.find_bone("Warrior_Sword")
-	if wb >= 0:
-		var rb := ab.orthonormalized() * sk.get_bone_global_rest(wb).basis.orthonormalized()
-		d["frame_basis"] = Basis(rb.x, rb.z, -rb.y)   # y viejo (arriba) -> eje de la hoja
-	else:
-		d["frame_basis"] = Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN)
-	# Giro de la mano en reposo con arma respecto a la pose T (para orientar lanzas y báculos)
-	d["idle_rd"] = Basis.IDENTITY
-	var ap := n.find_child("AnimationPlayer", true, false) as AnimationPlayer
-	if ap != null:
-		var idle := ""
-		for an in ap.get_animation_list():
-			var nm := String(an).get_slice("|", 1)
-			if nm == "Idle_Weapon" or (nm == "Idle" and idle == ""):
-				idle = an
-		if idle != "":
-			ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-			ap.play(idle)
-			ap.advance(0.01)
-			var hb := sk.find_bone("Weapon.R")
-			var pose := sk.get_bone_global_pose(hb).basis.orthonormalized()
-			var rst := sk.get_bone_global_rest(hb).basis.orthonormalized()
-			var rot := ab.orthonormalized() * (pose * rst.inverse()) * ab.orthonormalized().inverse()
-			d["idle_rd"] = rot
+	# Las armas se definen en coordenadas "de la pose de reposo con arma": el marco de cada mano es la inversa del giro de
+	# esa mano entre la pose de reposo del esqueleto y una animación de referencia. Hay una familia por tipo de agarre
+	# (espada/lanza/bastón, arma de fuego/arco y herramienta de trabajo), porque la mano gira mucho entre ellas.
+	var fr := {}
+	var frl := {}
+	for fam in FAMILY_ANIM:
+		fr[fam] = _hand_turn(sk, ab, BONE.hand_r, FAMILY_ANIM[fam]).inverse()
+		frl[fam] = _hand_turn(sk, ab, BONE.hand_l, FAMILY_ANIM[fam]).inverse()
+	d["fb_r"] = fr
+	d["fb_l"] = frl
 	n.free()
 	_info[model] = d
 	return d
@@ -428,12 +483,17 @@ class Acc:
 
 # ---------------------------------------------------------------- Horneado de la malla
 
+## Escala de las armas procedurales (pensadas para 1,7 m) al modelo sin normalizar (el actor lo escala por `norm`).
+static func weapon_k(model: String) -> float:
+	return WEAPON_SCALE / float(info(model)["norm"])
+
+
 ## Marco de la mano (espacio de la escena): lleva las coordenadas de herramientas del esquema antiguo (origen en la mano).
-static func hand_frame(model: String) -> Transform3D:
+static func hand_frame(model: String, left: bool = false, fam: String = "arm") -> Transform3D:
 	var d := info(model)
-	var k := OLD_TO_NEW
-	var fb: Basis = d["frame_basis"]
-	return Transform3D(fb * Basis.from_scale(Vector3(k, k, k)), d["hand"])
+	var k := weapon_k(model)
+	var fb: Basis = d["fb_l" if left else "fb_r"][fam]
+	return Transform3D(fb * Basis.from_scale(Vector3(k, k, k)), d["hand_l" if left else "hand_r"])
 
 
 ## Armas largas: eje de la asta en coordenadas antiguas y inclinación hacia delante (grados) en reposo.
@@ -447,16 +507,15 @@ const POLE := {
 
 
 ## Igual para las armas procedurales, cuyo origen era el hombro del brazo antiguo.
-static func weapon_xf(model: String, kind: String = "") -> Transform3D:
-	var xf := hand_frame(model)
-	if POLE.has(kind):
+static func weapon_xf(model: String, kind: String = "", left: bool = false, fam: String = "arm") -> Transform3D:
+	var xf := hand_frame(model, left, fam)
+	if POLE.has(kind) and not left:
 		var d := info(model)
-		var fb: Basis = d["frame_basis"]
-		var rd: Basis = d["idle_rd"]
+		var fb: Basis = d["fb_r"][fam]
 		var axis_old: Vector3 = POLE[kind][0]
 		var cur := (fb * axis_old).normalized()
 		var want := Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(float(POLE[kind][1])))
-		var target := (rd.inverse() * want).normalized()
+		var target := (fb * want).normalized()   # el eje deseado en reposo (fb = inversa del giro de la mano)
 		var q := Quaternion(cur, target)
 		xf.basis = Basis(q) * xf.basis
 	return xf * Transform3D(Basis.IDENTITY, -UnitParts.HAND)
@@ -465,7 +524,7 @@ static func weapon_xf(model: String, kind: String = "") -> Transform3D:
 static func baked(u) -> Dictionary:
 	var sp := spec_of(u)
 	var model: String = sp.model
-	var key := "%s:%d:%s" % [u.kind, u.team, model]
+	var key := "%s:%d:%s" % [u.kind, u.team, model]   # la piel (variante) solo cambia el atlas
 	if _baked.has(key):
 		return _baked[key]
 	var res := _bake(u, sp)
@@ -473,28 +532,24 @@ static func baked(u) -> Dictionary:
 	return res
 
 
-## Malla completa y malla ligera (sin los adornos de muchos triángulos: pelo, barba...) que comparten el mismo Skin.
+## Malla completa y malla ligera (LOD1 del GLB) que comparten el mismo Skin.
 static func _bake(u, sp: Dictionary) -> Dictionary:
 	var model: String = sp.model
 	var d := info(model)
 	var n := scene(model).instantiate()
 	var sk := _find_skel(n)
 	var a := _skel_to_scene(sk)
-	var body := _body_of(sk)
+	var body := _body_of(sk, model)
 	var skin: Skin = body.skin.duplicate()
 	var full := _build_mesh(u, sp, d, sk, a, body, skin, false)
-	var lite := _build_mesh(u, sp, d, sk, a, body, skin, true)
+	var lite := _build_mesh(u, sp, d, sk, a, _body_of(sk, model, true), skin, true)
 	n.free()
 	return {"mesh": full, "lod": lite, "skin": skin}
 
 
-const HEAVY_TRIS := 600     ## los adornos con más triángulos se omiten en la malla ligera
-
-
-static func _build_mesh(u, sp: Dictionary, d: Dictionary, sk: Skeleton3D, a: Transform3D, body: MeshInstance3D,
-		skin: Skin, lite: bool) -> ArrayMesh:
-	var model: String = sp.model
-	var arr := body.mesh.surface_get_arrays(0)
+static func _build_mesh(u, sp: Dictionary, d: Dictionary, sk: Skeleton3D, a: Transform3D, src: MeshInstance3D,
+		skin: Skin, _lite: bool) -> ArrayMesh:
+	var arr := src.mesh.surface_get_arrays(0)
 	var acc := Acc.new()
 	acc.sk = sk
 	acc.skin = skin
@@ -507,38 +562,15 @@ static func _build_mesh(u, sp: Dictionary, d: Dictionary, sk: Skeleton3D, a: Tra
 	acc.bones = (arr[Mesh.ARRAY_BONES] as PackedInt32Array).duplicate()
 	acc.weights = (arr[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array).duplicate()
 	acc.idx = (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).duplicate()
+	if src.skin != null and src.skin != skin:
+		# La malla ligera tiene su propio Skin: se reasignan los índices de hueso por nombre.
+		var remap := {}
+		for i in src.skin.get_bind_count():
+			remap[i] = acc.bind_index(String(src.skin.get_bind_name(i)))
+		for i in acc.bones.size():
+			acc.bones[i] = remap.get(acc.bones[i], 0)
 	for i in vs.size():
 		acc.col.append(Color(1, 1, 1, 1))
-	# Adornos del propio atlas (hombreras, cara, bolsa, capa...) fundidos en el cuerpo
-	var native: String = MODELS[model]["native"]
-	var drop: Array = sp.drop
-	for c in sk.get_children():
-		if not (c is BoneAttachment3D) or c.get_child_count() == 0:
-			continue
-		if c.name == native or drop.has(String(c.name)):
-			continue
-		var mi := c.get_child(0) as MeshInstance3D
-		if mi == null or mi.mesh == null:
-			continue
-		var m2 := mi.mesh.surface_get_arrays(0)
-		if lite and (m2[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() > HEAVY_TRIS * 3 / 2:
-			continue
-		var rest := sk.get_bone_global_rest(sk.find_bone((c as BoneAttachment3D).bone_name))
-		var xf := a * rest * mi.transform
-		var ax := acc.a_inv * xf
-		var pv: PackedVector3Array = m2[Mesh.ARRAY_VERTEX]
-		var pn: PackedVector3Array = m2[Mesh.ARRAY_NORMAL]
-		var pu: PackedVector2Array = m2[Mesh.ARRAY_TEX_UV]
-		var pi: PackedInt32Array = m2[Mesh.ARRAY_INDEX]
-		var nb := ax.basis.inverse().transposed()
-		var ov := PackedVector3Array()
-		var on := PackedVector3Array()
-		var oc := PackedColorArray()
-		for i in pv.size():
-			ov.append(ax * pv[i])
-			on.append((nb * pn[i]).normalized())
-			oc.append(Color(1, 1, 1, 1))
-		acc.add(ov, on, pi, pu, oc, (c as BoneAttachment3D).bone_name)
 	_add_gear(acc, u, sp, d, a)
 	# Malla final
 	var out_arr := []
@@ -561,42 +593,19 @@ static func _build_mesh(u, sp: Dictionary, d: Dictionary, sk: Skeleton3D, a: Tra
 # ---------------------------------------------------------------- Equipo: casco, capa del equipo y arma
 
 static func _add_gear(acc: Acc, u, sp: Dictionary, d: Dictionary, a: Transform3D) -> void:
+	# El color del equipo va en la ropa (máscara del atlas, ver character.gdshader); aquí solo casco y arma.
 	var team: Color = Materials.team_color(u.team)
-	var team_dark := team.darkened(0.25)
-	# Capa, tabardo y hombreras del color del equipo: se ven desde la cámara RTS (hombros y espalda)
-	var sl: Vector3 = d["shoulder_l"]
-	var sr: Vector3 = d["shoulder_r"]
-	var sh_y: float = maxf(sl.y, sr.y)
-	var half_w: float = maxf(absf(sl.x), absf(sr.x)) + 0.06
-	var z0: float = d["chest_z0"]
-	var z1: float = d["chest_z1"]
-	var hips_y: float = d["hips_y"]
-	var mantle: String = sp.mantle
-	if mantle != "none":
-		var yw: float = absf(sl.x) * 1.5
-		acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, sh_y + 0.02, (z0 + z1) * 0.5)),
-			Vector3(yw * 1.45, 0.1, (z1 - z0) + 0.12), team.lightened(0.05), FLAT, "Torso")
-		if mantle == "full" or mantle == "cape":
-			# Capa trasera: cuelga desde los hombros hasta la cintura (o las rodillas si es túnica)
-			var bottom := hips_y - 0.3 if mantle == "full" else hips_y - 0.55
-			var ch := sh_y - bottom
-			acc.add_prim("box", Transform3D(Basis.from_euler(Vector3(0.1, 0, 0)), Vector3(0, bottom + ch * 0.5, z0 - 0.06)),
-				Vector3(yw * 1.7, ch, 0.03), team.darkened(0.2), FLAT, "Torso", true)
-		if mantle == "full":
-			# Tabardo delantero, más estrecho que el pecho
-			var tb := hips_y - 0.2
-			var th := sh_y - 0.05 - tb
-			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, tb + th * 0.5, z1 + 0.035)),
-				Vector3(maxf(yw * 0.9, 0.3), th, 0.03), team, FLAT, "Torso", true)
-			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, hips_y + 0.02, (z0 + z1) * 0.5)),
-				Vector3(yw * 1.7, 0.06, (z1 - z0) + 0.07), Color(0.25, 0.17, 0.1), FLAT, "Torso")
 	# Casco o sombrero
 	_add_hat(acc, String(sp.hat), d, team)
 	# Arma procedural
 	if sp.weapon == "proc":
 		var wm := UnitParts.weapon_mesh(u)
 		if wm != null:
-			acc.add_mesh(wm, weapon_xf(sp.model, String(u.kind)), "Weapon.R")
+			acc.add_mesh(wm, weapon_xf(sp.model, String(u.kind), false, family_of(u)), BONE.hand_r)
+	if sp.left:
+		var lm := UnitParts.item_left_mesh(u)
+		if lm != null:
+			acc.add_mesh(lm, weapon_xf(sp.model, String(u.kind), true, family_of(u)), BONE.hand_l)
 
 
 static func _add_hat(acc: Acc, hat: String, d: Dictionary, team: Color) -> void:
@@ -613,75 +622,65 @@ static func _add_hat(acc: Acc, hat: String, d: Dictionary, team: Color) -> void:
 	var dome := func(col: Color, a: float, grow: float, frac: float, off_z: float = 0.0) -> void:
 		var by := top - hh * frac
 		acc.add_prim("hemi", Transform3D(Basis.IDENTITY, Vector3(0, (by + top + 0.03 * grow) * 0.5, cz + off_z)),
-			Vector3(rx * 2.0 * grow, top + 0.03 * grow - by, rz * 2.0 * grow), col, a, "Head")
+			Vector3(rx * 2.0 * grow, top + 0.03 * grow - by, rz * 2.0 * grow), col, a, BONE.head)
 	match hat:
 		"cap":
-			dome.call(Color(0.42, 0.3, 0.18), FLAT, 1.06, 0.42)
+			dome.call(Color(0.42, 0.3, 0.18), FLAT, 1.03, 0.42)
 		"bronze":
-			dome.call(Color(0.72, 0.5, 0.2), METAL, 1.08, 0.55)
+			dome.call(Color(0.72, 0.5, 0.2), METAL, 1.04, 0.55)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, base_y + hh * 0.05, cz + rz * 1.02)),
-				Vector3(0.05, hh * 0.35, 0.03), Color(0.72, 0.5, 0.2), METAL, "Head")
+				Vector3(0.05, hh * 0.35, 0.03), Color(0.72, 0.5, 0.2), METAL, BONE.head)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top + 0.05, cz)),
-				Vector3(0.05, 0.14, rz * 1.6), team, FLAT, "Head")
+				Vector3(0.05, 0.14, rz * 1.6), team, FLAT, BONE.head)
 		"helm":
-			dome.call(steel, METAL, 1.1, 0.62)
+			dome.call(steel, METAL, 1.04, 0.62)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, base_y - hh * 0.05, cz + rz * 1.08)),
-				Vector3(0.05, hh * 0.45, 0.03), steel, METAL, "Head")
+				Vector3(0.05, hh * 0.45, 0.03), steel, METAL, BONE.head)
 			acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.62, cz)),
-				Vector3(rx * 2.45, 0.035, rz * 2.45), steel.darkened(0.15), METAL, "Head")
+				Vector3(rx * 2.1, 0.03, rz * 2.0), steel.darkened(0.15), METAL, BONE.head)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top + 0.06, cz - 0.02)),
-				Vector3(0.06, 0.12, rz * 1.3), team, FLAT, "Head")
+				Vector3(0.06, 0.12, rz * 1.3), team, FLAT, BONE.head)
 		"morion":
-			dome.call(Color(0.5, 0.5, 0.54), METAL, 1.08, 0.58)
+			dome.call(Color(0.5, 0.5, 0.54), METAL, 1.04, 0.58)
 			acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.58, cz)),
-				Vector3(rx * 3.1, 0.03, rz * 3.1), Color(0.48, 0.48, 0.52), METAL, "Head")
+				Vector3(rx * 2.4, 0.025, rz * 2.3), Color(0.48, 0.48, 0.52), METAL, BONE.head)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top + 0.05, cz)),
-				Vector3(0.035, 0.11, rz * 1.9), Color(0.55, 0.55, 0.58), METAL, "Head")
+				Vector3(0.035, 0.11, rz * 1.9), Color(0.55, 0.55, 0.58), METAL, BONE.head)
 		"shako":
 			var sh := hh * 0.78
 			acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.42 + sh * 0.5, cz)),
-				Vector3(rx * 1.85, sh, rz * 1.85), Color(0.12, 0.12, 0.2), FLAT, "Head")
+				Vector3(rx * 1.6, sh, rz * 1.5), Color(0.12, 0.12, 0.2), FLAT, BONE.head)
 			acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.42 + sh + 0.01, cz)),
-				Vector3(rx * 2.05, 0.03, rz * 2.05), Color(0.7, 0.55, 0.2), METAL, "Head")
+				Vector3(rx * 1.75, 0.03, rz * 1.65), Color(0.7, 0.55, 0.2), METAL, BONE.head)
 			acc.add_prim("sph", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.42 + sh + 0.09, cz)),
-				Vector3(0.12, 0.14, 0.12), team, FLAT, "Head")
+				Vector3(0.12, 0.14, 0.12), team, FLAT, BONE.head)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.4 + sh * 0.35, cz + rz * 0.95)),
-				Vector3(0.1, 0.1, 0.03), Color(0.85, 0.7, 0.25), METAL, "Head")
+				Vector3(0.1, 0.1, 0.03), Color(0.85, 0.7, 0.25), METAL, BONE.head)
 		"helmet":
-			dome.call(Color(0.3, 0.36, 0.21), FLAT, 1.14, 0.6)
+			dome.call(Color(0.3, 0.36, 0.21), FLAT, 1.06, 0.6)
 			acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.6, cz)),
-				Vector3(rx * 2.6, 0.03, rz * 2.6), Color(0.27, 0.32, 0.19), FLAT, "Head")
+				Vector3(rx * 2.25, 0.025, rz * 2.15), Color(0.27, 0.32, 0.19), FLAT, BONE.head)
 		"helmet2":
-			dome.call(Color(0.2, 0.24, 0.18), FLAT, 1.12, 0.52)
+			dome.call(Color(0.2, 0.24, 0.18), FLAT, 1.06, 0.52)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.5, cz + rz * 0.9)),
-				Vector3(rx * 1.5, 0.05, rz * 0.5), Color(0.15, 0.17, 0.13), FLAT, "Head")
+				Vector3(rx * 1.5, 0.05, rz * 0.5), Color(0.15, 0.17, 0.13), FLAT, BONE.head)
 
 
 # ---------------------------------------------------------------- Materiales
 
-## Material compartido por modelo y época.
-static func body_material(model: String, tier: int) -> ShaderMaterial:
-	var key := "b:%s:%d" % [model, tier]
+## Material compartido por modelo, variante de piel, época y equipo (pocos: 6 x 8 x 2).
+static func body_material(model: String, variant: String, tier: int, team: int) -> ShaderMaterial:
+	var key := "b:%s:%s:%d:%d" % [model, variant, tier, team]
 	if _mats.has(key):
 		return _mats[key]
 	var m := ShaderMaterial.new()
 	m.shader = load("res://scripts/view/characters/character.gdshader")
-	m.set_shader_parameter("albedo_tex", tex(model))
+	m.set_shader_parameter("albedo_tex", tex(model, variant))
+	m.set_shader_parameter("team_mask", load("%s%s_mask.png" % [DIR, model]) as Texture2D)
+	var tc := Materials.team_color(team).srgb_to_linear()
+	m.set_shader_parameter("team_col", Vector3(tc.r, tc.g, tc.b))
 	var et: Array = ERA_TINT[clampi(tier, 0, ERA_TINT.size() - 1)]
 	m.set_shader_parameter("tint", et[0])
 	m.set_shader_parameter("saturation", float(et[1]))
-	_mats[key] = m
-	return m
-
-
-## Material del arma propia del modelo (atlas aparte).
-static func weapon_material(model: String) -> StandardMaterial3D:
-	var key := "w:" + model
-	if _mats.has(key):
-		return _mats[key]
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = tex(model + "_weapon")
-	m.roughness = 0.6
-	m.metallic = 0.25
 	_mats[key] = m
 	return m
