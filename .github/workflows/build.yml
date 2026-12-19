@@ -138,6 +138,8 @@ jobs:
           godot --headless --export-release "Linux" build/linux/RaicesDeAldar.x86_64 2>&1 | tee export_linux.log
           ls -la build/*
           test -s build/android/RaicesDeAldar.apk
+          # El multijugador necesita el permiso de red: sin él Android no deja abrir sockets.
+          python3 -c "import zipfile,sys; m=zipfile.ZipFile('build/android/RaicesDeAldar.apk').read('AndroidManifest.xml'); sys.exit(0 if 'android.permission.INTERNET'.encode('utf-16-le') in m else 1)" || { echo "::error::El APK no pide el permiso INTERNET"; exit 1; }
           cd build/windows && zip -q ../RaicesDeAldar-Windows.zip * && cd ../..
           cd build/linux && zip -q ../RaicesDeAldar-Linux.zip * && cd ../..
 
