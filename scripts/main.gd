@@ -147,6 +147,10 @@ func _start_game(diff: int) -> void:
 		print("AUTOTEST: partida iniciada")
 		if autotest and not OS.get_cmdline_user_args().has("--no-nav-test"):
 			_nav_test_setup()
+		if autotest:
+			_water_routes()
+			if not OS.get_cmdline_user_args().has("--no-nav-test"):
+				_naval_test_setup()
 
 
 func _on_epoch_changed(t: int, e: int) -> void:
@@ -186,6 +190,9 @@ func _process(delta: float) -> void:
 	if not autotest:
 		return
 	test_time += delta
+	_water_tick(delta)
+	if nv_phase >= 0 and nv_phase < 4:
+		_naval_test_tick(delta)
 	if nav_test_units.size() > 0:
 		_nav_test_tick()
 	if nav_test_units.size() > 0 and test_time >= 60.0:
@@ -464,6 +471,230 @@ func _nav_test_report() -> void:
 	nav_t2 = null
 
 
+# ---------------------------------------------------------------- Agua y guerra naval (autotest)
+
+var water_viol := 0
+var water_viol_t := 0.0
+var water_land_route := false
+var water_sea_route := false
+# Prueba naval: fases 0 pesca, 1 combate, 2 órdenes de mover al otro medio, 3 informe, 4 hecha; -1 no iniciada.
+var nv_phase := -1
+var nv_t := 0.0
+var nv_units: Array = []
+var nv_port: Building = null
+var nv_fish: ResourceNode = null
+var nv_fisher: Unit = null
+var nv_galley_p: Unit = null
+var nv_galley_e: Unit = null
+var nv_ship: Unit = null
+var nv_walker: Unit = null
+var nv_dir := Vector2.RIGHT
+var nv_p := Vector2.ZERO
+var nv_res := {}
+
+
+## Cuenta cada segundo las unidades en el medio que no es el suyo.
+func _water_tick(delta: float) -> void:
+	water_viol_t += delta
+	if water_viol_t < 1.0:
+		return
+	water_viol_t = 0.0
+	for u in world.units:
+		var w := world.water_at(u.position)
+		if (u.is_ship and w == 0) or (not u.is_ship and w == 2):
+			water_viol += 1
+
+
+## Rutas entre bases: por tierra entre los dos Centros Urbanos (nav) y por agua entre los dos puertos posibles (nav_sea).
+func _water_routes() -> void:
+	var a = world.get_tc(GameData.PLAYER)
+	var b = world.get_tc(GameData.ENEMY)
+	if a == null or b == null:
+		return
+	var nv: Pathfinder = world.nav
+	var ca := nv.nearest_free(nv.to_cell(a.position), Vector2i(-1, -1), -1, 40)
+	var cb := nv.nearest_free(nv.to_cell(b.position), Vector2i(-1, -1), -1, 40)
+	water_land_route = ca.x >= 0 and cb.x >= 0 and nv.comp[ca.y * nv.cols + ca.x] == nv.comp[cb.y * nv.cols + cb.x]
+	var da := world.find_dock_spot(GameData.PLAYER, a.position)
+	var db := world.find_dock_spot(GameData.ENEMY, b.position)
+	if da != Vector2.INF and db != Vector2.INF:
+		var ns: Pathfinder = world.nav_sea
+		var sa := ns.nearest_free(ns.to_cell(world.nearest_water(da, true)), Vector2i(-1, -1), -1, 40)
+		var sb := ns.nearest_free(ns.to_cell(world.nearest_water(db, true)), Vector2i(-1, -1), -1, 40)
+		water_sea_route = sa.x >= 0 and sb.x >= 0 and ns.comp[sa.y * ns.cols + sa.x] == ns.comp[sb.y * ns.cols + sb.x]
+	print("AUTOTEST agua: celdas de agua=%d, ruta por tierra entre Centros Urbanos=%s, ruta por agua entre puertos=%s (puertos %s y %s)" % [
+		world.water_cells, str(water_land_route), str(water_sea_route), str(da), str(db)])
+
+
+func _nv_spawn(t: int, k: String, p: Vector2) -> Unit:
+	var u := world.spawn_unit(t, k, p)
+	u.ai_ignore = true
+	nv_units.append(u)
+	return u
+
+
+func _nv_remove(u) -> void:
+	if u != null and is_instance_valid(u) and not u.dead:
+		u.dead = true
+		world.units.erase(u)
+		world.pop_count[u.team] -= 1
+		u.queue_free()
+	nv_units.erase(u)
+
+
+## Prueba naval lejos de las bases (en el río): Puerto del jugador en find_dock_spot, sigilo del submarino
+## (no visible salvo con un barco cerca), pesca y entrega, combate galera contra galera y órdenes de mover al otro medio.
+func _naval_test_setup() -> void:
+	nv_phase = 4   # si algo falla antes de empezar, se informa como no hecha
+	var spot := world.find_dock_spot(GameData.PLAYER, world.river_center(0.25))
+	if spot == Vector2.INF:
+		print("AUTOTEST naval: sin sitio para el puerto de prueba")
+		return
+	nv_p = spot
+	var wd := world.nearest_water(spot, true)
+	nv_dir = (wd - spot).normalized() if wd.distance_to(spot) > 1.0 else Vector2.RIGHT
+	nv_port = world.spawn_building(GameData.PLAYER, "puerto", spot, true)
+	# 1) Sigilo: un submarino enemigo a 215-250 px del puerto (a la vista, pero a más de 160 px del borde) no se ve...
+	var sp := Vector2.INF
+	for ang in [0.0, 0.5, -0.5, 1.0, -1.0]:
+		for d in [215.0, 225.0, 235.0, 245.0]:
+			var c: Vector2 = spot + nv_dir.rotated(ang) * d
+			if world.is_deep(c) and sp == Vector2.INF:
+				sp = c
+	if sp == Vector2.INF:
+		print("AUTOTEST naval: sin agua profunda para el submarino de prueba")
+		return
+	var sub := _nv_spawn(GameData.ENEMY, "submarino", sp)
+	world.fog.update_now()
+	var hidden: bool = not sub.visible and not world.is_detected(sub, GameData.PLAYER)
+	# ... y con un barco del jugador a menos de 160 px, sí.
+	var spot_b := world.nearest_water(sp + (sp - spot).normalized().rotated(1.57) * 90.0, true)
+	var piragua := _nv_spawn(GameData.PLAYER, "piragua", spot_b)
+	var seen_near: bool = world.is_detected(sub, GameData.PLAYER)
+	world.fog.update_now()
+	var seen: bool = sub.visible and seen_near
+	nv_res["sigilo"] = hidden and seen
+	nv_res["sigilo_detalle"] = "oculto=%s visto_con_barco=%s dist_barco=%.0f" % [str(hidden), str(seen), piragua.position.distance_to(sub.position)]
+	_nv_remove(piragua)
+	_nv_remove(sub)
+	world.fog.update_now()
+	# 2) Pesca: un pesquero y un banco de peces cerca del puerto
+	var fp: Vector2 = spot + nv_dir * (wd.distance_to(spot) + 90.0)
+	if not world.is_deep(fp):
+		fp = wd
+	nv_fish = world.spawn_resource("food", fp, 200.0, false, -1, true)
+	nv_fisher = _nv_spawn(GameData.PLAYER, "pesquero", world.nearest_water(spot))
+	nv_fisher.order_gather(nv_fish)
+	nv_phase = 0
+	nv_t = 0.0
+	print("AUTOTEST naval: puerto en %s, banco de peces en %s" % [str(spot), str(fp)])
+
+
+func _naval_test_tick(delta: float) -> void:
+	nv_t += delta
+	match nv_phase:
+		0:
+			if nv_fisher.delivered >= 10.0 or nv_t > 120.0:
+				nv_res["pesca"] = nv_fisher.delivered >= 10.0
+				nv_res["pesca_detalle"] = "entregado=%.0f en %.0fs" % [nv_fisher.delivered, nv_t]
+				_nv_remove(nv_fisher)
+				if is_instance_valid(nv_fish) and not nv_fish.dead:
+					nv_fish.take(1.0e9)
+				# Combate: galera del jugador contra galera enemiga en agua profunda, a unos 190 px
+				var g1 := Vector2.INF
+				var g2 := Vector2.INF
+				for d in [150.0, 170.0, 190.0, 210.0, 230.0]:
+					var c: Vector2 = nv_p + nv_dir * d
+					if g1 == Vector2.INF and world.is_deep(c):
+						g1 = c
+				for k in 16:
+					var c2: Vector2 = g1 + Vector2.from_angle(float(k) * TAU / 16.0) * 190.0
+					if g1 != Vector2.INF and g2 == Vector2.INF and world.is_deep(c2) and c2.distance_to(nv_p) > 120.0:
+						g2 = c2
+				if g2 == Vector2.INF:
+					nv_res["combate"] = false
+					nv_res["combate_detalle"] = "sin agua para el combate"
+					nv_phase = 2
+					nv_t = 0.0
+					_naval_start_orders()
+					return
+				nv_galley_p = _nv_spawn(GameData.PLAYER, "galera", g1)
+				nv_galley_e = _nv_spawn(GameData.ENEMY, "galera", g2)
+				nv_phase = 1
+				nv_t = 0.0
+		1:
+			var pd := not Entity.alive(nv_galley_p)
+			var ed := not Entity.alive(nv_galley_e)
+			if pd or ed or nv_t > 200.0:
+				nv_res["combate"] = pd or ed
+				nv_res["combate_detalle"] = "jugador hundida=%s enemiga hundida=%s en %.0fs" % [str(pd), str(ed), nv_t]
+				_nv_remove(nv_galley_p)
+				_nv_remove(nv_galley_e)
+				nv_phase = 2
+				nv_t = 0.0
+				_naval_start_orders()
+		2:
+			var ship_done: bool = nv_ship.state == Unit.State.IDLE
+			var walk_done: bool = nv_walker.state == Unit.State.IDLE
+			if (ship_done and walk_done and nv_t > 3.0) or nv_t > 60.0:
+				var ship_ok: bool = ship_done and world.water_at(nv_ship.position) > 0
+				var walk_ok: bool = walk_done and world.water_at(nv_walker.position) != 2
+				nv_res["orden_barco_a_tierra"] = ship_ok
+				nv_res["orden_tierra_a_agua"] = walk_ok
+				nv_res["ordenes_detalle"] = "barco %s agua=%d estado=%d; terrestre %s agua=%d estado=%d (%.0fs)" % [
+					str(nv_ship.position), world.water_at(nv_ship.position), nv_ship.state,
+					str(nv_walker.position), world.water_at(nv_walker.position), nv_walker.state, nv_t]
+				nv_phase = 3
+		3:
+			_naval_test_report()
+
+
+## Un barco recibe la orden de ir a tierra firme y una unidad de tierra la de ir al agua profunda.
+func _naval_start_orders() -> void:
+	nv_ship = _nv_spawn(GameData.PLAYER, "piragua", world.nearest_water(nv_p))
+	var inland: Vector2 = nv_p - nv_dir * 300.0
+	if not world.is_land(inland):
+		inland = world.nearest_land(inland)
+	nv_ship.order_move(inland)
+	nv_walker = _nv_spawn(GameData.PLAYER, "garrotero", world.nearest_land(nv_p - nv_dir * 60.0))
+	var deep := world.nearest_water(nv_p + nv_dir * 200.0, true)
+	nv_walker.order_move(deep)
+
+
+func _naval_test_report() -> void:
+	for u in nv_units.duplicate():
+		_nv_remove(u)
+	if is_instance_valid(nv_port) and not nv_port.dead:
+		nv_port.dead = true
+		world.buildings.erase(nv_port)
+		world.nav.remove_building(nv_port.position, nv_port.radius)
+		world.nav_big.remove_building(nv_port.position, nv_port.radius)
+		nv_port.queue_free()
+	nv_phase = 4
+	print("AUTOTEST naval: sigilo %s (%s)" % ["OK" if nv_res.get("sigilo", false) else "FALLO", str(nv_res.get("sigilo_detalle", ""))])
+	print("AUTOTEST naval: pesca %s (%s)" % ["OK" if nv_res.get("pesca", false) else "FALLO", str(nv_res.get("pesca_detalle", ""))])
+	print("AUTOTEST naval: combate %s (%s)" % ["OK" if nv_res.get("combate", false) else "FALLO", str(nv_res.get("combate_detalle", ""))])
+	print("AUTOTEST naval: ordenes %s (%s)" % ["OK" if nv_res.get("orden_barco_a_tierra", false) and nv_res.get("orden_tierra_a_agua", false) else "FALLO", str(nv_res.get("ordenes_detalle", ""))])
+
+
+## Motivos de fallo del autotest del agua (vacío = todo bien).
+func _water_failures() -> Array:
+	var out: Array = []
+	if water_viol > 0:
+		out.append("%d violaciones de medio (unidad de tierra en agua profunda o barco en tierra)" % water_viol)
+	if not water_land_route:
+		out.append("no hay ruta por tierra entre los Centros Urbanos")
+	if not water_sea_route:
+		out.append("no hay ruta por agua entre los puertos")
+	if nv_res.is_empty():
+		out.append("la prueba naval no se completó")
+	else:
+		for k in ["sigilo", "pesca", "combate", "orden_barco_a_tierra", "orden_tierra_a_agua"]:
+			if not nv_res.get(k, false):
+				out.append("prueba naval '%s'" % k)
+	return out
+
+
 func _print_status() -> void:
 	for t in 2:
 		print("AUTOTEST t=%ds equipo=%d epoca=%d pob=%d/%d edificios=%d comida=%d madera=%d oro=%d piedra=%d" % [
@@ -491,8 +722,17 @@ func _finish_autotest(reason: String) -> void:
 				viol += 1
 	print("AUTOTEST arboles: unidades solapando troncos=%d de %d unidades" % [viol, world.units.size()])
 	var max_epoch := maxi(world.epoch(0), world.epoch(1))
-	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
+	print("AUTOTEST agua: violaciones=%d celdas_agua=%d ruta_tierra_centros=%s ruta_agua_puertos=%s" % [
+		water_viol, world.water_cells, str(water_land_route), str(water_sea_route)])
+	if nv_phase >= 0 and nv_phase < 4:
+		print("AUTOTEST naval: prueba incompleta (fase %d)" % nv_phase)
+	var fails := _water_failures()
 	Engine.time_scale = 1.0
+	if not fails.is_empty():
+		print("AUTOTEST FALLO: %s" % "; ".join(PackedStringArray(fails)))
+		_quit(1)
+		return
+	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
 	_quit()
 
 

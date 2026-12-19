@@ -15,6 +15,11 @@ const MAP_SIZE := Vector2(3200, 3200)
 const CELL := 64.0
 ## Radio del tronco de un árbol para el movimiento (px): las unidades se cuelan entre árboles pero no los atraviesan.
 const TRUNK_R := 9.0
+## Máscara de agua: celdas de 32 px, 100 x 100 (ver «Agua y guerra naval» en docs/ARQUITECTURA.md).
+const WATER_CELL := 32.0
+const WATER_N := 100
+## Distancia a la que un barco, torre o puerto detecta un submarino enemigo (px).
+const DETECT_R := 160.0
 
 var units: Array = []
 var buildings: Array = []
@@ -37,6 +42,15 @@ var tree_grid := {}
 var nav: Pathfinder
 ## Misma rejilla con más margen, para unidades grandes (asedio, caballería).
 var nav_big: Pathfinder
+## Rejilla de los barcos: solo es libre el agua (profunda y vado). Ignora árboles y edificios.
+var nav_sea: Pathfinder
+## Máscara de agua: 0 tierra, 1 vado, 2 agua profunda (índice cy * WATER_N + cx).
+var water := PackedByteArray()
+var water_cells := 0
+## Distancia (px) de cada celda al agua más cercana, y celdas con agua profunda / tierra en el entorno inmediato.
+var shore_d := PackedFloat32Array()
+var deep_near := PackedByteArray()
+var land_near := PackedByteArray()
 var notified := {}
 ## Campaña: la partida la gestiona el gestor de campaña (la destrucción del CU enemigo no termina sola).
 var campaign_mode := false
@@ -82,9 +96,12 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 	nav.setup(MAP_SIZE, 13.0)
 	nav_big = Pathfinder.new()
 	nav_big.setup(MAP_SIZE, 19.0)
+	nav_sea = Pathfinder.new()
+	nav_sea.setup(MAP_SIZE, 16.0)
 	_generate_map()
 	nav.label_now()
 	nav_big.label_now()
+	nav_sea.label_now()
 	_recompute_caps()
 	fog = Fog.new()
 	fog.name = "Fog"
@@ -100,6 +117,7 @@ func _process(delta: float) -> void:
 	_rebuild_grid()
 	nav.process(delta)
 	nav_big.process(delta)
+	nav_sea.process(delta)
 	for t in 2:
 		var td: Dictionary = teams[t]
 		if td["advancing"]:
@@ -122,9 +140,17 @@ func _process(delta: float) -> void:
 # ---------------------------------------------------------------- Generación del mapa
 
 func _generate_map() -> void:
+	_generate_water()
+	nav.set_terrain(self, 1)
+	nav_big.set_terrain(self, 1)
+	nav_sea.set_terrain(self, 2)
 	var bases := [Vector2(520, MAP_SIZE.y - 520), Vector2(MAP_SIZE.x - 520, 520)]
 	for t in 2:
 		_spawn_base(t, bases[t])
+	# Oro y piedra en la isla central (antes que los bosques; a la misma distancia de las dos bases)
+	var center := MAP_SIZE * 0.5
+	_cluster("gold", center + Vector2(-55, -55), 4, 26.0, 500.0)
+	_cluster("stone", center + Vector2(55, 55), 4, 26.0, 450.0)
 	# Bosques repartidos por el mapa
 	var placed := 0
 	var tries := 0
@@ -135,20 +161,347 @@ func _generate_map() -> void:
 			continue
 		_forest(c, randi_range(10, 24), randf_range(70.0, 150.0))
 		placed += 1
-	# Oro y piedra en el centro y en zonas intermedias (simétricos)
-	var center := MAP_SIZE * 0.5
-	_cluster("gold", center + Vector2(-90, -90), 4, 30.0, 500.0)
-	_cluster("stone", center + Vector2(90, 90), 4, 30.0, 450.0)
+	# Zonas intermedias (simétricas)
 	for k in 3:
-		var p := Vector2(randf_range(700, 1300), randf_range(1500, 2500))
+		var p := _land_pick(Rect2(700, 1500, 600, 1000), 70.0)
 		var mirrored := MAP_SIZE - p
 		var rt := "gold" if k % 2 == 0 else "stone"
 		_cluster(rt, p, 3, 26.0, 400.0)
 		_cluster(rt, mirrored, 3, 26.0, 400.0)
 	for k in 4:
-		var p3 := Vector2(randf_range(400, 1500), randf_range(1600, 2800))
+		var p3 := _land_pick(Rect2(400, 1600, 1100, 1200), 70.0)
 		_cluster("food", p3, 5, 45.0, 150.0)
 		_cluster("food", MAP_SIZE - p3, 5, 45.0, 150.0)
+	_spawn_fish()
+
+
+## Punto aleatorio del rectángulo con tierra firme alrededor (el simétrico también, por la simetría de la máscara).
+func _land_pick(rect: Rect2, clear: float) -> Vector2:
+	var p := rect.position
+	for i in 40:
+		p = Vector2(randf_range(rect.position.x, rect.end.x), randf_range(rect.position.y, rect.end.y))
+		if _land_clear(p, clear):
+			return p
+	return p
+
+
+## true si el punto y cuatro puntos a distancia r son tierra.
+func _land_clear(p: Vector2, r: float) -> bool:
+	return water_at(p) == 0 and water_at(p + Vector2(r, 0)) == 0 and water_at(p - Vector2(r, 0)) == 0 \
+		and water_at(p + Vector2(0, r)) == 0 and water_at(p - Vector2(0, r)) == 0
+
+
+## Bancos de peces (300 de comida) en agua profunda: 10, simétricos, en cada bahía y en el río.
+func _spawn_fish() -> void:
+	var base_a := Vector2(520, MAP_SIZE.y - 520)
+	var dir_a := (MAP_SIZE * 0.5 - base_a).normalized()
+	var spots: Array = []
+	for d in [560.0, 760.0, 980.0]:
+		spots.append(base_a + dir_a * d)
+	for t in [0.2, 0.4]:
+		spots.append(river_center(t))
+	for p in spots:
+		var q: Vector2 = MAP_SIZE - p
+		if is_deep(p) and is_deep(q):
+			spawn_resource("food", p, 300.0, false, -1, true)
+			spawn_resource("food", q, 300.0, false, -1, true)
+
+
+# ---------------------------------------------------------------- Agua
+
+## Desplazamiento (px) del eje del río respecto a la diagonal, en función de s = t - 0,5 (impar en s: simetría central).
+func _river_off(s: float) -> float:
+	return 105.0 * sin(s * TAU * 1.5) + 45.0 * sin(s * TAU * 3.0)
+
+
+## Semianchura del río (px), par en s. Se ensancha en el centro, alrededor de la isla.
+func _river_half(s: float) -> float:
+	return 150.0 + 25.0 * cos(s * TAU * 2.0) + 140.0 * smoothstep(0.08, 0.0, absf(s))
+
+
+## Punto del eje del río; t = 0 es la esquina noroeste y t = 1 la sudeste.
+func river_center(t: float) -> Vector2:
+	var v := _river_off(t - 0.5)
+	return Vector2(MAP_SIZE.x * t + v * 0.70710678, MAP_SIZE.y * t - v * 0.70710678)
+
+
+## Genera la máscara de agua: el río Aldar en diagonal con meandros, una isla central rodeada de vado,
+## dos vados que cruzan el río y una bahía por base. Simétrica respecto al centro del mapa.
+func _generate_water() -> void:
+	var n := WATER_N
+	water.resize(n * n)
+	water.fill(0)
+	var center := MAP_SIZE * 0.5
+	var base_a := Vector2(520, MAP_SIZE.y - 520)
+	var tip_a := base_a + (center - base_a).normalized() * 540.0
+	var tip_b := MAP_SIZE - tip_a
+	var inv_sum := 1.0 / (MAP_SIZE.x + MAP_SIZE.y)
+	for cy in n:
+		for cx in n:
+			var p := Vector2((float(cx) + 0.5) * WATER_CELL, (float(cy) + 0.5) * WATER_CELL)
+			var s := (p.x + p.y) * inv_sum - 0.5
+			var v := (p.x - p.y) * 0.70710678
+			var dd := absf(v - _river_off(s))
+			var half := _river_half(s)
+			var w := 0
+			if dd < half:
+				w = 2 if dd < half - 45.0 else 1
+				# Vados: el agua profunda se hace somera a un tercio y a dos tercios del recorrido
+				# y alrededor de la isla central (todo el ensanchamiento es vado).
+				if w == 2 and (absf(s + 1.0 / 6.0) < 0.035 or absf(s - 1.0 / 6.0) < 0.035 or absf(s) < 0.05):
+					w = 1
+			else:
+				# Bahías: desde el río hacia cada base (dentro del río manda el río)
+				for tip in [tip_a, tip_b]:
+					var q := Geometry2D.get_closest_point_to_segment(p, center, tip)
+					var bd := p.distance_to(q)
+					if bd < 105.0:
+						w = maxi(w, 2 if bd < 70.0 else 1)
+			# Isla central rodeada de vado
+			var dc := p.distance_to(center)
+			if dc < 130.0:
+				w = 0
+			elif dc < 175.0 and w == 2:
+				w = 1
+			water[cy * n + cx] = w
+	_build_water_derived()
+	Coords.set_water(water, WATER_CELL, n)
+
+
+func _build_water_derived() -> void:
+	var n := WATER_N
+	water_cells = 0
+	deep_near.resize(n * n)
+	land_near.resize(n * n)
+	shore_d.resize(n * n)
+	for cy in n:
+		for cx in n:
+			var i := cy * n + cx
+			if water[i] > 0:
+				water_cells += 1
+			var dn := 0
+			var ln := 0
+			for dy in range(maxi(0, cy - 1), mini(n - 1, cy + 1) + 1):
+				for dx in range(maxi(0, cx - 1), mini(n - 1, cx + 1) + 1):
+					var v := water[dy * n + dx]
+					if v == 2:
+						dn = 1
+					elif v == 0:
+						ln = 1
+			deep_near[i] = dn
+			land_near[i] = ln
+			shore_d[i] = 0.0 if water[i] > 0 else 1.0e6
+	# Transformada de distancia (chaflán): px hasta el centro de la celda de agua más cercana
+	var c2 := WATER_CELL * 1.41421
+	for cy in n:
+		for cx in n:
+			var i := cy * n + cx
+			var best := shore_d[i]
+			if cx > 0:
+				best = minf(best, shore_d[i - 1] + WATER_CELL)
+			if cy > 0:
+				best = minf(best, shore_d[i - n] + WATER_CELL)
+				if cx > 0:
+					best = minf(best, shore_d[i - n - 1] + c2)
+				if cx < n - 1:
+					best = minf(best, shore_d[i - n + 1] + c2)
+			shore_d[i] = best
+	for cy in range(n - 1, -1, -1):
+		for cx in range(n - 1, -1, -1):
+			var i := cy * n + cx
+			var best := shore_d[i]
+			if cx < n - 1:
+				best = minf(best, shore_d[i + 1] + WATER_CELL)
+			if cy < n - 1:
+				best = minf(best, shore_d[i + n] + WATER_CELL)
+				if cx < n - 1:
+					best = minf(best, shore_d[i + n + 1] + c2)
+				if cx > 0:
+					best = minf(best, shore_d[i + n - 1] + c2)
+			shore_d[i] = best
+
+
+func has_water() -> bool:
+	return water_cells > 0
+
+
+## 0 tierra, 1 vado (agua somera) o 2 agua profunda en un punto. O(1).
+func water_at(p: Vector2) -> int:
+	if water.is_empty():
+		return 0
+	var cx := clampi(int(p.x / WATER_CELL), 0, WATER_N - 1)
+	var cy := clampi(int(p.y / WATER_CELL), 0, WATER_N - 1)
+	return water[cy * WATER_N + cx]
+
+
+func is_land(p: Vector2) -> bool:
+	return water_at(p) == 0
+
+
+func is_deep(p: Vector2) -> bool:
+	return water_at(p) == 2
+
+
+## Distancia aproximada (px) de un punto de tierra al agua más cercana (0 en el agua). O(1).
+func land_to_water(p: Vector2) -> float:
+	if shore_d.is_empty():
+		return 1.0e6
+	var cx := clampi(int(p.x / WATER_CELL), 0, WATER_N - 1)
+	var cy := clampi(int(p.y / WATER_CELL), 0, WATER_N - 1)
+	return maxf(0.0, shore_d[cy * WATER_N + cx] - WATER_CELL * 0.5)
+
+
+## Centro de la celda de tierra más cercana (p si ya es tierra).
+func nearest_land(p: Vector2) -> Vector2:
+	return _nearest_cell(p, 0)
+
+
+## Centro de la celda de agua más cercana (p si ya es agua). deep: solo agua profunda.
+func nearest_water(p: Vector2, deep: bool = false) -> Vector2:
+	return _nearest_cell(p, 2 if deep else 1)
+
+
+## want: 0 tierra, 1 cualquier agua, 2 agua profunda.
+func _nearest_cell(p: Vector2, want: int) -> Vector2:
+	if water.is_empty():
+		return p
+	var n := WATER_N
+	var cx := clampi(int(p.x / WATER_CELL), 0, n - 1)
+	var cy := clampi(int(p.y / WATER_CELL), 0, n - 1)
+	if _cell_is(water[cy * n + cx], want):
+		return p
+	var best := p
+	var bd := INF
+	var found_ring := -1
+	for ring in range(1, n):
+		if found_ring >= 0 and ring > found_ring + 1:
+			break
+		for dy in range(-ring, ring + 1):
+			var edge := absi(dy) == ring
+			var step := 1 if edge else 2 * ring
+			var dx := -ring
+			while dx <= ring:
+				var x := cx + dx
+				var y := cy + dy
+				if x >= 0 and y >= 0 and x < n and y < n and _cell_is(water[y * n + x], want):
+					var c := Vector2((float(x) + 0.5) * WATER_CELL, (float(y) + 0.5) * WATER_CELL)
+					var d := c.distance_squared_to(p)
+					if d < bd:
+						bd = d
+						best = c
+						if found_ring < 0:
+							found_ring = ring
+				dx += step
+	return best
+
+
+func _cell_is(v: int, want: int) -> bool:
+	if want == 0:
+		return v == 0
+	if want == 1:
+		return v > 0
+	return v == 2
+
+
+## Alguna celda de agua del círculo (p, r).
+func _water_in_circle(p: Vector2, r: float) -> bool:
+	var x0 := clampi(int((p.x - r) / WATER_CELL), 0, WATER_N - 1)
+	var x1 := clampi(int((p.x + r) / WATER_CELL), 0, WATER_N - 1)
+	var y0 := clampi(int((p.y - r) / WATER_CELL), 0, WATER_N - 1)
+	var y1 := clampi(int((p.y + r) / WATER_CELL), 0, WATER_N - 1)
+	var half := WATER_CELL * 0.5
+	for cy in range(y0, y1 + 1):
+		for cx in range(x0, x1 + 1):
+			if water[cy * WATER_N + cx] == 0:
+				continue
+			var dx := maxf(absf((float(cx) + 0.5) * WATER_CELL - p.x) - half, 0.0)
+			var dy := maxf(absf((float(cy) + 0.5) * WATER_CELL - p.y) - half, 0.0)
+			if dx * dx + dy * dy < r * r:
+				return true
+	return false
+
+
+## Hay una celda de agua profunda con el centro a menos de rad (+ media celda) de p.
+func _deep_within(p: Vector2, rad: float) -> bool:
+	var lim := rad + WATER_CELL * 0.5
+	var x0 := clampi(int((p.x - lim) / WATER_CELL), 0, WATER_N - 1)
+	var x1 := clampi(int((p.x + lim) / WATER_CELL), 0, WATER_N - 1)
+	var y0 := clampi(int((p.y - lim) / WATER_CELL), 0, WATER_N - 1)
+	var y1 := clampi(int((p.y + lim) / WATER_CELL), 0, WATER_N - 1)
+	for cy in range(y0, y1 + 1):
+		for cx in range(x0, x1 + 1):
+			if water[cy * WATER_N + cx] != 2:
+				continue
+			var c := Vector2((float(cx) + 0.5) * WATER_CELL, (float(cy) + 0.5) * WATER_CELL)
+			if c.distance_to(p) <= lim:
+				return true
+	return false
+
+
+## Punto de la orilla más cercano a near donde se puede construir un Puerto (Vector2.INF si no hay).
+## No mira la niebla: check_place lo exige al colocarlo de verdad (t se reserva para reglas por equipo).
+func find_dock_spot(_t: int, near: Vector2) -> Vector2:
+	if not has_water():
+		return Vector2.INF
+	for ring in 42:
+		var rr := float(ring) * 24.0
+		var steps := 1 if ring == 0 else maxi(8, int(TAU * rr / 24.0))
+		for a in steps:
+			var p := clamp_pos(near + Vector2.from_angle(float(a) * TAU / float(steps)) * rr)
+			if water_at(p) != 0 or not _deep_within(p, float(GameData.BUILDINGS["puerto"]["radius"]) + 24.0):
+				continue
+			if can_place("puerto", p):
+				return p
+	return Vector2.INF
+
+
+## ¿Está el submarino u detectado por el equipo by_team? Solo lo ven los barcos, torres y puertos
+## completos de ese equipo a DETECT_R px o menos. El resto de unidades siempre se detectan.
+func is_detected(u, by_team: int) -> bool:
+	if u.kind != "submarino" or u.team == by_team:
+		return true
+	var up: Vector2 = u.position
+	var r2 := DETECT_R * DETECT_R
+	for o in units:
+		if o.team == by_team and o.is_ship and not o.dead and o.position.distance_squared_to(up) <= r2:
+			return true
+	for b in buildings:
+		if b.team == by_team and b.complete and not b.dead and (b.kind == "torre" or b.kind == "puerto") \
+				and b.position.distance_to(up) - b.radius <= DETECT_R:
+			return true
+	return false
+
+
+## Reglas de medio y sigilo (no mira distancias): ¿puede att (Unit o Building) atacar a e?
+## - Las unidades cuerpo a cuerpo de tierra no atacan barcos; las de distancia, torres y Centros sí (si llegan).
+## - El submarino solo ataca barcos y solo lo atacan barcos (y si está detectado).
+## - Los religiosos no convierten barcos. Los pesqueros no atacan.
+func can_attack(att, e) -> bool:
+	var ship_att: bool = att is Unit and att.is_ship
+	var ship_e: bool = e is Unit and e.is_ship
+	if att is Unit:
+		if att.cls == "fishing":
+			return false
+		if att.kind == "submarino" and not ship_e:
+			return false
+		if ship_e and att.is_religious():
+			return false
+	if ship_e:
+		if e.kind == "submarino":
+			return ship_att and is_detected(e, att.team)
+		if not ship_att and att is Unit and att.attack_range <= 40.0:
+			return false
+	return true
+
+
+# El mapa generado (o el de la campaña) puede pedir una posición en el otro medio: la unidad nace en el suyo.
+func _own_medium_pos(u: Unit, p: Vector2) -> Vector2:
+	if not has_water():
+		return p
+	var w := water_at(p)
+	if u.is_ship:
+		return nearest_water(p) if w == 0 else p
+	return nearest_land(p) if w == 2 else p
 
 
 func _spawn_base(t: int, base: Vector2) -> void:
@@ -191,6 +544,8 @@ func _forest(center: Vector2, n: int, spread: float) -> void:
 func _free_spot(p: Vector2, r: float) -> bool:
 	if p.x < 40 or p.y < 40 or p.x > MAP_SIZE.x - 40 or p.y > MAP_SIZE.y - 40:
 		return false
+	if not _land_clear(p, 14.0):
+		return false
 	for res in resources:
 		var rp: Vector2 = res.position
 		if p.distance_to(rp) < r:
@@ -208,7 +563,7 @@ func _free_spot(p: Vector2, r: float) -> bool:
 func spawn_unit(t: int, k: String, p: Vector2) -> Unit:
 	var u := Unit.new()
 	u.setup(self, t, k)
-	u.position = clamp_pos(p)
+	u.position = _own_medium_pos(u, clamp_pos(p))
 	if fog != null and t != GameData.PLAYER:
 		u.visible = fog.is_visible_at(u.position)
 	objects.add_child(u)
@@ -233,9 +588,12 @@ func spawn_building(t: int, k: String, p: Vector2, built: bool) -> Building:
 	return b
 
 
-func spawn_resource(type: String, p: Vector2, amount: float, farm: bool = false, owner_team: int = -1) -> ResourceNode:
+func spawn_resource(type: String, p: Vector2, amount: float, farm: bool = false, owner_team: int = -1, fish: bool = false) -> ResourceNode:
 	var r := ResourceNode.new()
 	r.setup(self, type, amount, farm, owner_team)
+	if fish:
+		r.is_fish = true
+		r.radius = 14.0
 	r.position = p
 	objects.add_child(r)
 	resources.append(r)
@@ -504,6 +862,12 @@ func can_place(k: String, p: Vector2) -> bool:
 	var r := float(GameData.BUILDINGS[k]["radius"])
 	if p.x < r + 20 or p.y < r + 20 or p.x > MAP_SIZE.x - r - 20 or p.y > MAP_SIZE.y - r - 20:
 		return false
+	if k == "puerto":
+		# El Puerto: centro en tierra y agua profunda a menos de radio + 24 px.
+		if water_at(p) != 0 or not _deep_within(p, r + 24.0):
+			return false
+	elif _water_in_circle(p, r):
+		return false
 	for b in buildings:
 		var bp: Vector2 = b.position
 		var br: float = b.radius
@@ -625,8 +989,14 @@ func push_out_of_trees(p: Vector2, urad: float, skip_pos: Vector2 = Vector2.ZERO
 
 ## Saca un punto de destino fuera de troncos y edificios (una unidad de radio urad podría quedarse
 ## para siempre empujada contra ellos sin llegar). Los edificios solo se tocan si el punto cae dentro.
-func reachable_point(p: Vector2, urad: float) -> Vector2:
+## ship: el destino se lleva al agua más cercana (y no hay troncos ni edificios que esquivar);
+## si no, el agua profunda se sustituye por la tierra más cercana.
+func reachable_point(p: Vector2, urad: float, ship: bool = false) -> Vector2:
 	p = clamp_pos(p)
+	if ship:
+		return clamp_pos(nearest_water(p) if water_at(p) == 0 else p)
+	if water_at(p) == 2:
+		p = nearest_land(p)
 	for it in 3:
 		p = push_out_of_trees(p, urad + 1.0)
 		for b in buildings:
@@ -662,11 +1032,12 @@ func tree_in_contact(p: Vector2, urad: float, dir: Vector2) -> Vector2:
 	return best
 
 
-func find_resource(type: String, near: Vector2, max_d: float, t: int = -1):
+## fish: solo bancos de peces (pesqueros); si no, nunca se devuelven peces.
+func find_resource(type: String, near: Vector2, max_d: float, t: int = -1, fish: bool = false):
 	var best = null
 	var bd := max_d * max_d
 	for r in resources:
-		if r.dead or r.res_type != type:
+		if r.dead or r.res_type != type or r.is_fish != fish:
 			continue
 		if r.is_farm and r.team != t:
 			continue
@@ -678,11 +1049,16 @@ func find_resource(type: String, near: Vector2, max_d: float, t: int = -1):
 	return best
 
 
-func nearest_dropoff(t: int, p: Vector2):
+## Punto de entrega más cercano. Los pesqueros (fishing) solo entregan en el Puerto; el Puerto solo
+## recibe comida de los aldeanos (res = "food").
+func nearest_dropoff(t: int, p: Vector2, res: String = "", fishing: bool = false):
 	var best = null
 	var bd := INF
 	for b in buildings:
 		if b.team != t or not b.is_dropoff():
+			continue
+		var port: bool = b.kind == "puerto"
+		if fishing != port and (fishing or res != "food"):
 			continue
 		var bp: Vector2 = b.position
 		var d := p.distance_squared_to(bp)
@@ -707,18 +1083,43 @@ func find_construction(t: int, p: Vector2, max_d: float):
 
 
 ## Enemigo más cercano dentro del radio: primero unidades, luego edificios.
-func find_enemy_near(t: int, p: Vector2, r: float, units_only: bool = false):
+## who (Unit o Building): quien busca. Aplica las reglas de medio y sigilo (can_attack), no elige barcos
+## que no alcanzaría sin perseguirlos ni objetivos de tierra que no alcanzaría desde el agua, y no repite
+## el objetivo que acaba de abandonar. Sin who nunca se devuelven barcos (código de tierra, como la IA).
+func find_enemy_near(t: int, p: Vector2, r: float, units_only: bool = false, who = null):
 	var best = null
 	var bd := INF
+	var chk := who != null
+	var skip_bad = null
+	var ship_who := false
+	var rng := 0.0
+	if chk:
+		if who is Unit:
+			ship_who = who.is_ship
+			if who.bad_until > elapsed:
+				skip_bad = who.bad_target
+		rng = float(who.attack_range)
 	for u in units:
 		if u.team == t or u.dead:
 			continue
 		var up: Vector2 = u.position
 		var ur: float = u.radius
 		var d := p.distance_to(up) - ur
-		if d <= r and d < bd:
-			bd = d
-			best = u
+		if d > r or d >= bd:
+			continue
+		if chk:
+			if u == skip_bad or not can_attack(who, u):
+				continue
+			if u.is_ship:
+				# Tierra, torres y Centro Urbano no persiguen barcos: solo los que están al alcance.
+				if not ship_who and who is Unit and d > rng + 2.0:
+					continue
+			elif ship_who and water_at(up) == 0 and land_to_water(up) - ur > rng:
+				continue
+		elif u.is_ship:
+			continue
+		bd = d
+		best = u
 	if best != null or units_only:
 		return best
 	for b in buildings:
@@ -727,9 +1128,15 @@ func find_enemy_near(t: int, p: Vector2, r: float, units_only: bool = false):
 		var bp: Vector2 = b.position
 		var br: float = b.radius
 		var d2 := p.distance_to(bp) - br
-		if d2 <= r and d2 < bd:
-			bd = d2
-			best = b
+		if d2 > r or d2 >= bd:
+			continue
+		if chk:
+			if b == skip_bad or not can_attack(who, b):
+				continue
+			if ship_who and land_to_water(bp) - br > rng:
+				continue
+		bd = d2
+		best = b
 	return best
 
 

@@ -3,7 +3,7 @@
 Campaña de 8 capítulos, uno por época. La narra **Ilen, la Cronista**, que al principio parece una historiadora más. Solo se delata por cómo percibe el mundo: habla del suelo, de la savia, del calor de las raíces y del peso de las hachas, nunca de tronos ni de espadas. En el final se descubre que es el propio Árbol Madre.
 
 ## Premisa
-Hace milenios, una gran crecida arrasó el valle de Aldar. Sobrevivieron dos hermanos, **Aren** y **Kael**, abrazados a las raíces de un árbol inmenso, el **Árbol Madre**. Al bajar las aguas discutieron: Aren quería quedarse junto al árbol y Kael quería conquistar las tierras altas. Se separaron jurando no volver a verse.
+Hace milenios, una gran crecida arrasó el valle de Aldar. Sobrevivieron dos hermanos, **Aren** y **Kael**, abrazados a las raíces de un árbol inmenso, el **Árbol Madre**. Al bajar las aguas, la crecida dejó un río, el **Aldar**, que parte el valle en dos orillas. Los hermanos discutieron: Aren quería quedarse junto al árbol y Kael quería conquistar las tierras altas. Kael cruzó el río y se separaron jurando no volver a verse. Desde entonces el río es frontera, despensa y campo de batalla: cada pueblo tiene su bahía, y las flotas crecen con las épocas (de la piragua al crucero de misiles).
 
 El jugador dirige al pueblo de Aren: los **Aldaros** (azul). El enemigo son los descendientes de Kael: los **Kharos** (rojo). Con los siglos, las aldeas olvidaron que eran la misma familia. Solo los líderes kharos guardaron el secreto. El Árbol Madre sigue en pie en la aldea del jugador y crece con cada época.
 
@@ -28,12 +28,12 @@ El jugador dirige al pueblo de Aren: los **Aldaros** (azul). El enemigo son los 
 | # | Época | Título | Objetivos (fase 0 en paralelo; «Fase n» indica lo que se activa después) | Enemigo |
 |---|---|---|---|---|
 | 1 | Piedra | **Las raíces** | Recoge 200 de comida · Construye 3 casas · Entrena 2 garroteros · Fase 1: expulsa a la partida de saqueo kharo (destruye su campamento, `campamento_kharo`) | Pasivo hasta el minuto 6; después, un ataque pequeño |
-| 2 | Bronce | **El primer muro** | Construye un Templo · Llega a 20 de población · Sobrevive a 3 oleadas | Oleadas cada 3 min (no construye economía grande) |
+| 2 | Bronce | **El primer muro** | Construye un Templo · Construye un Puerto · Llega a 20 de población · Sobrevive a 3 oleadas | Oleadas cada 3 min (no construye economía grande) |
 | 3 | Hierro | **La ruta del oro** | Reúne 600 de oro · Avanza a la Edad Media | Normal, ataca a tus aldeanos que recolectan oro |
 | 4 | Media | **El asedio de Aldar** | Resiste 12 minutos mientras los Kharos asedian tu ciudad (recordatorio: tu Centro Urbano no debe caer) | Fuerte, empieza con ejército y catapultas |
-| 5 | Pólvora | **Pólvora y ceniza** | Destruye las 4 torres kharas, que tienen +40 % de alcance (usa artillería) · Fase 2: destruye la ciudadela (CU) | Normal, defensivo |
-| 6 | Industrial | **Humo sobre el valle** | Construye una Fábrica · Ten 30 unidades militares vivas · Fase 2: destruye 3 fábricas kharas · Fase 3: resiste el contraataque (4 min) | Difícil |
-| 7 | Moderna | **El eco de Kael** | Encuentra el Santuario (centro del mapa) · Fase 2: captúralo con un religioso · Fase 3: destruye la ciudadela kharo | Difícil |
+| 5 | Pólvora | **Pólvora y ceniza** | Destruye las 4 torres kharas, que tienen +40 % de alcance (usa artillería o galeones desde el río) · Fase 2: destruye la ciudadela (CU) | Normal, defensivo |
+| 6 | Industrial | **Humo sobre el valle** | Construye una Fábrica · Ten 30 unidades militares vivas · Fase 2: destruye 3 fábricas kharas y hunde 4 barcos kharos · Fase 3: resiste el contraataque (4 min) | Difícil |
+| 7 | Moderna | **El eco de Kael** | Encuentra el Santuario (en la isla del centro del río; sus aguas las vigilan submarinos kharos) · Fase 2: captúralo con un religioso · Fase 3: destruye la ciudadela kharo | Difícil |
 | 8 | Atómica | **El último amanecer** | Construye **el Arca** (maravilla) · Fase 2: defiéndela durante la cuenta atrás de lanzamiento (8 min). Si pierdes el Arca o el Árbol, es derrota | Muy difícil, oleadas constantes |
 
 **Capítulo 7, Santuario:** es invulnerable y neutral. Un religioso propio a 160 px o menos lo captura en 20 s, con una barra de progreso visible. La captura avanza solo si no hay unidades enemigas a 220 px o menos; si las hay, se pausa y aparece el aviso «¡Despeja la zona!».

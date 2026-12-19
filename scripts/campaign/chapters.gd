@@ -56,9 +56,11 @@ const LIST: Array = [
 			{"text": "El bronce llegó al valle y con él, la envidia. Los Kharos aprendieron a forjar, y lo primero que forjaron fue una amenaza."},
 			{"text": "Cada tres minutos vendrán, como la marea. No busques vencerla: aprende a ser orilla."},
 			{"text": "Levanta un templo y reúne gente. Un pueblo que reza unido resiste mejor."},
+			{"text": "El río que nos separa también nos alimenta. Levanta un puerto en la orilla y echa las redes."},
 		],
 		"objectives": [
 			{"type": "build_count", "kind": "templo", "n": 1, "text": "Construye un Templo"},
+			{"type": "build_count", "kind": "puerto", "n": 1, "text": "Construye un Puerto"},
 			{"type": "pop", "n": 20, "text": "Llega a 20 de población"},
 			{"type": "survive", "seconds": 600, "text": "Sobrevive a 3 oleadas (10 min)"},
 		],
@@ -116,10 +118,10 @@ const LIST: Array = [
 			"aggression": 0.6, "target_gatherers": false, "tower_range_mult": 1.4},
 		"intro": [
 			{"text": "Llegó la pólvora y el mundo aprendió a gritar de lejos. Ya nadie mira a los ojos de quien mata."},
-			{"text": "Sus torres alcanzan más que tus armas. Usa artillería y rómpelas desde lejos; después irás a por la ciudadela."},
+			{"text": "Sus torres vigilan el río y alcanzan más que tus armas. Rómpelas desde lejos, con artillería o con galeones; después irás a por la ciudadela."},
 		],
 		"objectives": [
-			{"type": "destroy_kind", "kind": "torre", "n": 4, "phase": 0, "text": "Destruye las 4 torres kharas (usa artillería)"},
+			{"type": "destroy_kind", "kind": "torre", "n": 4, "phase": 0, "text": "Destruye las 4 torres kharas (usa artillería o galeones)"},
 			{"type": "destroy_tc", "phase": 1, "text": "Destruye la ciudadela kharo"},
 		],
 		"special": [
@@ -140,7 +142,7 @@ const LIST: Array = [
 			"aggression": 0.75, "target_gatherers": false, "counterattack_on_phase": 2},
 		"intro": [
 			{"text": "Las chimeneas crecieron más altas que los robles. El aire sabe a hierro y mis hojas amarillean. No es culpa solo de ellos."},
-			{"text": "Construye tu fábrica y arma a tu gente: treinta soldados vivos. Después iremos a por las fábricas kharas."},
+			{"text": "Construye tu fábrica y arma a tu gente: treinta soldados vivos. Después iremos a por las fábricas kharas y por su flota."},
 			{"text": "Cuando caigan, vendrán a por ti con todo. Resiste cuatro minutos."},
 		],
 		"objectives": [
@@ -165,11 +167,11 @@ const LIST: Array = [
 		"enemy": {"passive_until": 45.0, "wave_every": 120.0, "starting_army": [["soldado", 6], ["tanque", 2], ["bazuca", 4]],
 			"aggression": 0.8, "target_gatherers": false},
 		"intro": [
-			{"text": "En el centro del valle hay un templo que nadie recuerda haber construido. Los Kharos lo custodian con celo extraño."},
+			{"text": "En una isla, en mitad del río, hay un templo que nadie recuerda haber construido. Los Kharos lo custodian con celo extraño."},
 			{"text": "Explora hasta verlo. Después envía a un religioso: hay lugares que no se toman con armas, sino con respeto."},
 		],
 		"objectives": [
-			{"type": "discover", "kind": "santuario", "phase": 0, "text": "Encuentra el Santuario (centro del mapa)"},
+			{"type": "discover", "kind": "santuario", "phase": 0, "text": "Encuentra el Santuario (la isla del centro del río)"},
 			{"type": "capture", "kind": "santuario", "radius": 160, "seconds": 20, "clear_radius": 220, "phase": 1, "text": "Captura el Santuario con un religioso"},
 			{"type": "destroy_tc", "phase": 2, "text": "Destruye la ciudadela kharo"},
 		],

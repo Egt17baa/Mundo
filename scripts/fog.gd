@@ -95,7 +95,8 @@ func is_explored_at(p: Vector2) -> bool:
 func _apply_to_enemies() -> void:
 	for u in world.units:
 		if u.team != team:
-			u.visible = is_visible_at(u.position)
+			# Un submarino enemigo solo se ve si un barco, torre o puerto propio está a 160 px o menos.
+			u.visible = is_visible_at(u.position) and world.is_detected(u, team)
 	for b in world.buildings:
 		if b.team != team:
 			b.visible = is_explored_at(b.position)

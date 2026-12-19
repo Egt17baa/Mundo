@@ -59,6 +59,19 @@ var near_t := 0.0
 var near_ref := Vector2.ZERO
 ## La IA ignora esta unidad (pruebas dirigidas del autotest).
 var ai_ignore := false
+## Barco (cls "naval" o "fishing"): se mueve por el agua con world.nav_sea y nunca pisa tierra.
+var is_ship := false
+## Los barcos con papel de bombardeo (galeón, fragata, crucero) hacen daño de asedio contra todo.
+var bombard := false
+## Objetivo abandonado (inalcanzable) y hasta cuándo no se vuelve a elegir.
+var bad_target = null
+var bad_until := -1.0
+## Barcos: punto de agua más cercano al objetivo de tierra (se recalcula de vez en cuando).
+var sea_goal := Vector2.INF
+var sea_goal_ref = null
+var sea_goal_t := -10.0
+## Comida entregada en total (pesca; lo usa el autotest).
+var delivered := 0.0
 
 
 func setup(w, t: int, k: String) -> void:
@@ -77,6 +90,8 @@ func setup(w, t: int, k: String) -> void:
 	sight = float(def["sight"])
 	cls = String(def["cls"])
 	epoch_tier = int(def["epoch"])
+	is_ship = cls == "naval" or cls == "fishing"
+	bombard = bool(def.get("bombard", false))
 	heal_rate = float(def.get("heal", 0.0))
 	convert_time = float(def.get("convert", 0.0))
 	auto_convert = t != GameData.PLAYER
@@ -95,12 +110,28 @@ func is_religious() -> bool:
 	return cls == "religious"
 
 
+func is_fishing() -> bool:
+	return cls == "fishing"
+
+
+## ¿Puede esta unidad estar en p? Los barcos solo en agua; las de tierra, en todo menos agua profunda.
+func _can_stand(p: Vector2) -> bool:
+	var w: int = world.water_at(p)
+	return w > 0 if is_ship else w != 2
+
+
+## Saca a la unidad de un medio que no es el suyo (nacimiento, empujones, conversión).
+func _fix_position() -> void:
+	if not _can_stand(position):
+		position = world.nearest_water(position) if is_ship else world.nearest_land(position)
+
+
 # ---------------------------------------------------------------- Órdenes
 
 func order_move(p: Vector2, aggressive: bool = false) -> void:
 	_nav_clear()
 	state = State.MOVE
-	move_target = world.reachable_point(p, radius)
+	move_target = world.reachable_point(p, radius, is_ship)
 	near_t = 0.0
 	target = null
 	attack_move = aggressive
@@ -108,6 +139,11 @@ func order_move(p: Vector2, aggressive: bool = false) -> void:
 
 func order_attack(e) -> void:
 	if not Entity.alive(e):
+		return
+	if not world.can_attack(self, e):
+		# Otro medio o sigilo: se acerca hasta donde llegue (un submarino sin detectar no se puede ordenar)
+		if not (e is Unit and e.kind == "submarino"):
+			order_move(e.position)
 		return
 	if (is_religious() and not (e is Unit)) or (e is Building and bool(e.def.get("invulnerable", false))):
 		# No se puede atacar: acercarse hasta el borde del objetivo (no contra su centro) y quedarse quieto.
@@ -125,7 +161,7 @@ func order_attack(e) -> void:
 func order_gather(r) -> void:
 	if r == null or r.dead:
 		return
-	if not is_villager():
+	if not ((is_villager() and not r.is_fish) or (is_fishing() and r.is_fish)):
 		order_move(r.position)
 		return
 	if carry > 0.0 and carry_type != r.res_type:
@@ -184,6 +220,7 @@ func _process(delta: float) -> void:
 	if is_religious():
 		_heal_nearby(delta)
 	_separate(delta)
+	_fix_position()
 	var moved := position - before
 	is_walking = moved.length_squared() > 0.04 * delta * 60.0
 	if is_walking:
@@ -195,9 +232,11 @@ func _process(delta: float) -> void:
 func _on_damaged(attacker) -> void:
 	if not Entity.alive(attacker):
 		return
-	if is_villager():
+	if is_villager() or is_fishing():
 		return
 	if is_religious() and (not auto_convert or not (attacker is Unit)):
+		return
+	if not world.can_attack(self, attacker):
 		return
 	if state == State.IDLE or (state == State.MOVE and attack_move):
 		order_attack(attacker)
@@ -209,7 +248,7 @@ func _scan_for_enemy() -> bool:
 	scan_timer = 0.4
 	if is_religious() and not auto_convert:
 		return false
-	var e = world.find_enemy_near(team, position, sight, is_religious())
+	var e = world.find_enemy_near(team, position, sight, is_religious(), self)
 	if e != null:
 		target = e
 		state = State.ATTACK
@@ -218,7 +257,7 @@ func _scan_for_enemy() -> bool:
 
 
 func _do_idle() -> void:
-	if not is_villager():
+	if not is_villager() and not is_fishing():
 		_scan_for_enemy()
 
 
@@ -248,14 +287,53 @@ func _do_attack(delta: float) -> void:
 		target = null
 		state = State.MOVE if attack_move else State.IDLE
 		return
+	if not world.can_attack(self, target):
+		_drop_target()
+		return
 	if _in_reach(target, attack_range):
 		var tx: float = target.position.x
 		if absf(tx - position.x) > 1.0:
 			facing = signf(tx - position.x)
 		if cd_timer <= 0.0:
 			_strike(target)
+	elif is_ship:
+		_chase_by_sea(delta)
+	elif target is Unit and target.is_ship:
+		_drop_target()   # tierra no persigue barcos: solo dispara a los que están al alcance
 	else:
 		_step_to(target.position, delta, 0.0, target)
+
+
+## Abandona el objetivo (inalcanzable) y no lo vuelve a elegir durante unos segundos.
+func _drop_target() -> void:
+	bad_target = target
+	bad_until = world.elapsed + 6.0
+	target = null
+	state = State.MOVE if attack_move else State.IDLE
+
+
+## Barcos: persigue solo por agua. Si el objetivo está en tierra va al agua más cercana y, si desde allí
+## no lo alcanza, lo abandona.
+func _chase_by_sea(delta: float) -> void:
+	var goal: Vector2 = target.position
+	if world.water_at(goal) == 0:
+		goal = _sea_goal_for(target)
+		if goal.x == INF or world.land_to_water(target.position) - float(target.radius) > attack_range + 8.0:
+			_drop_target()
+			return
+		if position.distance_to(goal) < 14.0:
+			_drop_target()   # ya está lo más cerca posible y no llega
+			return
+	_step_to(goal, delta, 0.0)
+
+
+## Punto de agua más cercano al objetivo (cacheado 1 s).
+func _sea_goal_for(e) -> Vector2:
+	if sea_goal_ref != e or world.elapsed - sea_goal_t > 1.0:
+		sea_goal_ref = e
+		sea_goal_t = world.elapsed
+		sea_goal = world.nearest_water(e.position)
+	return sea_goal
 
 
 ## Conversión: el religioso "predica" junto al enemigo; al completarse, cambia de bando.
@@ -316,9 +394,11 @@ func _strike(e) -> void:
 	cd_timer = cooldown
 	attack_anim = 0.25
 	var tcls: String = e.cls
-	var dmg: float = atk * GameData.damage_mult(cls, tcls)
+	var dmg: float = atk * GameData.damage_mult("siege" if bombard else cls, tcls)
+	if def.has("vs"):
+		dmg *= float(def["vs"].get(e.kind, 1.0))
 	if attack_range > 40.0:
-		world.spawn_projectile(self, e, dmg, cls == "siege")
+		world.spawn_projectile(self, e, dmg, cls == "siege" or bombard)
 		world.sound_at(Sfx.attack_sound(kind, cls, epoch_tier, true), position)
 	else:
 		world.sound_at(Sfx.attack_sound(kind, cls, epoch_tier, false), position)
@@ -327,7 +407,7 @@ func _strike(e) -> void:
 
 func _do_gather(delta: float) -> void:
 	if target == null or not is_instance_valid(target) or target.dead:
-		target = world.find_resource(gather_type, last_res_pos, 500.0, team)
+		target = world.find_resource(gather_type, last_res_pos, 500.0, team, is_fishing())
 		if target == null:
 			state = State.RETURN if carry > 0.0 else State.IDLE
 		return
@@ -352,16 +432,23 @@ func _do_return(delta: float) -> void:
 	if carry <= 0.0:
 		_resume_gathering()
 		return
-	var d = world.nearest_dropoff(team, position)
+	var d = world.nearest_dropoff(team, position, carry_type, is_fishing())
 	if d == null:
 		state = State.IDLE
 		return
-	if _in_reach(d, 4.0):
+	var goal: Vector2 = d.position
+	var arrived := _in_reach(d, 4.0)
+	if is_ship:
+		# El puerto está en la orilla: el barco entrega desde el agua más cercana.
+		goal = _sea_goal_for(d)
+		arrived = _in_reach(d, 26.0) or position.distance_to(goal) < 20.0
+	if arrived:
 		world.add_res(team, carry_type, carry)
+		delivered += carry
 		carry = 0.0
 		_resume_gathering()
 	else:
-		_step_to(d.position, delta, 0.0, d)
+		_step_to(goal, delta, 0.0, null if is_ship else d)
 
 
 func _resume_gathering() -> void:
@@ -416,7 +503,10 @@ func _step_to(dest: Vector2, delta: float, tolerance: float, ignore = null) -> b
 	var goal := dest
 	if world.nav != null:
 		goal = _nav_goal(dest, d, tolerance, ignore, delta)
-	var total := minf(speed * delta, d - tolerance) if goal == dest else minf(speed * delta, goal.distance_to(position))
+	var spd := speed
+	if not is_ship and world.water_at(position) == 1:
+		spd *= 0.6   # vadear cuesta
+	var total := minf(spd * delta, d - tolerance) if goal == dest else minf(spd * delta, goal.distance_to(position))
 	# Subpasos de como mucho 6 px (un frame lento no atraviesa un tronco)
 	var n := clampi(int(ceil(total / 6.0)), 1, 12)
 	var sub := total / float(n)
@@ -426,11 +516,27 @@ func _step_to(dest: Vector2, delta: float, tolerance: float, ignore = null) -> b
 		if gd < 0.01:
 			break
 		var dir := gto / gd
-		var sk := _tree_skip()
-		dir = world.avoid_buildings(self, dir, ignore, Vector2(sk.x, sk.y), sk.z)
-		position += dir * minf(sub, gd)
-		if n > 1:
+		var sk := Vector3.ZERO
+		if not is_ship:
+			sk = _tree_skip()
+			dir = world.avoid_buildings(self, dir, ignore, Vector2(sk.x, sk.y), sk.z)
+		var np := position + dir * minf(sub, gd)
+		if not _can_stand(np):
+			# Orilla: desliza por un eje o se detiene
+			var nx := Vector2(np.x, position.y)
+			var ny := Vector2(position.x, np.y)
+			if absf(np.x - position.x) > 0.05 and _can_stand(nx):
+				np = nx
+			elif absf(np.y - position.y) > 0.05 and _can_stand(ny):
+				np = ny
+			else:
+				break
+		position = np
+		if n > 1 and not is_ship:
+			var pre := position
 			position = world.push_out_of_trees(position, radius, Vector2(sk.x, sk.y), sk.z)
+			if not _can_stand(position):
+				position = pre
 	position = world.clamp_pos(position)
 	return false
 
@@ -438,6 +544,8 @@ func _step_to(dest: Vector2, delta: float, tolerance: float, ignore = null) -> b
 # ---------------------------------------------------------------- Rutas
 
 func _nav() -> Pathfinder:
+	if is_ship:
+		return world.nav_sea
 	return world.nav if radius <= Pathfinder.BIG_RADIUS else world.nav_big
 
 
@@ -544,9 +652,10 @@ func _tree_skip() -> Vector3:
 
 
 func _separate(delta: float) -> void:
+	var p0 := position
 	var push := Vector2.ZERO
 	for o in world.units_near(position):
-		if o == self or o.dead:
+		if o == self or o.dead or o.is_ship != is_ship:
 			continue
 		var diff: Vector2 = position - o.position
 		var min_d: float = radius + o.radius
@@ -558,6 +667,11 @@ func _separate(delta: float) -> void:
 			var d := sqrt(d2)
 			push += diff / d * (min_d - d) * 0.5
 	position += push * minf(1.0, delta * 10.0)
+	if is_ship:
+		position = world.clamp_pos(position)
+		if not _can_stand(position):
+			position = p0
+		return
 	# Troncos: se empuja fuera (los edificios, a continuación, tienen la última palabra)
 	var sk := _tree_skip()
 	position = world.push_out_of_trees(position, radius, Vector2(sk.x, sk.y), sk.z)
@@ -572,3 +686,5 @@ func _separate(delta: float) -> void:
 			var bpos: Vector2 = b.position
 			position = bpos + diff2 / dd * md
 	position = world.clamp_pos(position)
+	if not _can_stand(position):
+		position = p0

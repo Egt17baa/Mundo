@@ -15,6 +15,8 @@ const LABEL_PER_FRAME := 1500
 ## Tiempo mínimo entre dos etiquetados completos.
 const LABEL_EVERY := 1.0
 const MAX_PER_FRAME := 6
+## Contador de bloqueo que aporta el terreno (agua o tierra) a una celda.
+const TERRAIN_BLOCK := 1000000
 ## Presupuesto de tiempo por frame (µs); se resuelve al menos una petición por frame.
 const BUDGET_USEC := 4000
 const CACHE_TTL := 1.0
@@ -30,6 +32,10 @@ var cache := {}
 var now := 0.0
 ## Margen sobre el radio del obstáculo: radio de las unidades de esta rejilla + holgura (13: normales; 19: grandes).
 var margin := 13.0
+## Bloqueo estático de terreno: 0 = ninguno, 1 = agua profunda (tierra), 2 = tierra (barcos).
+var terrain_mode := 0
+## Los barcos no ven árboles ni edificios: esta rejilla los ignora.
+var use_obstacles := true
 ## Componente conexo de cada celda libre (0 = bloqueada). Se recalcula de forma perezosa y repartida en frames.
 var comp := PackedInt32Array()
 var comp_dirty := false
@@ -104,19 +110,52 @@ func _add_circle(p: Vector2, r: float, delta: int) -> void:
 
 
 func add_tree(p: Vector2) -> void:
-	_add_circle(p, World.TRUNK_R, 1)
+	if use_obstacles:
+		_add_circle(p, World.TRUNK_R, 1)
 
 
 func remove_tree(p: Vector2) -> void:
-	_add_circle(p, World.TRUNK_R, -1)
+	if use_obstacles:
+		_add_circle(p, World.TRUNK_R, -1)
 
 
 func add_building(p: Vector2, r: float) -> void:
-	_add_circle(p, r, 1)
+	if use_obstacles:
+		_add_circle(p, r, 1)
 
 
 func remove_building(p: Vector2, r: float) -> void:
-	_add_circle(p, r, -1)
+	if use_obstacles:
+		_add_circle(p, r, -1)
+
+
+## Bloqueo estático por la máscara de agua del mundo. mode 1: agua profunda (rejillas de tierra);
+## mode 2: tierra (rejilla de barcos; no se ven árboles ni edificios). Una celda se bloquea si su centro
+## o cualquier punto a `pad` px cae en el medio prohibido. Se suma TERRAIN_BLOCK al contador de la celda,
+## así que los obstáculos que nacen o mueren no lo deshacen.
+func set_terrain(w, mode: int) -> void:
+	terrain_mode = mode
+	use_obstacles = mode != 2
+	var pad := margin if mode == 2 else margin * 0.6
+	var d := pad * 0.7071
+	var offs: Array[Vector2] = [Vector2.ZERO, Vector2(pad, 0), Vector2(-pad, 0), Vector2(0, pad), Vector2(0, -pad),
+		Vector2(d, d), Vector2(-d, d), Vector2(d, -d), Vector2(-d, -d)]
+	var wn: int = World.WATER_N
+	var flags: PackedByteArray = w.deep_near if mode == 1 else w.land_near
+	for cy in rows:
+		for cx in cols:
+			var c := cell_center(Vector2i(cx, cy))
+			var mi := clampi(int(c.y / World.WATER_CELL), 0, wn - 1) * wn + clampi(int(c.x / World.WATER_CELL), 0, wn - 1)
+			if flags[mi] == 0:
+				continue
+			for o in offs:
+				var v: int = w.water_at(c + o)
+				if (mode == 1 and v == 2) or (mode == 2 and v == 0):
+					var i := cy * cols + cx
+					block[i] += TERRAIN_BLOCK
+					astar.set_point_solid(Vector2i(cx, cy), true)
+					break
+	comp_dirty = true
 
 
 ## Celda libre más cercana a c (búsqueda en anillos). Si prefer_from es válido, entre las

@@ -80,7 +80,7 @@ func trainable_units() -> Array:
 			newest = maxi(newest, ue)
 	for k in available:
 		var ue2 := int(GameData.UNITS[k]["epoch"])
-		if ue2 >= ep - 1 or ue2 == newest:
+		if ue2 >= ep - 1 or ue2 == newest or bool(GameData.UNITS[k].get("always", false)):
 			out.append(k)
 	return out
 
@@ -148,12 +148,15 @@ func _train(delta: float) -> void:
 		train_timer = 0.0
 		queue.pop_front()
 		var spawn := position + Vector2(randf_range(-radius, radius) * 0.6, radius + 14.0)
+		if String(GameData.UNITS[k]["cls"]) in ["naval", "fishing"]:
+			# Los barcos nacen en el agua más cercana al puerto.
+			spawn = world.nearest_water(position) + Vector2(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0))
 		var u = world.spawn_unit(team, k, spawn)
 		if team == GameData.PLAYER:
 			world.sound("ready")
 		if has_rally:
 			var r = world.pick_resource(rally, 20.0)
-			if r != null and u.is_villager():
+			if r != null and (u.is_villager() or u.is_fishing()):
 				u.order_gather(r)
 			else:
 				u.order_move(rally)
@@ -177,7 +180,7 @@ func _defend(delta: float) -> void:
 		attack_target = null
 	if attack_target == null and scan_timer <= 0.0:
 		scan_timer = 0.5
-		attack_target = world.find_enemy_near(team, position, rng + radius, true)
+		attack_target = world.find_enemy_near(team, position, rng + radius, true, self)
 	if attack_target != null and cd_timer <= 0.0:
 		cd_timer = cooldown
 		var tcls: String = attack_target.cls

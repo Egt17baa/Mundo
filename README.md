@@ -61,12 +61,13 @@ mejor descubrirlo jugando.
   Se avanza desde el Centro Urbano.
   En el menú eliges la **época en la que quieres jugar** y si se puede avanzar o te quedas en ella.
 - **4 recursos**: comida (bayas y granjas), madera (árboles), piedra y oro.
-- **33 unidades**: desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
+- **45 unidades** (9 de ellas barcos): desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
   ametralladoras, tanques, bazucas y lanzamisiles. Los menús solo muestran las de la época actual y la anterior.
 - Religiosos del **Templo** en cada época: Chamán, Sacerdote, Profeta, Monje, Predicador, Misionero,
   Capellán y Guía espiritual (curan a los tuyos y convierten enemigos).
-- **10 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio y Fábrica (tanques).
+- **11 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio, Fábrica (tanques) y Puerto (barcos).
   Los edificios cambian de aspecto con la época (piedra, estuco, ladrillo, hormigón).
+- **Río y guerra naval** (simulación): el río Aldar cruza el mapa; el agua profunda solo la pisan los barcos y el vado (al 60 % de velocidad) los de tierra. El Puerto (en la orilla) entrena pesqueros, piraguas, trirremes, galeras, galeones, fragatas, destructores, submarinos (sigilosos: solo los ven barcos, torres y puertos a 160 px) y cruceros. Los bancos de peces solo los pescan los pesqueros.
 - **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
 - **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
 - **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.

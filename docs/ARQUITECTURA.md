@@ -53,6 +53,38 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
 
 **Movimiento** (simulación): los árboles vivos son obstáculos (`World.TRUNK_R`, rejilla `tree_grid` de 64 px). `Pathfinder` (`scripts/pathfinder.gd`) mantiene un `AStarGrid2D` de celdas de 16 px con contadores de bloqueo por troncos y edificios, actualizado solo en las celdas afectadas al nacer o morir un árbol o un edificio. La unidad va recta si el tramo está libre y pide ruta si no (cola de como mucho 6 A* por frame y 4 ms, caché de 1 s para grupos, recálculo si el destino se mueve o si se atasca). `avoid_buildings`, `push_out_of_trees` y `_separate` quedan como capa local.
 
+**Agua y guerra naval** (simulación). El río Aldar cruza el mapa en diagonal, del noroeste al sudeste, y separa las dos orillas: Aren al sudoeste y los Kharos al nordeste. Es la crecida de la historia.
+- **Máscara** `World.water` (`PackedByteArray`, celdas de `World.WATER_CELL` = 32 px): 0 tierra, 1 vado (agua somera) y 2 agua profunda. La genera `_generate_water()` antes que el resto del mapa y es simétrica respecto al centro (`p -> MAP_SIZE - p`), igual que los recursos. La forma:
+  - El cauce, de unos 300 px de ancho, va con meandros suaves.
+  - En el centro hay una isla de tierra (radio ~130 px, donde va el Santuario del capítulo 7) rodeada de vado.
+  - Dos vados más cruzan el río a un tercio y a dos tercios de su recorrido.
+  - Cada base tiene una bahía que sale del río y acaba a 430-520 px de su Centro Urbano.
+  - Las bases, las minas y los bosques quedan siempre en tierra.
+- **API:** `World.water_at(p) -> int`, `is_land(p)`, `is_deep(p)`, `nearest_land(p)`, `nearest_water(p)`, `find_dock_spot(t, near) -> Vector2` (`Vector2.INF` si no hay) y `has_water() -> bool`. `Coords.set_water(mask, cell, w)` copia la máscara para el relieve: `ground_height` baja el fondo en el agua (vado ~0,6 m y profundo ~3 m bajo `WATER_Y`) con orillas suaves.
+- **Rutas:** las rejillas `nav` y `nav_big` bloquean el agua profunda; el vado se puede cruzar, pero a pie se va al 60 % de la velocidad. `nav_sea` (margen 16) solo deja pasar el agua profunda y los vados. Ninguna unidad de tierra puede entrar en agua profunda y ningún barco puede salir a tierra: `_step_to` lo impide, y si una orden apunta al otro medio la unidad va al punto más cercano de su medio.
+- **Barcos:** `Unit.is_ship` se cumple en las clases `naval` (de guerra) y `fishing` (pesquero). Se entrenan en el **Puerto**, un edificio de la orilla con radio 34 que cuesta 150 de madera (época 0) y sirve de punto de entrega de la comida. El Puerto se coloca en tierra con agua profunda a menos de radio + 24 px, y los barcos nacen en el agua más cercana.
+- **Pesca:** bancos de peces (`ResourceNode` `food` con `is_fish`, 300 de comida) en el agua profunda. Solo los pescan los pesqueros, que los llevan al Puerto. Los aldeanos nunca los eligen.
+- **Combate:**
+  - Las unidades cuerpo a cuerpo de tierra no atacan barcos.
+  - Las de distancia de tierra, las torres y el Centro Urbano disparan a los barcos que estén a su alcance, pero no los persiguen.
+  - Los barcos atacan a lo que tengan a su alcance desde el agua.
+  - El submarino solo ataca barcos y solo lo pueden atacar barcos. Además, el enemigo no lo ve salvo a 160 px de uno de sus barcos, torres o puertos (lo resuelve `Fog`).
+- **Flota por época:**
+
+| Época | Barco | Papel |
+|---|---|---|
+| Todas | Pesquero | Pesca |
+| Piedra | Piragua | Lanzas, barata |
+| Bronce | Trirreme | Flechas |
+| Media | Galera | Arqueros, más vida |
+| Pólvora | Galeón | Cañones, bombardea la costa |
+| Industrial | Fragata | Cañones de vapor |
+| Moderna | Destructor | Rápido, x2 contra submarinos |
+| Moderna | Submarino | Torpedos, sigiloso |
+| Atómica | Crucero | Misiles de largo alcance contra edificios |
+
+- **IA:** levanta un Puerto en su bahía y mantiene entre 2 y 5 pesqueros. Además mantiene una flota del mejor barco de su época; cuando reúne 4 barcos ataca barcos, puertos y edificios de la costa enemiga, y defiende su puerto.
+
 ## 5. Niebla de guerra en 3D
 `Fog` conserva su lógica (`explored` y `seen`) y su `ImageTexture`, pero deja de ser un `Sprite2D` y pasa a extender `Node`. El shader del terreno recibe esa textura como uniform: oscurece lo explorado y tapa lo no explorado. Las vistas enemigas siguen la visibilidad que ya calcula `Fog`.
 

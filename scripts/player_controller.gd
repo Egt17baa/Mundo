@@ -335,7 +335,7 @@ func _command(e, wp: Vector2) -> void:
 		world.spawn_marker(e.position, Color(1, 0.25, 0.2), e.radius + 8.0)
 	elif e is ResourceNode and (not e.is_farm or e.team == GameData.PLAYER):
 		for u in us:
-			if u.is_villager():
+			if u.is_villager() or u.is_fishing():
 				u.order_gather(e)
 			else:
 				u.order_move(wp)

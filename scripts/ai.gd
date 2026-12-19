@@ -123,7 +123,7 @@ func _think() -> void:
 		and army.size() >= 4 and world.find_enemy_near(team, tc.position, 700.0) == null
 	if villagers.size() >= 6 and not saving:
 		for b in world.team_buildings(team):
-			if b.kind == "centro" or not b.complete or b.queue.size() >= 2:
+			if b.kind == "centro" or b.kind == "puerto" or not b.complete or b.queue.size() >= 2:
 				continue
 			if b.kind == "templo" and religious + b.queue.size() >= 1 + difficulty:
 				continue
@@ -225,7 +225,7 @@ func _attack_target():
 func _food_nodes_near(p: Vector2, r: float) -> int:
 	var n := 0
 	for res_node in world.resources:
-		if res_node.res_type != "food" or res_node.dead:
+		if res_node.res_type != "food" or res_node.dead or res_node.is_fish:
 			continue
 		if res_node.is_farm and res_node.team != team:
 			continue
