@@ -2,7 +2,7 @@ class_name Building
 extends Entity
 ## Edificio: construcción por aldeanos, cola de entrenamiento y defensa (torres y centro urbano).
 
-const MAX_QUEUE := 5
+const MAX_QUEUE := 50
 
 var complete := false
 var progress := 0.0
@@ -80,7 +80,7 @@ func trainable_units() -> Array:
 			newest = maxi(newest, ue)
 	for k in available:
 		var ue2 := int(GameData.UNITS[k]["epoch"])
-		if ue2 >= ep - 1 or ue2 == newest:
+		if ue2 >= ep - 1 or ue2 == newest or bool(GameData.UNITS[k].get("always", false)):
 			out.append(k)
 	return out
 
@@ -129,6 +129,8 @@ func _process(delta: float) -> void:
 		return
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta)
+	if world.replica:
+		return   # el invitado solo dibuja: el estado llega por la red
 	if not complete:
 		return
 	if not queue.is_empty():
@@ -139,8 +141,8 @@ func _process(delta: float) -> void:
 
 func _train(delta: float) -> void:
 	if world.pop(team) >= world.pop_cap(team):
-		if team == GameData.PLAYER:
-			world.notify_once("pop", "Población al máximo: construye casas", 10.0)
+		if world.is_human(team):
+			world.notify_once("pop", "Población al máximo: construye casas", 10.0, Vector2.INF, team)
 		return
 	var k: String = queue[0]
 	train_timer += delta * world.train_mult(team)
@@ -148,12 +150,14 @@ func _train(delta: float) -> void:
 		train_timer = 0.0
 		queue.pop_front()
 		var spawn := position + Vector2(randf_range(-radius, radius) * 0.6, radius + 14.0)
+		if String(GameData.UNITS[k]["cls"]) in ["naval", "fishing"]:
+			# Los barcos nacen en el agua más cercana al puerto.
+			spawn = world.nearest_water(position) + Vector2(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0))
 		var u = world.spawn_unit(team, k, spawn)
-		if team == GameData.PLAYER:
-			world.sound("ready")
+		world.sound_team(team, "ready")
 		if has_rally:
 			var r = world.pick_resource(rally, 20.0)
-			if r != null and u.is_villager():
+			if r != null and (u.is_villager() or u.is_fishing()):
 				u.order_gather(r)
 			else:
 				u.order_move(rally)
@@ -177,7 +181,7 @@ func _defend(delta: float) -> void:
 		attack_target = null
 	if attack_target == null and scan_timer <= 0.0:
 		scan_timer = 0.5
-		attack_target = world.find_enemy_near(team, position, rng + radius, true)
+		attack_target = world.find_enemy_near(team, position, rng + radius, true, self)
 	if attack_target != null and cd_timer <= 0.0:
 		cd_timer = cooldown
 		var tcls: String = attack_target.cls

@@ -4,6 +4,7 @@ extends CanvasLayer
 
 signal start_requested(difficulty: int)
 signal campaign_requested
+signal multiplayer_requested
 
 const STATE_NAMES := ["Ocioso", "Moviéndose", "Atacando", "Recogiendo", "Llevando recursos", "Construyendo"]
 
@@ -23,6 +24,8 @@ var sel_info: Label
 var action_grid: GridContainer
 var cost_buttons: Array = []
 var sel_signature := "#"
+const BATCHES := [1, 5, 10, 25, 50]
+var train_batch := 1   ## unidades que encola cada toque en un botón de entrenar
 var info_timer := 0.0
 var msg_label: Label
 var msg_timer := 0.0
@@ -33,6 +36,8 @@ var minimap_timer := 0.0
 var box_btn: Button
 var menu_panel: Control
 var end_panel: Control
+## Aviso al jugador eliminado en una partida de varios equipos (seguir mirando o salir).
+var elim_panel: Control
 var end_title: Label
 var end_stats: Label
 var pause_panel: Control
@@ -53,6 +58,11 @@ var quality_btns: Array = []
 var fps_btns: Array = []
 var vibration_btns: Array = []
 var free_box: Control
+var pause_btn: Button
+## Partida libre: rivales de la IA (1 a 3). La fila solo se muestra si main.gd activa `rivals_available`
+## (cuando el mundo admite más de 2 equipos); mientras tanto la partida libre es de 1 contra 1.
+var rivals := 1
+var rivals_row: Control
 
 
 func setup(w, c, camera: RtsCamera) -> void:
@@ -177,7 +187,8 @@ func _build_top_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(spacer)
-	hb.add_child(_button("Pausa", func(): _set_paused(true), Vector2(100, 36), 18))
+	pause_btn = _button("Pausa", func(): _set_paused(true), Vector2(100, 36), 18)
+	hb.add_child(pause_btn)
 	blocking.append(bar)
 	game_ui.append(bar)
 
@@ -353,6 +364,9 @@ func _build_menu() -> void:
 	var free_row := CenterContainer.new()
 	free_row.add_child(_button("Partida libre", func(): _show_free_menu(true), Vector2(380, 66), 26))
 	home.add_child(free_row)
+	var mp_row := CenterContainer.new()
+	mp_row.add_child(_button("Multijugador", func(): multiplayer_requested.emit(), Vector2(380, 66), 26))
+	home.add_child(mp_row)
 	home.add_child(_settings_row())
 	# Partida libre (el menú de siempre)
 	var fvb := VBoxContainer.new()
@@ -387,6 +401,24 @@ func _build_menu() -> void:
 	lock_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	lock_row.add_child(lock_btn)
 	fvb.add_child(lock_row)
+	# Rivales de la IA (oculto hasta que el mundo admita más de 2 equipos)
+	var rv := VBoxContainer.new()
+	rv.add_child(_menu_label("Rivales de la IA:"))
+	var rvh := HBoxContainer.new()
+	rvh.alignment = BoxContainer.ALIGNMENT_CENTER
+	rvh.add_theme_constant_override("separation", 10)
+	var rgroup := ButtonGroup.new()
+	for n in [1, 2, 3]:
+		var nn: int = n
+		var rb := _button(str(n), func(): rivals = nn, Vector2(90, 44), 20)
+		rb.toggle_mode = true
+		rb.button_group = rgroup
+		rb.button_pressed = n == 1
+		rvh.add_child(rb)
+	rv.add_child(rvh)
+	rv.visible = false
+	fvb.add_child(rv)
+	rivals_row = rv
 	# Dificultad: al tocarla empieza la partida
 	fvb.add_child(_menu_label("Dificultad (toca para empezar):"))
 	var hb := HBoxContainer.new()
@@ -416,6 +448,12 @@ func _build_menu() -> void:
 func _show_free_menu(free: bool) -> void:
 	free_box.visible = free
 	home_box.visible = not free
+
+
+func set_rivals_available(on: bool) -> void:
+	rivals_row.visible = on
+	if not on:
+		rivals = 1
 
 
 func _menu_label(text: String) -> Label:
@@ -481,17 +519,59 @@ func show_menu() -> void:
 func on_game_started() -> void:
 	menu_panel.visible = false
 	_set_game_ui_visible(true)
+	if pause_btn != null:
+		pause_btn.visible = not (world != null and (world.net != null or world.replica))
+
+
+## El equipo local ha sido eliminado pero la partida sigue: puede seguir mirando (con todo el mapa a la vista) o salir.
+func show_eliminated() -> void:
+	if elim_panel == null:
+		var parts := _centered_overlay()
+		elim_panel = parts[0]
+		var vb: VBoxContainer = parts[1]
+		var t := Label.new()
+		t.text = "Tu equipo ha sido eliminado"
+		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		t.add_theme_font_size_override("font_size", 40)
+		t.add_theme_color_override("font_color", Color(1, 0.4, 0.35))
+		vb.add_child(t)
+		var sub := Label.new()
+		sub.text = "Puedes seguir mirando la partida (solo ves lo que ya habías explorado)."
+		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(sub)
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 14)
+		vb.add_child(hb)
+		hb.add_child(_button("Seguir mirando", func(): elim_panel.visible = false, Vector2(240, 64), 22))
+		# El anfitrión lleva la simulación: si se va con otros jugadores en la sala, la partida termina para todos.
+		var ends_all: bool = world != null and world.net != null and world.net.is_host and not world.remote_teams.is_empty()
+		var exit_btn: Button = _button("Salir (la partida terminará para todos)" if ends_all else "Salir", func(): pass, Vector2(200, 64), 22)
+		exit_btn.pressed.connect(func():
+			if ends_all and not exit_btn.has_meta("confirm"):
+				exit_btn.set_meta("confirm", true)
+				exit_btn.text = "¿Seguro? Pulsa otra vez para salir"
+			else:
+				_restart())
+		hb.add_child(exit_btn)
+	elim_panel.visible = true
+	if pause_panel != null:
+		pause_panel.visible = false
 
 
 func show_end(victory: bool) -> void:
+	if elim_panel != null:
+		elim_panel.visible = false
 	end_title.text = "¡Victoria!" if victory else "Derrota"
 	end_title.add_theme_color_override("font_color", Color(1, 0.85, 0.3) if victory else Color(1, 0.4, 0.35))
-	var s: Dictionary = world.stats[GameData.PLAYER]
+	var s: Dictionary = world.stats[world.local_team]
 	var mins := int(world.elapsed / 60.0)
 	var secs := int(world.elapsed) % 60
 	end_stats.text = "Duración: %d:%02d\nUnidades creadas: %d · Perdidas: %d · Enemigos destruidos: %d\nRecursos recogidos: %d · Época alcanzada: %s" % [
 		mins, secs, int(s["trained"]), int(s["lost"]), int(s["kills"]), int(s["gathered"]),
-		GameData.epoch_name(world.epoch(GameData.PLAYER))]
+		GameData.epoch_name(world.epoch(world.local_team))]
+	if world.team_count > 2 and world.winner_team >= 0:
+		end_stats.text = "Ha ganado el equipo %s\n%s" % [GameData.team_color_name(world.winner_team), end_stats.text]
 	end_panel.visible = true
 	pause_panel.visible = false
 
@@ -509,6 +589,8 @@ func _set_game_ui_visible(v: bool) -> void:
 
 
 func _set_paused(p: bool) -> void:
+	if world != null and (world.net != null or world.replica):
+		return   # en multijugador no hay pausa
 	get_tree().paused = p
 	pause_panel.visible = p
 	_update_audio_buttons()
@@ -610,7 +692,7 @@ func set_ui_suppressed(on: bool) -> void:
 
 
 func is_over_ui(p: Vector2) -> bool:
-	if menu_panel.visible or end_panel.visible or pause_panel.visible:
+	if menu_panel.visible or end_panel.visible or pause_panel.visible or (elim_panel != null and elim_panel.visible):
 		return true
 	for c in blocking:
 		if c.is_visible_in_tree() and c.get_global_rect().has_point(p):
@@ -643,12 +725,12 @@ func _process(delta: float) -> void:
 	if world == null or not world.started:
 		return
 	for r in GameData.RES_TYPES:
-		res_labels[r].text = "%s %d" % [GameData.RES_NAMES[r], int(world.res(GameData.PLAYER, r))]
-	pop_label.text = "Población %d/%d" % [world.pop(GameData.PLAYER), world.pop_cap(GameData.PLAYER)]
-	var ep: int = world.epoch(GameData.PLAYER)
+		res_labels[r].text = "%s %d" % [GameData.RES_NAMES[r], int(world.res(world.local_team, r))]
+	pop_label.text = "Población %d/%d" % [world.pop(world.local_team), world.pop_cap(world.local_team)]
+	var ep: int = world.epoch(world.local_team)
 	var et := GameData.epoch_name(ep)
-	if world.is_advancing(GameData.PLAYER):
-		et += "  (avanzando %d%%)" % int(world.advance_progress(GameData.PLAYER) * 100.0)
+	if world.is_advancing(world.local_team):
+		et += "  (avanzando %d%%)" % int(world.advance_progress(world.local_team) * 100.0)
 	epoch_label.text = et
 	if msg_timer > 0.0:
 		msg_timer -= delta
@@ -675,15 +757,15 @@ func _signature(sel: Array) -> String:
 		parts.append(str(sel[0].get_instance_id()))
 		if sel[0] is Building:
 			parts.append(str(sel[0].complete))
-			parts.append(str(sel[0].queue.is_empty()))
+			parts.append(str(mini(sel[0].queue.size(), 2)))
 	var kinds := {}
 	for s in sel:
 		kinds[_kind_of(s)] = true
 	var keys: Array = kinds.keys()
 	keys.sort()
 	parts.append_array(keys)
-	parts.append(str(world.epoch(GameData.PLAYER)))
-	parts.append(str(world.is_advancing(GameData.PLAYER)))
+	parts.append(str(world.epoch(world.local_team)))
+	parts.append(str(world.is_advancing(world.local_team)))
 	return "|".join(PackedStringArray(parts))
 
 
@@ -703,7 +785,7 @@ func _refresh_selection() -> void:
 	for pair in cost_buttons:
 		var btn = pair[0]
 		if is_instance_valid(btn):
-			var ok: bool = world.can_afford(GameData.PLAYER, pair[1])
+			var ok: bool = world.can_afford(world.local_team, pair[1])
 			btn.modulate = Color(1, 1, 1) if ok else Color(1, 0.55, 0.55, 0.8)
 
 
@@ -712,7 +794,7 @@ func _rebuild_actions() -> void:
 		action_grid.remove_child(c)
 		c.queue_free()
 	cost_buttons.clear()
-	var ep: int = world.epoch(GameData.PLAYER)
+	var ep: int = world.epoch(world.local_team)
 	var mine: Array = controller.my_units()
 	var b = controller.selected_building()
 	if controller.has_villagers():
@@ -725,14 +807,20 @@ func _rebuild_actions() -> void:
 	if not mine.is_empty():
 		_add_action("Detener", func(): controller.stop_selected())
 	elif b != null and b.complete:
-		for k in b.trainable_units():
+		var units: Array = b.trainable_units()
+		if not units.is_empty():
+			_add_action("Lote: ×%d\n(toca para cambiar)" % train_batch, func(): _next_batch())
+		for k in units:
 			var ud: Dictionary = GameData.UNITS[k]
 			var uk: String = k
-			_add_action("%s\n%s" % [ud["name"], GameData.cost_text(ud["cost"])], func(): _train(b, uk), ud["cost"])
-		if b.kind == "centro" and world.can_advance(GameData.PLAYER):
-			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(GameData.PLAYER))
+			var lbl: String = ud["name"] if train_batch == 1 else "%s ×%d" % [ud["name"], train_batch]
+			_add_action("%s\n%s" % [lbl, GameData.cost_text(ud["cost"])], func(): _train(b, uk), ud["cost"])
+		if b.kind == "centro" and world.can_advance(world.local_team):
+			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(world.local_team))
 		if not b.queue.is_empty():
-			_add_action("Cancelar\núltimo", func(): b.cancel_last())
+			_add_action("Cancelar\núltimo", func(): Commands.issue({"t": "cancel_last", "id": b.net_id}))
+		if b.queue.size() > 1:
+			_add_action("Cancelar\ntodo", func(): _cancel_all(b))
 
 
 ## Edificios que puede construir el aldeano: los de siempre y, en campaña, los especiales permitidos (el Arca).
@@ -750,16 +838,31 @@ func _add_action(text: String, cb: Callable, cost: Dictionary = {}) -> void:
 		cost_buttons.append([btn, cost])
 
 
+## Encola un lote de `train_batch` unidades: tantas como quepan en la cola y se puedan pagar.
 func _train(b, k: String) -> void:
 	if not Entity.alive(b):
 		return
-	var err: String = b.enqueue(k)
+	# El comando devuelve el motivo del fallo (en el invitado llega después, por mensaje del anfitrión).
+	var err: String = Commands.issue({"t": "train", "id": b.net_id, "kind": k, "n": train_batch})
 	if err != "":
 		_error(err)
 
 
+## Tamaños de lote: 1, 5, 10, 25 y 50 unidades por toque.
+func _next_batch() -> void:
+	var i := BATCHES.find(train_batch)
+	train_batch = BATCHES[(i + 1) % BATCHES.size()]
+	_rebuild_actions()
+
+
+func _cancel_all(b) -> void:
+	if not Entity.alive(b):
+		return
+	Commands.issue({"t": "cancel_all", "id": b.net_id})
+
+
 func _advance() -> void:
-	var err: String = world.start_advance(GameData.PLAYER)
+	var err: String = Commands.issue({"t": "advance"})
 	if err != "":
 		_error(err)
 
@@ -781,7 +884,7 @@ func _update_info(sel: Array) -> void:
 		sel_title.text = s.display_name()
 		sel_info.text = "Quedan %d de %s" % [int(s.amount), GameData.RES_NAMES[s.res_type]]
 		return
-	var enemy: bool = s.team == GameData.ENEMY
+	var enemy: bool = s.team != world.local_team and s.team != GameData.NEUTRAL
 	var neutral: bool = s.team == GameData.NEUTRAL
 	sel_title.text = s.display_name() + ("  (enemigo)" if enemy else ("  (neutral)" if neutral else ""))
 	var lines: Array = []
@@ -814,11 +917,11 @@ func _update_info(sel: Array) -> void:
 				var uname: String = GameData.UNITS[s.queue[0]]["name"]
 				lines.append("Entrenando %s: %d%% (%d en cola)" % [uname, int(s.train_progress() * 100.0), s.queue.size()])
 			if s.kind == "centro":
-				if world.is_advancing(GameData.PLAYER):
-					lines.append("Avanzando de época: %d%%" % int(world.advance_progress(GameData.PLAYER) * 100.0))
-				elif world.can_advance(GameData.PLAYER):
-					lines.append("Siguiente época (%s): %s" % [GameData.epoch_name(world.epoch(GameData.PLAYER) + 1),
-						GameData.cost_text(world.advance_cost(GameData.PLAYER))])
+				if world.is_advancing(world.local_team):
+					lines.append("Avanzando de época: %d%%" % int(world.advance_progress(world.local_team) * 100.0))
+				elif world.can_advance(world.local_team):
+					lines.append("Siguiente época (%s): %s" % [GameData.epoch_name(world.epoch(world.local_team) + 1),
+						GameData.cost_text(world.advance_cost(world.local_team))])
 			if s.def.get("trains", []).size() > 0:
 				lines.append("Toca el suelo para fijar el punto de reunión")
 		lines.append(String(s.def.get("desc", "")))
@@ -827,28 +930,58 @@ func _update_info(sel: Array) -> void:
 
 # ---------------------------------------------------------------- Minimapa
 
+var _mm_water: ImageTexture
+var _mm_water_for := PackedByteArray()
+
+
+## Textura del río para el minimapa: agua profunda y vado en dos tonos (la tierra queda transparente).
+func _make_water_tex() -> ImageTexture:
+	var n := World.WATER_N
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var m: int = world.water[y * n + x]
+			img.set_pixel(x, y, Color(0.1, 0.24, 0.5, 1.0) if m == 2 else (Color(0.36, 0.6, 0.72, 1.0) if m == 1 else Color(0, 0, 0, 0)))
+	return ImageTexture.create_from_image(img)
+
+
 func _draw_minimap() -> void:
 	if world == null or not world.started or cam == null:
 		return
 	var sz := minimap.size
 	var k: Vector2 = sz / World.MAP_SIZE
 	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.2, 0.32, 0.16))
+	if world.has_water():
+		if _mm_water == null or _mm_water_for != world.water:
+			_mm_water = _make_water_tex()
+			_mm_water_for = world.water
+		minimap.draw_texture_rect(_mm_water, Rect2(Vector2.ZERO, sz), false)
 	for r in world.resources:
 		var rp: Vector2 = r.position
-		minimap.draw_rect(Rect2(rp * k - Vector2(1, 1), Vector2(2, 2)), GameData.RES_COLORS[r.res_type])
+		if r.is_fish:
+			minimap.draw_rect(Rect2(rp * k - Vector2(1.5, 1.5), Vector2(3, 3)), Color(0.75, 0.95, 1.0, 0.9))
+		else:
+			minimap.draw_rect(Rect2(rp * k - Vector2(1, 1), Vector2(2, 2)), GameData.RES_COLORS[r.res_type])
 	if world.fog != null:
 		minimap.draw_texture_rect(world.fog.tex, Rect2(Vector2.ZERO, sz), false)
 	for b in world.buildings:
 		if not b.visible:
 			continue
 		var bp: Vector2 = b.position
-		minimap.draw_rect(Rect2(bp * k - Vector2(3, 3), Vector2(6, 6)), GameData.TEAM_COLORS[b.team])
+		minimap.draw_rect(Rect2(bp * k - Vector2(3, 3), Vector2(6, 6)), GameData.team_color(b.team))
 	for u in world.units:
 		if not u.visible:
 			continue
 		var up: Vector2 = u.position
-		var c: Color = GameData.TEAM_COLORS[u.team]
-		minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))
+		var c: Color = GameData.team_color(u.team)
+		if u.is_ship:
+			# Barco: rombo con borde claro para distinguirlo de las tropas.
+			var sp := up * k
+			var dia := PackedVector2Array([sp + Vector2(0, -3.5), sp + Vector2(3.5, 0), sp + Vector2(0, 3.5), sp + Vector2(-3.5, 0)])
+			minimap.draw_colored_polygon(dia, c.lightened(0.3))
+			minimap.draw_polyline(PackedVector2Array([dia[0], dia[1], dia[2], dia[3], dia[0]]), Color(1, 1, 1, 0.85), 1.0)
+		else:
+			minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))
 	# Trapecio que ve la cámara 3D (se gira con ella).
 	var poly := cam.visible_world_polygon()
 	var pts := PackedVector2Array()

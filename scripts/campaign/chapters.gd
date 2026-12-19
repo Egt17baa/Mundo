@@ -56,9 +56,11 @@ const LIST: Array = [
 			{"text": "El bronce llegó al valle y con él, la envidia. Los Kharos aprendieron a forjar, y lo primero que forjaron fue una amenaza."},
 			{"text": "Cada tres minutos vendrán, como la marea. No busques vencerla: aprende a ser orilla."},
 			{"text": "Levanta un templo y reúne gente. Un pueblo que reza unido resiste mejor."},
+			{"text": "El río que nos separa también nos alimenta. Levanta un puerto en la orilla y echa las redes."},
 		],
 		"objectives": [
 			{"type": "build_count", "kind": "templo", "n": 1, "text": "Construye un Templo"},
+			{"type": "build_count", "kind": "puerto", "n": 1, "text": "Construye un Puerto"},
 			{"type": "pop", "n": 20, "text": "Llega a 20 de población"},
 			{"type": "survive", "seconds": 600, "text": "Sobrevive a 3 oleadas (10 min)"},
 		],
@@ -116,16 +118,17 @@ const LIST: Array = [
 			"aggression": 0.6, "target_gatherers": false, "tower_range_mult": 1.4},
 		"intro": [
 			{"text": "Llegó la pólvora y el mundo aprendió a gritar de lejos. Ya nadie mira a los ojos de quien mata."},
-			{"text": "Sus torres alcanzan más que tus armas. Usa artillería y rómpelas desde lejos; después irás a por la ciudadela."},
+			{"text": "Sus torres vigilan el río y alcanzan más que tus armas. Rómpelas desde lejos, con artillería o con galeones; después irás a por la ciudadela."},
 		],
 		"objectives": [
-			{"type": "destroy_kind", "kind": "torre", "n": 4, "phase": 0, "text": "Destruye las 4 torres kharas (usa artillería)"},
+			{"type": "destroy_kind", "kind": "torre", "n": 4, "phase": 0, "text": "Destruye las 4 torres kharas (usa artillería o galeones)"},
 			{"type": "destroy_tc", "phase": 1, "text": "Destruye la ciudadela kharo"},
 		],
 		"special": [
 			{"kind": "arbol_madre", "pos": "near_player_tc"},
-			{"kind": "torre", "pos": "enemy_side", "enemy": true},
-			{"kind": "torre", "pos": "enemy_side", "enemy": true},
+			# Dos torres en la orilla kharo del río (al alcance de los galeones) y dos tierra adentro.
+			{"kind": "torre", "pos": "enemy_shore", "t": 0.3, "enemy": true},
+			{"kind": "torre", "pos": "enemy_shore", "t": 0.62, "enemy": true},
 			{"kind": "torre", "pos": "enemy_side", "enemy": true},
 			{"kind": "torre", "pos": "enemy_side", "enemy": true},
 		],
@@ -137,16 +140,17 @@ const LIST: Array = [
 	{
 		"id": 6, "title": "Humo sobre el valle", "era": 5, "max_epoch": 5, "lock_era": true, "difficulty": 2,
 		"enemy": {"passive_until": 60.0, "wave_every": 130.0, "starting_army": [["fusilero", 6], ["granadero", 4], ["artilleria", 2]],
-			"aggression": 0.75, "target_gatherers": false, "counterattack_on_phase": 2},
+			"starting_fleet": [["fragata", 4]], "navy": true, "fleet": 3, "aggression": 0.75, "target_gatherers": false, "counterattack_on_phase": 2},
 		"intro": [
 			{"text": "Las chimeneas crecieron más altas que los robles. El aire sabe a hierro y mis hojas amarillean. No es culpa solo de ellos."},
-			{"text": "Construye tu fábrica y arma a tu gente: treinta soldados vivos. Después iremos a por las fábricas kharas."},
+			{"text": "Construye tu fábrica y arma a tu gente: treinta soldados vivos. Después iremos a por las fábricas kharas y por su flota."},
 			{"text": "Cuando caigan, vendrán a por ti con todo. Resiste cuatro minutos."},
 		],
 		"objectives": [
 			{"type": "build_count", "kind": "fabrica", "n": 1, "phase": 0, "text": "Construye una Fábrica"},
 			{"type": "army_count", "n": 30, "phase": 0, "text": "Ten 30 unidades militares vivas"},
 			{"type": "destroy_kind", "kind": "fabrica", "n": 3, "phase": 1, "text": "Destruye 3 fábricas kharas"},
+			{"type": "sink_ships", "n": 4, "phase": 1, "text": "Hunde 4 barcos kharos"},
 			{"type": "survive", "seconds": 240, "phase": 2, "text": "Resiste el contraataque (4 min)"},
 		],
 		"special": [
@@ -163,13 +167,13 @@ const LIST: Array = [
 	{
 		"id": 7, "title": "El eco de Kael", "era": 6, "max_epoch": 6, "lock_era": true, "difficulty": 2,
 		"enemy": {"passive_until": 45.0, "wave_every": 120.0, "starting_army": [["soldado", 6], ["tanque", 2], ["bazuca", 4]],
-			"aggression": 0.8, "target_gatherers": false},
+			"sentries": [["destructor", 1], ["submarino", 1]], "navy": true, "fleet": 2, "aggression": 0.8, "target_gatherers": false},
 		"intro": [
-			{"text": "En el centro del valle hay un templo que nadie recuerda haber construido. Los Kharos lo custodian con celo extraño."},
+			{"text": "En una isla, en mitad del río, hay un templo que nadie recuerda haber construido. Los Kharos lo custodian con celo extraño."},
 			{"text": "Explora hasta verlo. Después envía a un religioso: hay lugares que no se toman con armas, sino con respeto."},
 		],
 		"objectives": [
-			{"type": "discover", "kind": "santuario", "phase": 0, "text": "Encuentra el Santuario (centro del mapa)"},
+			{"type": "discover", "kind": "santuario", "phase": 0, "text": "Encuentra el Santuario (la isla del centro del río)"},
 			{"type": "capture", "kind": "santuario", "radius": 160, "seconds": 20, "clear_radius": 220, "phase": 1, "text": "Captura el Santuario con un religioso"},
 			{"type": "destroy_tc", "phase": 2, "text": "Destruye la ciudadela kharo"},
 		],
@@ -192,7 +196,7 @@ const LIST: Array = [
 	{
 		"id": 8, "title": "El último amanecer", "era": 7, "max_epoch": 7, "lock_era": false, "difficulty": 2,
 		"enemy": {"passive_until": 20.0, "wave_every": 75.0, "starting_army": [["lanzamisiles", 3], ["tanque_moderno", 3], ["comando", 6]],
-			"aggression": 1.0, "target_gatherers": true},
+			"navy": true, "fleet": 3, "aggression": 1.0, "target_gatherers": true},
 		"intro": [
 			{"text": "Ya no hay vuelta atrás. El mundo se consume y solo queda una puerta: el Arca, hecha de piedra, acero y raíces."},
 			{"text": "Esta mañana el árbol, desnudo desde que llegó el humo, ha florecido. Una última vez. Así sueltan la semilla los árboles viejos."},

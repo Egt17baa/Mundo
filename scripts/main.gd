@@ -12,6 +12,8 @@ var cam: RtsCamera
 var overlay: Overlay
 var ai: EnemyAI
 var ai_player: EnemyAI
+## Todas las IA de la partida libre o en red (el equipo propio en las pruebas incluido en `ai_player`).
+var ais: Array = []
 var controller: PlayerController
 var hud: Hud
 var sfx: Sfx
@@ -32,6 +34,20 @@ var in_campaign := false
 var chapter_idx := -1
 var finale_mode := false
 var autotest_campaign := false
+# Multijugador (scripts/net/)
+var net: NetSession
+var lobby_ui: LobbyUi
+var mp_test: MpTest
+var autotest_mp := false
+var autotest_mp_client := false
+var autotest_mp_intruder := false
+## `--autotest-ffa=N`: partida de 3 o 4 equipos, todo IA (0 = no). `--teams=N`: equipos del modo captura.
+## `--autotest-mp=N`: jugadores de la prueba de red (anfitrión + N - 1 invitados).
+var autotest_ffa := 0
+var shot_teams := 2
+var mp_players := 2
+var net_port := NetSession.DEFAULT_PORT
+var net_difficulty := 1   ## dificultad de las IA de la partida en red (la usa la IA que releva a un invitado)
 var campaign_shot := ""
 var ac_start_ms := 0
 var ac_stage := "chapters"
@@ -43,13 +59,26 @@ func _ready() -> void:
 	autotest = args.has("--autotest")
 	autotest_campaign = args.has("--autotest-campaign")
 	finale_mode = args.has("--finale")
+	autotest_mp = args.has("--autotest-mp")
+	autotest_mp_client = args.has("--autotest-mp-client")
+	autotest_mp_intruder = args.has("--autotest-mp-intruder")
 	for a in args:
-		if a.begins_with("--screenshot="):
+		if a.begins_with("--autotest-ffa="):
+			autotest_ffa = clampi(int(a.substr(15)), 3, GameData.MAX_TEAMS)
+			autotest = true
+		elif a.begins_with("--autotest-mp="):
+			mp_players = clampi(int(a.substr(14)), 2, GameData.MAX_TEAMS)
+			autotest_mp = true
+		elif a.begins_with("--teams="):
+			shot_teams = clampi(int(a.substr(8)), 2, GameData.MAX_TEAMS)
+		elif a.begins_with("--screenshot="):
 			shot_path = a.substr(13)
 		elif a == "--battle-shot":
 			battle_shot = true
 		elif a.begins_with("--campaign-shot="):
 			campaign_shot = a.substr(16)
+		elif a.begins_with("--port="):
+			net_port = int(a.substr(7))
 	world = World.new()
 	world.name = "World"
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -83,6 +112,9 @@ func _ready() -> void:
 	controller.setup(world, cam, hud, view)
 	hud.setup(world, controller, cam)
 	hud.start_requested.connect(_start_game)
+	if hud.has_method("set_rivals_available"):
+		hud.call("set_rivals_available", true)   # el mundo ya admite de 2 a 4 equipos
+	world.team_eliminated.connect(_on_team_eliminated)
 	world.game_finished.connect(_on_game_finished)
 	world.epoch_changed.connect(_on_epoch_changed)
 	campaign_ui = load("res://scripts/campaign/campaign_ui.gd").new()
@@ -94,6 +126,24 @@ func _ready() -> void:
 	campaign_ui.menu_back.connect(_on_campaign_menu_back)
 	campaign_ui.end_action.connect(_on_end_action)
 	ac_start_ms = Time.get_ticks_msec()
+	net = NetSession.new()
+	net.name = "Net"
+	add_child(net)
+	net.start_game.connect(_on_net_start_game)
+	net.disconnected.connect(_on_net_disconnected)
+	net.guest_dropped.connect(_on_guest_dropped)
+	net.initial_state_applied.connect(_on_net_initial)
+	lobby_ui = LobbyUi.new()
+	lobby_ui.name = "LobbyUI"
+	add_child(lobby_ui)
+	lobby_ui.setup(net, hud, sfx)
+	lobby_ui.back_to_menu.connect(func(): hud.show_menu())
+	hud.multiplayer_requested.connect(_open_lobby)
+	Commands.bind(world, 0)
+	var join_ip := ""
+	for a in args:
+		if a.begins_with("--join="):
+			join_ip = a.substr(7)
 	if finale_mode:
 		_start_finale_mode()
 	elif autotest_campaign:
@@ -108,6 +158,11 @@ func _ready() -> void:
 	elif Engine.has_meta("open_campaign_menu"):
 		Engine.remove_meta("open_campaign_menu")
 		_open_campaign_menu()
+	elif args.has("--lobby-test") or args.has("--lobby-test-guest"):
+		hud.menu_panel.visible = false
+		lobby_ui.run_test(args.has("--lobby-test-guest"), join_ip, net_port, args, shot_path)
+	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "":
+		_start_net_cli(join_ip)
 	elif autotest or shot_path != "":
 		_start_game(1)
 	else:
@@ -115,19 +170,39 @@ func _ready() -> void:
 
 
 func _start_game(diff: int) -> void:
+	var rivals: int = clampi(int(hud.get("rivals")) if hud.get("rivals") != null else 1, 1, GameData.MAX_TEAMS - 1)
+	var ai_list: Array = []
+	for t in rivals:
+		ai_list.append(t + 1)
+	start_free_game({"difficulty": diff, "era": hud.selected_era, "lock_era": hud.lock_era,
+		"team_count": rivals + 1, "ai_teams": ai_list})
+
+
+## Partida libre en solitario (la llama el menú). params: {era, lock_era, seed, team_count (2 a 4), ai_teams, difficulty}.
+## El jugador lleva el equipo 0 y la IA, el resto (todos contra todos). Sin `seed` (0) el mapa es aleatorio.
+func start_free_game(params: Dictionary) -> void:
 	if started:
 		return
 	started = true
-	var era: int = hud.selected_era
+	var diff: int = clampi(int(params.get("difficulty", 1)), 0, 2)
+	var era: int = int(params.get("era", 0))
+	var n: int = clampi(autotest_ffa if autotest_ffa > 0 else int(params.get("team_count", 2)), 2, GameData.MAX_TEAMS)
 	if shot_path != "":
 		era = 6
-	world.start(diff, 12345 if autotest else 0, era, hud.lock_era)
+		n = shot_teams
+	var ai_list: Array = []
+	for t in range(1, n):
+		ai_list.append(t)
+	var seed_value: int = int(params.get("seed", 0))
+	if autotest or shot_path != "":
+		seed_value = 12345
+	world.watch_mode = autotest_ffa > 0
+	world.start(diff, seed_value, era, bool(params.get("lock_era", false)), n, ai_list)
 	sfx.set_music_era(era)
-	ai = EnemyAI.new()
-	ai.name = "EnemyAI"
-	ai.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(ai)
-	ai.setup(world, GameData.ENEMY, diff)
+	for t in ai_list:
+		var a := _add_ai(t, diff, "EnemyAI" if t == GameData.ENEMY else "EnemyAI%d" % t)
+		if ai == null:
+			ai = a
 	view.on_game_started()
 	var tc = world.get_tc(GameData.PLAYER)
 	if tc != null:
@@ -138,31 +213,61 @@ func _start_game(diff: int) -> void:
 	controller.active = true
 	hud.on_game_started()
 	if autotest or shot_path != "":
-		ai_player = EnemyAI.new()
-		ai_player.name = "PlayerAI"
-		ai_player.process_mode = Node.PROCESS_MODE_PAUSABLE
-		add_child(ai_player)
-		ai_player.setup(world, GameData.PLAYER, 1)
+		ai_player = _add_ai(GameData.PLAYER, 1, "PlayerAI")
 		Engine.time_scale = 6.0 if autotest else 3.0
-		print("AUTOTEST: partida iniciada")
+		print("AUTOTEST: partida iniciada (%d equipos)" % n)
+		if autotest:
+			_print_base_resources()
 		if autotest and not OS.get_cmdline_user_args().has("--no-nav-test"):
 			_nav_test_setup()
+		if autotest:
+			_water_routes()
+			if not OS.get_cmdline_user_args().has("--no-nav-test"):
+				_naval_test_setup()
+
+
+## Crea la IA de un equipo (nodo hijo; se detiene sola al acabar la partida o ser eliminado su equipo).
+func _add_ai(team: int, diff: int, node_name: String) -> EnemyAI:
+	var a := EnemyAI.new()
+	a.name = node_name
+	a.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(a)
+	a.setup(world, team, diff)
+	ais.append(a)
+	return a
 
 
 func _on_epoch_changed(t: int, e: int) -> void:
-	if t == GameData.PLAYER:
+	if t == world.local_team:
 		sfx.set_music_era(e)
+
+
+## Un equipo ha sido eliminado y la partida sigue: el jugador eliminado puede seguir mirando (solo lo que ya había
+## explorado) o salir.
+func _on_team_eliminated(t: int) -> void:
+	if autotest:
+		print("AUTOTEST t=%ds: equipo %d eliminado" % [int(test_time), t])
+	if in_campaign or t != world.local_team or world.game_over or autotest:
+		return
+	controller.cancel_place()
+	controller.clear_selection()
+	if hud.has_method("show_eliminated"):
+		hud.call("show_eliminated")
 
 
 func _on_game_finished(victory: bool) -> void:
 	if in_campaign:
 		return   # en campaña el desenlace lo gestiona el gestor de campaña
 	controller.cancel_place()
-	get_tree().paused = true
+	if world.net == null:
+		get_tree().paused = true
 	sfx.play("victory" if victory else "defeat")
 	hud.show_end(victory)
 	if autotest:
-		_finish_autotest("terminada (%s)" % ("gana jugador" if victory else "gana enemigo"))
+		var who := "gana jugador" if victory else "gana enemigo"
+		if world.team_count > 2:
+			who = "gana el equipo %s" % GameData.team_color_name(world.winner_team) if world.winner_team >= 0 else "sin ganador"
+		_finish_autotest("terminada (%s)" % who)
 
 
 func _process(delta: float) -> void:
@@ -186,6 +291,9 @@ func _process(delta: float) -> void:
 	if not autotest:
 		return
 	test_time += delta
+	_water_tick(delta)
+	if nv_phase >= 0 and nv_phase < 4:
+		_naval_test_tick(delta)
 	if nav_test_units.size() > 0:
 		_nav_test_tick()
 	if nav_test_units.size() > 0 and test_time >= 60.0:
@@ -204,6 +312,9 @@ func _take_screenshots() -> void:
 		ai_player.queue_free()
 		ai_player = null
 	ai.set_process(false)
+	if shot_teams > 2:
+		await _take_ffa_shots()
+		return
 	var tc = world.get_tc(GameData.PLAYER)
 	var base: Vector2 = tc.position if tc != null else World.MAP_SIZE * 0.5
 	var show_at := base + Vector2(170, -210)
@@ -252,6 +363,7 @@ func _take_screenshots() -> void:
 	var p2 := shot_path.replace(".png", "_mapa.png")
 	get_viewport().get_texture().get_image().save_png(p2)
 	print("CAPTURA guardada: ", p2)
+	await _take_water_shots(tc)
 	hud._set_paused(true)
 	await get_tree().create_timer(0.3, true, false, true).timeout
 	await RenderingServer.frame_post_draw
@@ -259,6 +371,185 @@ func _take_screenshots() -> void:
 	get_viewport().get_texture().get_image().save_png(p3)
 	print("CAPTURA guardada: ", p3)
 	_quit()
+
+
+## Partida de 3 o 4 equipos (`--teams=N`): `_ffa_mapa.png` (todo el mapa desde arriba y lejos) y `_ffa_base0.png`,
+## `_ffa_base1.png`... (cada base con tropas de su color).
+func _take_ffa_shots() -> void:
+	for a in ais:
+		if is_instance_valid(a):
+			a.set_process(false)
+	world.set_spectator(world.local_team, true)   # sin niebla, para ver todo el mapa
+	for t in world.teams.size():
+		var tc = world.get_tc(t)
+		if tc == null:
+			continue
+		var dir: Vector2 = (World.MAP_SIZE * 0.5 - tc.position).normalized()
+		var side := Vector2(-dir.y, dir.x)
+		for i in 8:
+			var kind := "soldado" if i % 4 != 3 else "ametrallador"
+			var u = world.spawn_unit(t, kind, tc.position + dir * 120.0 + side * (float(i % 4) * 34.0 - 51.0) + dir * float(i / 4) * 34.0)
+			u.scan_timer = 999.0
+		var q = world.spawn_building(t, "cuartel", tc.position + side * 190.0 + dir * 30.0, true)
+		q.hp = q.max_hp
+	cam.yaw = 0.0
+	cam.zoom = 0.35
+	cam.focus = World.MAP_SIZE * 0.5
+	cam.snap()
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pm := shot_path.replace(".png", "_ffa_mapa.png")
+	get_viewport().get_texture().get_image().save_png(pm)
+	print("CAPTURA guardada: ", pm)
+	cam.zoom = 1.0
+	cam.focus = World.MAP_SIZE * 0.5
+	cam.snap()
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pc := shot_path.replace(".png", "_ffa_centro.png")
+	get_viewport().get_texture().get_image().save_png(pc)
+	print("CAPTURA guardada: ", pc)
+	for t in world.teams.size():
+		var tc2 = world.get_tc(t)
+		if tc2 == null:
+			continue
+		cam.zoom = 1.5
+		cam.focus = tc2.position + Vector2(0, -40)
+		cam.snap()
+		await get_tree().create_timer(0.6, true, false, true).timeout
+		await RenderingServer.frame_post_draw
+		var pb := shot_path.replace(".png", "_ffa_base%d.png" % t)
+		get_viewport().get_texture().get_image().save_png(pb)
+		print("CAPTURA guardada: ", pb)
+	# Aviso al jugador eliminado (seguir mirando o salir)
+	hud.show_eliminated()
+	await get_tree().create_timer(0.3, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pe := shot_path.replace(".png", "_ffa_eliminado.png")
+	get_viewport().get_texture().get_image().save_png(pe)
+	print("CAPTURA guardada: ", pe)
+	_quit()
+
+
+## Capturas del agua: `_naval.png` (puerto del jugador con su bahía y una flota de cada equipo, algunos disparando) y
+## `_rio.png` (el río, la isla central y tropas vadeando).
+func _take_water_shots(tc) -> void:
+	if not world.has_water() or tc == null:
+		return
+	var port_pos: Vector2 = world.find_dock_spot(GameData.PLAYER, tc.position)
+	if port_pos == Vector2.INF:
+		print("CAPTURA naval omitida: sin sitio para el Puerto")
+		return
+	world.spawn_building(GameData.PLAYER, "puerto", port_pos, true)
+	# Puntos de agua profunda alrededor del puerto, separados entre sí (los más cercanos, para los barcos pequeños).
+	var order: Array = [[1, "pesquero"], [1, "piragua"], [0, "trirreme"], [1, "trirreme"], [1, "galera"], [0, "galeon"], [1, "galeon"],
+		[1, "fragata"], [0, "destructor"], [1, "destructor"], [1, "submarino"], [0, "submarino"], [1, "crucero"], [0, "crucero"]]
+	var spots: Array = []
+	var rr := 130.0
+	while rr < 1500.0 and spots.size() < order.size():
+		var steps := int(TAU * rr / 60.0)
+		for i in steps:
+			var q: Vector2 = port_pos + Vector2.from_angle(float(i) * TAU / float(steps) + rr * 0.01) * rr
+			if q.x < 40 or q.y < 40 or q.x > World.MAP_SIZE.x - 40 or q.y > World.MAP_SIZE.y - 40 or world.water_at(q) != 2:
+				continue
+			var ok := true
+			for o in spots:
+				if o.distance_to(q) < 72.0:
+					ok = false
+					break
+			if ok and spots.size() < order.size():
+				spots.append(q)
+		rr += 50.0
+	var ships: Array = []
+	for i in spots.size():
+		var u = world.spawn_unit(int(order[i][0]), String(order[i][1]), spots[i])
+		u.scan_timer = 999.0
+		u.def = u.def.duplicate()
+		u.def["invulnerable"] = true   # la captura no debe hundir a nadie
+		ships.append(u)
+	# Cada barco del jugador apunta al enemigo más cercano.
+	for u in ships:
+		if u.team != GameData.PLAYER:
+			continue
+		var best = null
+		for e in ships:
+			if e.team != u.team and (best == null or e.position.distance_to(u.position) < best.position.distance_to(u.position)):
+				best = e
+		if best != null:
+			u.target = best
+			u.state = Unit.State.ATTACK
+	print("CAPTURA naval: puerto ", port_pos, " barcos ", ships.size(), " primer punto ", spots[0] if spots.size() > 0 else "-")
+	var center := Vector2.ZERO
+	for q in spots:
+		center += q
+	center /= maxf(float(spots.size()), 1.0)
+	cam.focus = (center + port_pos) * 0.5
+	cam.zoom = 1.45
+	cam.yaw = 0.0
+	cam.snap()
+	controller.select([ships[0], ships[1]] if ships.size() > 1 else [])
+	await get_tree().create_timer(1.5, true, false, true).timeout
+	Engine.time_scale = 0.02
+	for i in ships.size():
+		if Entity.alive(ships[i]) and i % 3 != 1:
+			ships[i].attack_anim = 0.3
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	Engine.time_scale = 1.0
+	var pn := shot_path.replace(".png", "_naval.png")
+	get_viewport().get_texture().get_image().save_png(pn)
+	print("CAPTURA guardada: ", pn)
+	controller.clear_selection()
+	# Plano cercano de los barcos grandes (modelos, velas, estelas y destellos).
+	var big: Array = []
+	for u in ships:
+		if Entity.alive(u) and u.kind in ["galeon", "fragata", "destructor", "crucero", "submarino"]:
+			big.append(u)
+	if not big.is_empty():
+		var bc := Vector2.ZERO
+		for u in big:
+			bc += u.position
+		cam.focus = bc / float(big.size())
+		cam.zoom = 2.3
+		cam.snap()
+		Engine.time_scale = 0.02   # el fotograma tarda con el render por software: que el destello no se apague antes de la captura
+		for u in ships:
+			u.attack_anim = 0.3
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		Engine.time_scale = 1.0
+		var pc := shot_path.replace(".png", "_naval_cerca.png")
+		get_viewport().get_texture().get_image().save_png(pc)
+		print("CAPTURA guardada: ", pc)
+	# El río: isla central y un vado con tropas cruzando (se revela el mapa para ver el cauce entero).
+	if world.fog != null:
+		world.fog._reveal(World.MAP_SIZE * 0.5, 2200.0)
+	var ford := Vector2(31, 34) * World.WATER_CELL + Vector2(16, 16)
+	for i in 8:
+		var k := "arquero" if GameData.UNITS.has("arquero") and i % 3 == 0 else ("tanque" if i == 7 and GameData.UNITS.has("tanque") else "soldado")
+		var uu = world.spawn_unit(GameData.PLAYER, k, ford + Vector2(-90 + float(i % 4) * 22, 70 + float(i / 4) * 22))
+		uu.scan_timer = 999.0
+		uu.ai_ignore = true
+		uu.order_move(ford + Vector2(190, -170) + Vector2(float(i % 4) * 14, float(i / 4) * 14))
+	cam.focus = (ford + World.MAP_SIZE * 0.5) * 0.5 + Vector2(40, 0)
+	cam.zoom = 1.25
+	cam.snap()
+	await get_tree().create_timer(2.2, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pr := shot_path.replace(".png", "_rio.png")
+	get_viewport().get_texture().get_image().save_png(pr)
+	print("CAPTURA guardada: ", pr)
+	# Esquina noroeste: el río sale del mapa y se funde con el mar exterior (sin escalón con las colinas).
+	if world.fog != null:
+		world.fog._reveal(Vector2(300, 300), 900.0)
+	cam.focus = Vector2(240, 240)
+	cam.zoom = 0.6
+	cam.snap()
+	await get_tree().create_timer(0.5, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pe := shot_path.replace(".png", "_esquina.png")
+	get_viewport().get_texture().get_image().save_png(pe)
+	print("CAPTURA guardada: ", pe)
 
 
 ## Captura de una refriega de la Edad de Piedra (garroteros, honderos y aldeanos de los dos bandos), para revisar
@@ -464,11 +755,287 @@ func _nav_test_report() -> void:
 	nav_t2 = null
 
 
+# ---------------------------------------------------------------- Agua y guerra naval (autotest)
+
+var water_viol := 0
+var water_viol_t := 0.0
+var water_land_route := false
+var water_sea_route := false
+# Prueba naval: fases 0 pesca, 1 combate, 2 órdenes de mover al otro medio, 3 informe, 4 hecha; -1 no iniciada.
+var nv_phase := -1
+var nv_t := 0.0
+var nv_units: Array = []
+var nv_port: Building = null
+var nv_fish: ResourceNode = null
+var nv_fisher: Unit = null
+var nv_galley_p: Unit = null
+var nv_galley_e: Unit = null
+var nv_ship: Unit = null
+var nv_walker: Unit = null
+var nv_dir := Vector2.RIGHT
+var nv_p := Vector2.ZERO
+var nv_res := {}
+
+
+## Cuenta cada segundo las unidades en el medio que no es el suyo.
+func _water_tick(delta: float) -> void:
+	water_viol_t += delta
+	if water_viol_t < 1.0:
+		return
+	water_viol_t = 0.0
+	for u in world.units:
+		var w := world.water_at(u.position)
+		if (u.is_ship and w == 0) or (not u.is_ship and w == 2):
+			water_viol += 1
+
+
+## Rutas entre bases: por tierra entre todos los Centros Urbanos (nav) y por agua entre todos los puertos posibles (nav_sea).
+func _water_routes() -> void:
+	var tcs: Array = []
+	for t in world.teams.size():
+		var c = world.get_tc(t)
+		if c == null:
+			return
+		tcs.append(c)
+	var nv: Pathfinder = world.nav
+	var cells: Array = []
+	for c in tcs:
+		cells.append(nv.nearest_free(nv.to_cell(c.position), Vector2i(-1, -1), -1, 40))
+	water_land_route = true
+	for k in cells.size():
+		var ck: Vector2i = cells[k]
+		if ck.x < 0 or nv.comp[ck.y * nv.cols + ck.x] != nv.comp[cells[0].y * nv.cols + cells[0].x]:
+			water_land_route = false
+	var docks: Array = []
+	for k in tcs.size():
+		docks.append(world.find_dock_spot(k, tcs[k].position))
+	water_sea_route = true
+	var ns: Pathfinder = world.nav_sea
+	var sc0 := Vector2i(-1, -1)
+	for k in docks.size():
+		if docks[k] == Vector2.INF:
+			water_sea_route = false
+			continue
+		var sk := ns.nearest_free(ns.to_cell(world.nearest_water(docks[k], true)), Vector2i(-1, -1), -1, 40)
+		if k == 0:
+			sc0 = sk
+		if sk.x < 0 or sc0.x < 0 or ns.comp[sk.y * ns.cols + sk.x] != ns.comp[sc0.y * ns.cols + sc0.x]:
+			water_sea_route = false
+	print("AUTOTEST agua: celdas de agua=%d, ruta por tierra entre Centros Urbanos=%s, ruta por agua entre puertos=%s (puertos %s)" % [
+		world.water_cells, str(water_land_route), str(water_sea_route), str(docks)])
+
+
+func _nv_spawn(t: int, k: String, p: Vector2) -> Unit:
+	var u := world.spawn_unit(t, k, p)
+	u.ai_ignore = true
+	nv_units.append(u)
+	return u
+
+
+func _nv_remove(u) -> void:
+	if u != null and is_instance_valid(u) and not u.dead:
+		u.dead = true
+		world.units.erase(u)
+		world.pop_count[u.team] -= 1
+		u.queue_free()
+	nv_units.erase(u)
+
+
+## Prueba naval lejos de las bases (en el río): Puerto del jugador en find_dock_spot, sigilo del submarino
+## (no visible salvo con un barco cerca), pesca y entrega, combate galera contra galera y órdenes de mover al otro medio.
+func _naval_test_setup() -> void:
+	nv_phase = 4   # si algo falla antes de empezar, se informa como no hecha
+	var spot := world.find_dock_spot(GameData.PLAYER, world.river_center(0.25))
+	if spot == Vector2.INF:
+		print("AUTOTEST naval: sin sitio para el puerto de prueba")
+		return
+	nv_p = spot
+	var wd := world.nearest_water(spot, true)
+	nv_dir = (wd - spot).normalized() if wd.distance_to(spot) > 1.0 else Vector2.RIGHT
+	nv_port = world.spawn_building(GameData.PLAYER, "puerto", spot, true)
+	# 1) Sigilo: un submarino enemigo a 215-250 px del puerto (a la vista, pero a más de 160 px del borde) no se ve...
+	var sp := Vector2.INF
+	for ang in [0.0, 0.5, -0.5, 1.0, -1.0]:
+		for d in [215.0, 225.0, 235.0, 245.0]:
+			var c: Vector2 = spot + nv_dir.rotated(ang) * d
+			if world.is_deep(c) and sp == Vector2.INF:
+				sp = c
+	if sp == Vector2.INF:
+		print("AUTOTEST naval: sin agua profunda para el submarino de prueba")
+		return
+	var sub := _nv_spawn(GameData.ENEMY, "submarino", sp)
+	world.fog.update_now()
+	var hidden: bool = not sub.visible and not world.is_detected(sub, GameData.PLAYER)
+	# ... y con un barco del jugador a menos de 160 px, sí.
+	var spot_b := world.nearest_water(sp + (sp - spot).normalized().rotated(1.57) * 90.0, true)
+	var piragua := _nv_spawn(GameData.PLAYER, "piragua", spot_b)
+	var seen_near: bool = world.is_detected(sub, GameData.PLAYER)
+	world.fog.update_now()
+	var seen: bool = sub.visible and seen_near
+	nv_res["sigilo"] = hidden and seen
+	nv_res["sigilo_detalle"] = "oculto=%s visto_con_barco=%s dist_barco=%.0f" % [str(hidden), str(seen), piragua.position.distance_to(sub.position)]
+	_nv_remove(piragua)
+	_nv_remove(sub)
+	world.fog.update_now()
+	# 2) Pesca: un pesquero y un banco de peces cerca del puerto
+	var fp: Vector2 = spot + nv_dir * (wd.distance_to(spot) + 90.0)
+	if not world.is_deep(fp):
+		fp = wd
+	nv_fish = world.spawn_resource("food", fp, 200.0, false, -1, true)
+	nv_fisher = _nv_spawn(GameData.PLAYER, "pesquero", world.nearest_water(spot))
+	nv_fisher.order_gather(nv_fish)
+	nv_phase = 0
+	nv_t = 0.0
+	print("AUTOTEST naval: puerto en %s, banco de peces en %s" % [str(spot), str(fp)])
+
+
+func _naval_test_tick(delta: float) -> void:
+	nv_t += delta
+	match nv_phase:
+		0:
+			if nv_fisher.delivered >= 10.0 or nv_t > 120.0:
+				nv_res["pesca"] = nv_fisher.delivered >= 10.0
+				nv_res["pesca_detalle"] = "entregado=%.0f en %.0fs" % [nv_fisher.delivered, nv_t]
+				_nv_remove(nv_fisher)
+				if is_instance_valid(nv_fish) and not nv_fish.dead:
+					nv_fish.take(1.0e9)
+				# Combate: galera del jugador contra galera enemiga en agua profunda, a unos 190 px
+				var g1 := Vector2.INF
+				var g2 := Vector2.INF
+				for d in [150.0, 170.0, 190.0, 210.0, 230.0]:
+					var c: Vector2 = nv_p + nv_dir * d
+					if g1 == Vector2.INF and world.is_deep(c):
+						g1 = c
+				for k in 16:
+					var c2: Vector2 = g1 + Vector2.from_angle(float(k) * TAU / 16.0) * 190.0
+					if g1 != Vector2.INF and g2 == Vector2.INF and world.is_deep(c2) and c2.distance_to(nv_p) > 120.0:
+						g2 = c2
+				if g2 == Vector2.INF:
+					nv_res["combate"] = false
+					nv_res["combate_detalle"] = "sin agua para el combate"
+					nv_phase = 2
+					nv_t = 0.0
+					_naval_start_orders()
+					return
+				nv_galley_p = _nv_spawn(GameData.PLAYER, "galera", g1)
+				nv_galley_e = _nv_spawn(GameData.ENEMY, "galera", g2)
+				nv_phase = 1
+				nv_t = 0.0
+		1:
+			var pd := not Entity.alive(nv_galley_p)
+			var ed := not Entity.alive(nv_galley_e)
+			if pd or ed or nv_t > 200.0:
+				nv_res["combate"] = pd or ed
+				nv_res["combate_detalle"] = "jugador hundida=%s enemiga hundida=%s en %.0fs" % [str(pd), str(ed), nv_t]
+				_nv_remove(nv_galley_p)
+				_nv_remove(nv_galley_e)
+				nv_phase = 2
+				nv_t = 0.0
+				_naval_start_orders()
+		2:
+			var ship_done: bool = nv_ship.state == Unit.State.IDLE
+			var walk_done: bool = nv_walker.state == Unit.State.IDLE
+			if (ship_done and walk_done and nv_t > 3.0) or nv_t > 60.0:
+				var ship_ok: bool = ship_done and world.water_at(nv_ship.position) > 0
+				var walk_ok: bool = walk_done and world.water_at(nv_walker.position) != 2
+				nv_res["orden_barco_a_tierra"] = ship_ok
+				nv_res["orden_tierra_a_agua"] = walk_ok
+				nv_res["ordenes_detalle"] = "barco %s agua=%d estado=%d; terrestre %s agua=%d estado=%d (%.0fs)" % [
+					str(nv_ship.position), world.water_at(nv_ship.position), nv_ship.state,
+					str(nv_walker.position), world.water_at(nv_walker.position), nv_walker.state, nv_t]
+				nv_phase = 3
+		3:
+			_naval_test_report()
+
+
+## Un barco recibe la orden de ir a tierra firme y una unidad de tierra la de ir al agua profunda.
+func _naval_start_orders() -> void:
+	nv_ship = _nv_spawn(GameData.PLAYER, "piragua", world.nearest_water(nv_p))
+	var inland: Vector2 = nv_p - nv_dir * 300.0
+	if not world.is_land(inland):
+		inland = world.nearest_land(inland)
+	nv_ship.order_move(inland)
+	nv_walker = _nv_spawn(GameData.PLAYER, "garrotero", world.nearest_land(nv_p - nv_dir * 60.0))
+	var deep := world.nearest_water(nv_p + nv_dir * 200.0, true)
+	nv_walker.order_move(deep)
+
+
+func _naval_test_report() -> void:
+	for u in nv_units.duplicate():
+		_nv_remove(u)
+	if is_instance_valid(nv_port) and not nv_port.dead:
+		nv_port.dead = true
+		world.buildings.erase(nv_port)
+		world.nav.remove_building(nv_port.position, nv_port.radius)
+		world.nav_big.remove_building(nv_port.position, nv_port.radius)
+		nv_port.queue_free()
+	nv_phase = 4
+	print("AUTOTEST naval: sigilo %s (%s)" % ["OK" if nv_res.get("sigilo", false) else "FALLO", str(nv_res.get("sigilo_detalle", ""))])
+	print("AUTOTEST naval: pesca %s (%s)" % ["OK" if nv_res.get("pesca", false) else "FALLO", str(nv_res.get("pesca_detalle", ""))])
+	print("AUTOTEST naval: combate %s (%s)" % ["OK" if nv_res.get("combate", false) else "FALLO", str(nv_res.get("combate_detalle", ""))])
+	print("AUTOTEST naval: ordenes %s (%s)" % ["OK" if nv_res.get("orden_barco_a_tierra", false) and nv_res.get("orden_tierra_a_agua", false) else "FALLO", str(nv_res.get("ordenes_detalle", ""))])
+
+
+## Informe de la IA naval de los dos equipos; devuelve los fallos (sin puerto al final de la partida).
+func _naval_ia_report(game_ended: bool) -> Array:
+	var out: Array = []
+	for t in world.teams.size():
+		var fishers := 0
+		for u in world.team_units(t):
+			if u.is_fishing():
+				fishers += 1
+		var ports := world.team_buildings(t, "puerto").size()
+		print("AUTOTEST naval-ia: equipo %d puertos=%d pesqueros=%d barcos_guerra_entrenados=%d barcos_perdidos=%d" % [
+			t, ports, fishers, world.warships_built[t], world.warships_lost[t]])
+		if world.is_eliminated(t):
+			continue
+		if ports == 0 and not game_ended:
+			out.append("la IA del equipo %d no tiene puerto" % t)
+		elif int(world.warships_built[t]) == 0 and not game_ended:
+			out.append("la IA del equipo %d no ha entrenado barcos de guerra" % t)
+	return out
+
+
+## Motivos de fallo del autotest del agua (vacío = todo bien).
+func _water_failures() -> Array:
+	var out: Array = []
+	if water_viol > 0:
+		out.append("%d violaciones de medio (unidad de tierra en agua profunda o barco en tierra)" % water_viol)
+	if not water_land_route:
+		out.append("no hay ruta por tierra entre los Centros Urbanos")
+	if not water_sea_route:
+		out.append("no hay ruta por agua entre los puertos")
+	if OS.get_cmdline_user_args().has("--no-nav-test"):
+		pass   # pruebas de rutas y naval desactivadas a propósito
+	elif nv_res.is_empty():
+		out.append("la prueba naval no se completó")
+	else:
+		for k in ["sigilo", "pesca", "combate", "orden_barco_a_tierra", "orden_tierra_a_agua"]:
+			if not nv_res.get(k, false):
+				out.append("prueba naval '%s'" % k)
+	return out
+
+
+## Recursos a menos de 800 px de cada Centro Urbano al empezar: comprueba que el río no deja a una base sin ellos.
+func _print_base_resources() -> void:
+	for t in world.teams.size():
+		var tc = world.get_tc(t)
+		if tc == null:
+			continue
+		var tot := {}
+		for r in world.resources:
+			if r.is_fish or r.is_farm or r.position.distance_to(tc.position) > 800.0:
+				continue
+			tot[r.res_type] = int(tot.get(r.res_type, 0)) + int(r.amount)
+		print("AUTOTEST recursos base equipo=%d: %s" % [t, str(tot)])
+
+
 func _print_status() -> void:
-	for t in 2:
-		print("AUTOTEST t=%ds equipo=%d epoca=%d pob=%d/%d edificios=%d comida=%d madera=%d oro=%d piedra=%d" % [
+	for t in world.teams.size():
+		print("AUTOTEST t=%ds equipo=%d epoca=%d pob=%d/%d edificios=%d comida=%d madera=%d oro=%d piedra=%d%s" % [
 			int(test_time), t, world.epoch(t), world.pop(t), world.pop_cap(t), world.team_buildings(t).size(),
-			int(world.res(t, "food")), int(world.res(t, "wood")), int(world.res(t, "gold")), int(world.res(t, "stone"))])
+			int(world.res(t, "food")), int(world.res(t, "wood")), int(world.res(t, "gold")), int(world.res(t, "stone")),
+			" ELIMINADO" if world.is_eliminated(t) else ""])
 
 
 func _finish_autotest(reason: String) -> void:
@@ -490,10 +1057,173 @@ func _finish_autotest(reason: String) -> void:
 					and (sk.z <= 0.0 or tr.position.distance_to(Vector2(sk.x, sk.y)) >= sk.z):
 				viol += 1
 	print("AUTOTEST arboles: unidades solapando troncos=%d de %d unidades" % [viol, world.units.size()])
-	var max_epoch := maxi(world.epoch(0), world.epoch(1))
-	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
+	var max_epoch := 0
+	for t in world.teams.size():
+		max_epoch = maxi(max_epoch, world.epoch(t))
+	print("AUTOTEST agua: violaciones=%d celdas_agua=%d ruta_tierra_centros=%s ruta_agua_puertos=%s" % [
+		water_viol, world.water_cells, str(water_land_route), str(water_sea_route)])
+	if nv_phase >= 0 and nv_phase < 4:
+		print("AUTOTEST naval: prueba incompleta (fase %d)" % nv_phase)
+	var fails := _water_failures()
+	fails.append_array(_naval_ia_report(reason.begins_with("terminada")))
 	Engine.time_scale = 1.0
+	if not fails.is_empty():
+		print("AUTOTEST FALLO: %s" % "; ".join(PackedStringArray(fails)))
+		_quit(1)
+		return
+	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
 	_quit()
+
+
+# ================================================================ Multijugador
+
+## Arranque por línea de órdenes: `--host [--players=N] [--era=N]`, `--join=IP --pin=NNNN`, `--port=N` y las pruebas
+## `--autotest-mp[-client|-intruder]`.
+func _start_net_cli(join_ip: String) -> void:
+	var args := OS.get_cmdline_user_args()
+	hud.menu_panel.visible = false
+	var pin := ""
+	var players := mp_players if autotest_mp else 2
+	var era := 0
+	for a in args:
+		if a.begins_with("--pin="):
+			pin = a.substr(6)
+		elif a.begins_with("--players="):
+			players = int(a.substr(10))
+		elif a.begins_with("--era="):
+			era = int(a.substr(6))
+		elif a.begins_with("--name="):
+			net.player_name = a.substr(7)
+	if join_ip != "" or autotest_mp_client or autotest_mp_intruder:
+		var ip := join_ip if join_ip != "" else "127.0.0.1"
+		var err := net.join(ip, pin, net_port)
+		print("MP: uniéndose a %s:%d (%s)" % [ip, net_port, error_string(err)])
+		if autotest_mp_intruder:
+			net.connected.connect(func():
+				print("MP INTRUSO: ENTRÓ (fallo de seguridad)")
+				_quit(1))
+			get_tree().create_timer(12.0, true, false, true).timeout.connect(func():
+				print("MP INTRUSO: sin respuesta")
+				_quit(0))
+		elif autotest_mp_client:
+			mp_test = MpTest.new()
+			add_child(mp_test)
+			mp_test.setup(self, true)
+		return
+	var err2 := net.host(net_port, players)
+	print("MP: anfitrión en el puerto %d (%s); PIN %s; jugadores %d; IPs: %s" % [net_port, error_string(err2), net.pin, players, str(NetSession.local_ips())])
+	if err2 != OK:
+		_quit(1)
+		return
+	var params := {"era": era, "lock_era": false, "seed": randi()}
+	if autotest_mp:
+		params = {"era": 0, "lock_era": false, "seed": 12345, "time_scale": 4.0, "team_count": mp_players, "ai_teams": [], "difficulty": 1}
+		mp_test = MpTest.new()
+		add_child(mp_test)
+		mp_test.setup(self, false)
+		# Intruso con PIN incorrecto (antes de que entre el invitado) e invitado legítimo
+		var bad := "%04d" % ((int(net.pin) + 1) % 10000)
+		MpTest.spawn_process(net_port, bad, "--autotest-mp-intruder")
+		# Los invitados legítimos esperan a que el intruso haya sido rechazado (con una sola plaza libre, si el intruso
+		# llegara tarde, ENet lo descartaría en silencio); máximo 10 s.
+		var waited := 0.0
+		while net.auth_failures < 1 and waited < 10.0:
+			await get_tree().create_timer(0.25, true, false, true).timeout
+			waited += 0.25
+		await get_tree().create_timer(0.5, true, false, true).timeout
+		for k in mp_players - 1:
+			var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
+			print("AUTOTEST MP: invitado %d lanzado (pid %d)" % [k + 1, pid])
+			await get_tree().create_timer(1.0, true, false, true).timeout
+	net.peer_joined.connect(func(_id, _team):
+		if net.all_joined():
+			net.begin_game(params))
+
+
+## Empieza la partida en red (en el anfitrión y en el invitado). Ver NetSession.start_game.
+func _on_net_start_game(params: Dictionary) -> void:
+	if started:
+		return
+	started = true
+	var team := int(params.get("team", 0))
+	var era := int(params.get("era", 0))
+	var lock := bool(params.get("lock_era", false))
+	var n: int = clampi(int(params.get("team_count", 2)), 2, GameData.MAX_TEAMS)
+	var diff: int = clampi(int(params.get("difficulty", 1)), 0, 2)
+	net_difficulty = diff
+	var ai_list: Array = params.get("ai_teams", []) if params.get("ai_teams") is Array else []
+	world.local_team = team
+	if net.is_host:
+		world.remote_teams = net.guest_teams()
+		world.start(diff, int(params.get("seed", 0)), era, lock, n, ai_list)
+		net.host_world_ready(world)
+		for t in ai_list:
+			_add_ai(int(t), diff, "EnemyAI%d" % int(t))
+	else:
+		world.start_replica(era, lock, n)
+		net.guest_world_ready(world)
+	Commands.bind(world, team, null if net.is_host else net)
+	sfx.set_music_era(era)
+	view.on_game_started()
+	_focus_own_base()
+	cam.zoom = 1.6
+	cam.yaw = 0.0
+	cam.snap()
+	controller.active = true
+	hud.on_game_started()
+	if params.has("time_scale"):
+		Engine.time_scale = float(params["time_scale"])
+	if autotest_mp or autotest_mp_client:
+		ai_player = _add_ai(team, 2, "PlayerAI")
+		print("AUTOTEST MP: partida iniciada (equipo %d, %s)" % [team, "anfitrión" if net.is_host else "invitado"])
+
+
+func _focus_own_base() -> void:
+	var tc = world.get_tc(world.local_team)
+	if tc != null:
+		cam.focus = tc.position + Vector2(0, -60)
+		cam.snap()
+
+
+func _on_net_initial() -> void:
+	_focus_own_base()
+
+
+## Un invitado se ha ido con la partida en marcha: la IA toma su pueblo (si no estaba ya eliminado) y se avisa a todos.
+func _on_guest_dropped(team: int, pname: String) -> void:
+	if world == null or not net.is_host:
+		return
+	var nm := pname if pname != "" else "Un jugador"
+	var msg := "%s se ha desconectado" % nm
+	if not world.is_eliminated(team) and not world.game_over:
+		_add_ai(team, net_difficulty, "EnemyAI%d" % team)
+		msg += "; la IA toma su pueblo"
+	print("MP: ", msg)
+	hud.show_message(msg)
+	if sfx != null:
+		sfx.play("error")
+	for g in net.guests.values():
+		net.send_message(g.team, msg, Vector2.INF, false)
+
+
+## Conexión perdida: aviso y vuelta al menú (o fin del proceso en las pruebas).
+func _on_net_disconnected(reason: String) -> void:
+	print("MP: desconectado: ", reason)
+	if lobby_ui != null and lobby_ui.is_open():
+		return   # la sala (lobby_ui.gd) muestra el motivo y deja volver a intentarlo
+	if autotest_mp_intruder:
+		print("MP INTRUSO: rechazado (%s)" % reason)
+		_quit(0)
+		return
+	if autotest_mp or autotest_mp_client:
+		print("AUTOTEST MP FALLO: desconexión (%s)" % reason)
+		_quit(1)
+		return
+	hud.show_message(reason)
+	await get_tree().create_timer(2.5, true, false, true).timeout
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	_reload_scene()
 
 
 # ================================================================ Campaña
@@ -501,6 +1231,11 @@ func _finish_autotest(reason: String) -> void:
 func _open_campaign_menu() -> void:
 	hud.menu_panel.visible = false
 	campaign_ui.show_campaign_menu(campaign_script.read_progress())
+
+
+func _open_lobby() -> void:
+	hud.menu_panel.visible = false
+	lobby_ui.open()
 
 
 func _on_campaign_menu_back() -> void:
@@ -874,6 +1609,8 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			var camps := world.team_buildings(GameData.ENEMY, "campamento_kharo")
 			_ac_check(camps.size() == 1, tag + ": falta el campamento_kharo")
 			_ac_check((camps[0].def["trains"] as Array).is_empty() and camps[0].max_hp <= 300.0, tag + ": el campamento debe ser débil y no entrenar")
+		1:
+			_ac_check(hud.build_options().has("puerto"), tag + ": el Puerto debe ser construible")
 		4:
 			_ac_check(world.team_buildings(GameData.ENEMY, "torre").size() >= 4, tag + ": faltan las 4 torres kharas")
 			_ac_check(is_equal_approx(float(world.tower_mult[GameData.ENEMY]), 1.4), tag + ": alcance de torres +40 %")
@@ -998,6 +1735,12 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 				world.spawn_building(GameData.ENEMY, kind2, sp, true)
 			for b2 in world.team_buildings(GameData.ENEMY, kind2):
 				b2.die()
+		"sink_ships":
+			# Hunde n barcos kharos: los crea en el agua del centro y los destruye.
+			var wp: Vector2 = world.nearest_water(World.MAP_SIZE * 0.5, true)
+			for k in int(d.get("n", 1)):
+				var sh = world.spawn_unit(GameData.ENEMY, "piragua", wp + Vector2(30.0 * float(k), 0))
+				sh.die()
 		"destroy_tc":
 			var etc = world.get_tc(GameData.ENEMY)
 			if etc != null:
@@ -1031,6 +1774,10 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 func _ac_capture(o: Dictionary, tag: String) -> bool:
 	var d: Dictionary = o["d"]
 	var sb = world.team_buildings(GameData.NEUTRAL, String(d["kind"]))[0]
+	# Los centinelas navales del río vigilan la isla: el jugador debe hundirlos antes de capturarla.
+	for u in world.team_units(GameData.ENEMY):
+		if u.is_ship:
+			u.die()
 	var foe = world.spawn_unit(GameData.ENEMY, "garrotero", sb.position + Vector2(120, 60))
 	foe.sight = 0.0
 	foe.scan_timer = 1.0e9

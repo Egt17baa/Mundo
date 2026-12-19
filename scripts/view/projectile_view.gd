@@ -85,7 +85,7 @@ func _process(delta: float) -> void:
 
 func _update() -> void:
 	var p: Vector2 = proj.position
-	var ground := Coords.ground_height(p)
+	var ground := Coords.surface_height(p)
 	var t := 0.5
 	if Entity.alive(proj.target):
 		var d: float = p.distance_to(proj.target.position)
@@ -113,7 +113,7 @@ func _impact() -> void:
 	var fog = FxView.fog
 	if fog != null and not fog.is_visible_at(Coords.to2(_last)):
 		return
-	var gp := Vector3(_last.x, maxf(_last.y - 0.8, Coords.ground_height(Coords.to2(_last))), _last.z)
+	var gp := Vector3(_last.x, maxf(_last.y - 0.8, Coords.surface_height(Coords.to2(_last))), _last.z)
 	match _style:
 		"bullet":
 			FxView.sparks(host, _last, 0.7)

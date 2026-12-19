@@ -12,6 +12,10 @@ var team := -1
 var dead := false
 var selected := false
 var variant := 0
+## Banco de peces (comida en el agua profunda): solo lo pescan los pesqueros.
+var is_fish := false
+## Identificador de red (ver scripts/net/).
+var net_id := 0
 
 
 func setup(w, type: String, amt: float, farm: bool = false, owner_team: int = -1) -> void:
@@ -36,6 +40,8 @@ func setup(w, type: String, amt: float, farm: bool = false, owner_team: int = -1
 func display_name() -> String:
 	if is_farm:
 		return "Granja"
+	if is_fish:
+		return "Banco de peces"
 	match res_type:
 		"wood":
 			return "Árbol"

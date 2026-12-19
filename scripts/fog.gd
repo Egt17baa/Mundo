@@ -20,6 +20,13 @@ var seen := PackedByteArray()
 var img: Image
 var tex: ImageTexture
 var timer := 0.0
+## Solo cálculo (niebla de un equipo remoto en el anfitrión): sin textura ni cambios de visibilidad.
+var compute_only := false
+## Equipo eliminado que sigue mirando la partida: la niebla queda congelada (lo explorado se ve en directo, lo no
+## explorado sigue oculto).
+var spectator := false
+## Solo capturas de prueba: con `spectator`, abre todo el mapa.
+var reveal_all := false
 
 
 func setup(wd, t: int) -> void:
@@ -31,9 +38,10 @@ func setup(wd, t: int) -> void:
 	explored.fill(0)
 	seen.resize(w * h)
 	seen.fill(0)
-	img = Image.create(w, h, false, Image.FORMAT_LA8)
-	img.fill(Color(0, 0, 0, 1))
-	tex = ImageTexture.create_from_image(img)
+	if not compute_only:
+		img = Image.create(w, h, false, Image.FORMAT_LA8)
+		img.fill(Color(0, 0, 0, 1))
+		tex = ImageTexture.create_from_image(img)
 	update_now()
 
 
@@ -46,12 +54,19 @@ func _process(delta: float) -> void:
 
 func update_now() -> void:
 	seen.fill(0)
-	for u in world.units:
-		if u.team == team:
-			_reveal(u.position, u.sight)
-	for b in world.buildings:
-		if b.team == team:
-			_reveal(b.position, b.radius + (230.0 if b.complete else 110.0))
+	if spectator:
+		if reveal_all:
+			explored.fill(1)
+		seen = explored.duplicate()
+	else:
+		for u in world.units:
+			if u.team == team:
+				_reveal(u.position, u.sight)
+		for b in world.buildings:
+			if b.team == team:
+				_reveal(b.position, b.radius + (230.0 if b.complete else 110.0))
+	if compute_only:
+		return
 	var data := PackedByteArray()
 	data.resize(w * h * 2)
 	for i in w * h:
@@ -95,7 +110,8 @@ func is_explored_at(p: Vector2) -> bool:
 func _apply_to_enemies() -> void:
 	for u in world.units:
 		if u.team != team:
-			u.visible = is_visible_at(u.position)
+			# Un submarino enemigo solo se ve si un barco, torre o puerto propio está a 160 px o menos.
+			u.visible = is_visible_at(u.position) and world.is_detected(u, team)
 	for b in world.buildings:
 		if b.team != team:
 			b.visible = is_explored_at(b.position)

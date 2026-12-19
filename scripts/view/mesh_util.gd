@@ -129,7 +129,7 @@ static func part(st: SurfaceTool, shape: String, xf: Transform3D, col: Color) ->
 	st.set_color(col.srgb_to_linear())   # los colores de vértice se interpretan como lineales
 	var layer := classify(col)
 	var uv := Vector2(float(layer + 1), (2.4 if domain == 1 else (1.3 if domain == 3 else 1.0)))
-	var uv2 := Vector2(1.0 if layer == L_NINGUNA and _is_foliage(col) and domain != 1 and domain != 3 else 0.0, 1.0)
+	var uv2 := Vector2(1.0 if layer == L_NINGUNA and _is_foliage(col) and domain != 1 and domain != 3 and domain != 4 else 0.0, 1.0)
 	if domain == 3 and col.s > 0.16:
 		uv2.y = 0.5   # chapa pintada: metálico reducido
 	for i in idx:
@@ -176,6 +176,8 @@ static func classify(c: Color) -> int:
 		if hh < 0.12 and ss > 0.3 and vv < 0.6:
 			return L_MADERA
 		return L_METAL
+	if domain == 4:   # barcos de madera: casco y cubierta de madera, el resto (pintura, bronce) de color liso
+		return L_MADERA if (hh < 0.13 and ss > 0.3 and vv < 0.7) else L_NINGUNA
 	var skin := hh < 0.12 and ss > 0.2 and ss < 0.62 and vv > 0.55
 	if domain == 1:
 		if skin:
@@ -238,8 +240,13 @@ static func shape(st: SurfaceTool, name: String, pos: Vector3, size: Vector3, co
 	part(st, name, _xf(pos, size, yaw, tilt), col)
 
 
-## Dominio por la clave de la malla: "u..." unidades (vehículos = 3), "r..." recursos, "pj:" proyectiles, "atree" árbol madre; el resto, edificios.
+## Dominio por la clave de la malla: "u..." unidades (vehículos = 3, barcos de madera = 4), "r..." recursos, "pj:" proyectiles,
+## "atree" árbol madre; el resto, edificios.
 static func domain_of(key: String) -> int:
+	if key.begins_with("ushw:"):
+		return 4
+	if key.begins_with("ushm:"):
+		return 3
 	for pre in ["utk", "ucp:", "uca", "ucc:", "ucb:", "uhc:", "uhbar", "ulb:", "ulr:", "uwh:"]:
 		if key.begins_with(pre):
 			return 3

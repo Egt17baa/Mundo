@@ -63,7 +63,7 @@ void fragment() {
 	// Espuma: banda en la orilla con ondulación animada y borde roto por ruido.
 	float n = wx_noise(p * 1.1 + vec2(TIME * 0.2, 0.0));
 	float n2 = wx_noise(p * 3.7 - vec2(0.0, TIME * 0.35));
-	float band = smoothstep(1.2 + n * 0.5, 0.0, depth);
+	float band = smoothstep(0.5 + n * 0.3, 0.0, depth);   // solo en la orilla: el vado (0,6 m) no es espuma
 	float ripple = 0.5 + 0.5 * sin(depth * 12.0 - TIME * 1.5 + n * 6.0);
 	float foam = clamp(band * ripple * 1.2, 0.0, 1.0);
 	foam *= smoothstep(0.25, 0.6, n2 + band * 0.4);
@@ -73,13 +73,14 @@ void fragment() {
 	col = mix(col, vec3(0.9, 0.94, 0.94) * (1.0 - 0.3 * g_night), foam);
 	col *= wx_cloud_shade(p, TIME) * 0.5 + 0.5;
 	col = fog_apply(col, wpos);
+	float unex = fog_unexplored(fog_value(p));   // zona sin explorar: agua negra y mate, sin brillos ni transparencia
 
 	float fa = wx_fog_amount(length(VERTEX));
 	ALBEDO = col * (1.0 - fa);
 	EMISSION = g_fog.rgb * fa;
 	NORMAL = vn;
-	ROUGHNESS = mix(0.06, 0.2, clamp(g_wet + 1.0 - sun_k, 0.0, 1.0)) + foam * 0.7;
+	ROUGHNESS = mix(mix(0.06, 0.2, clamp(g_wet + 1.0 - sun_k, 0.0, 1.0)) + foam * 0.7, 1.0, unex);
 	METALLIC = 0.0;
-	SPECULAR = 0.55;
-	ALPHA = clamp(mix(0.5, 0.95, sqrt(d01)) + fres * 0.25 + foam * 0.6 + fa * 0.5, 0.0, 1.0);
+	SPECULAR = 0.55 * (1.0 - unex);
+	ALPHA = clamp(mix(0.5, 0.95, sqrt(d01)) + fres * 0.25 + foam * 0.6 + fa * 0.5 + unex, 0.0, 1.0);
 }

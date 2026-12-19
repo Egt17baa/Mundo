@@ -40,7 +40,7 @@ static func release_cache() -> void:
 
 ## Color del equipo (el mismo que usan la interfaz y el minimapa).
 static func team_color(team: int) -> Color:
-	return GameData.TEAM_COLORS[clampi(team, 0, GameData.TEAM_COLORS.size() - 1)]
+	return GameData.team_color(team)
 
 
 ## Material PBR de las mallas con color por vértice (edificios, unidades, recursos). Un único ShaderMaterial
@@ -219,6 +219,18 @@ static func team_disc(team: int, selected: bool) -> ShaderMaterial:
 	m.set_shader_parameter("team_col", team_color(team).lightened(0.15))
 	m.set_shader_parameter("sel", 1.0 if selected else 0.0)
 	m.render_priority = -1
+	_cache[key] = m
+	return m
+
+
+## Efectos sobre el agua (0 ondas al vadear, 1 estela de barco, 2 mancha de peces): un material compartido por modo.
+static func water_fx(mode: int) -> ShaderMaterial:
+	var key := ["waterfx", mode]
+	if _cache.has(key):
+		return _cache[key]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/view/water_fx_shader.gdshader")
+	m.set_shader_parameter("mode", mode)
 	_cache[key] = m
 	return m
 

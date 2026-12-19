@@ -103,7 +103,7 @@ func _apply_grass() -> void:
 func _update_camera_dependent(force: bool = false) -> void:
 	if cam == null or cam.camera == null:
 		return
-	var dist := cam.camera.global_position.distance_to(Coords.to3(cam.focus, Coords.ground_height(cam.focus)))
+	var dist := cam.camera.global_position.distance_to(Coords.to3(cam.focus, Coords.surface_height(cam.focus)))
 	if sun != null and (force or absf(dist - _shadow_d) > 3.0):
 		_shadow_d = dist
 		sun.directional_shadow_max_distance = dist + float(SHADOW_SPAN[_quality])
@@ -128,6 +128,8 @@ static func release_caches() -> void:
 	FxView.release()
 	BuildingModel.release()
 	EntityView3D.release()
+	ShipModel.release()
+	ResourceModel.release()
 	NightLamp.release()
 
 
@@ -138,6 +140,8 @@ func setup(w) -> void:
 
 ## Se llama cuando `World.start` ya ha creado el mapa y la niebla.
 func on_game_started() -> void:
+	# El relieve depende del río (`Coords.set_water`, que llama `World.start`): se reconstruyen terreno y matas de hierba.
+	_rebuild_terrain()
 	if world.fog != null:
 		_terrain_mat.set_shader_parameter("fog_tex", world.fog.tex)
 		_terrain_mat.set_shader_parameter("fog_on", true)
@@ -217,6 +221,24 @@ func _make_sun() -> void:
 
 # ---------------------------------------------------------------- Terreno
 
+## Vuelve a crear el terreno, la hierba y los parámetros de agua con el relieve actual (tras generar el río).
+func _rebuild_terrain() -> void:
+	if terrain != null:
+		terrain.queue_free()
+		terrain = null
+	for e in _decor_mis:
+		if is_instance_valid(e[0]):
+			e[0].queue_free()
+	_decor_mis.clear()
+	_make_terrain()
+	_make_decor()
+	if _water_mat != null:
+		_water_mat.set_shader_parameter("shore_tex", _shore_tex)
+		_water_mat.set_shader_parameter("shore_origin", _shore_origin)
+		_water_mat.set_shader_parameter("shore_size", _shore_size)
+	set_quality(_quality)
+
+
 func _make_terrain() -> void:
 	var m := Coords.map_m()
 	var x0 := -Coords.RING_M
@@ -260,6 +282,7 @@ func _make_terrain() -> void:
 			st.set_normal(n)
 			st.set_color(_terrain_color(x, z, h, col_noise, col_noise2, bases))
 			st.set_uv(Vector2(x, z))
+			st.set_uv2(Vector2(0.0, smoothstep(0.1, -0.7, h)))   # UV2.y: arena de las orillas del río y de la costa
 			st.add_vertex(Vector3(x, h, z))
 	for j in nz:
 		for i in nx:
@@ -323,7 +346,10 @@ func _terrain_color(x: float, z: float, h: float, n1: FastNoiseLite, n2: FastNoi
 	var d_out := Coords.dist_outside_m(x, z)
 	if d_out > 0.0:
 		c = c.lerp(Color(0.8, 0.74, 0.55), smoothstep(0.8, -0.4, h) * smoothstep(25.0, 40.0, d_out))
-		c = c.lerp(Color(0.3, 0.4, 0.38), smoothstep(Coords.WATER_Y + 0.2, Coords.WATER_Y - 1.0, h))
+	elif h < 0.1:
+		c = c.lerp(Color(0.74, 0.68, 0.5), smoothstep(0.1, -0.7, h) * 0.85)   # orilla arenosa del río
+	if h < Coords.WATER_Y + 0.2:
+		c = c.lerp(Color(0.3, 0.4, 0.38), smoothstep(Coords.WATER_Y + 0.2, Coords.WATER_Y - 1.0, h))   # fondo
 	return c
 
 
@@ -343,6 +369,7 @@ func _make_water() -> void:
 	_water_mat.set_shader_parameter("shore_size", _shore_size)
 	_water_mat.set_shader_parameter("water_y", Coords.WATER_Y)
 	_water_mat.set_shader_parameter("wave_nrm", _wave_normal_map())
+	_water_mat.render_priority = -10   # el agua se pinta antes que estelas, ondas y discos translúcidos
 	water.material_override = _water_mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var m := Coords.map_m()
@@ -404,6 +431,8 @@ func _make_decor() -> void:
 					near_base = true
 			if near_base:
 				continue
+			if Coords.ground_height_m(x, z) < Coords.WATER_Y + 0.15:
+				continue   # nada de hierba bajo el agua ni en la orilla mojada
 			var sc: float = rng.randf_range(v["scale"].x, v["scale"].y)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
 			xfs.append(Transform3D(basis, Vector3(x, Coords.ground_height_m(x, z) - 0.03, z)))
@@ -474,13 +503,15 @@ func set_ghost(kind: String, p: Vector2, ok: bool) -> void:
 	if ghost == null or kind != ghost_kind:
 		clear_ghost()
 		ghost_kind = kind
-		ghost = BuildingModel.build_kind(kind, GameData.PLAYER, world.epoch(GameData.PLAYER))
+		ghost = BuildingModel.build_kind(kind, world.local_team, world.epoch(world.local_team))
 		add_child(ghost)
 		ghost_ok = not ok   # fuerza aplicar el material
 	if ok != ghost_ok:
 		ghost_ok = ok
 		_apply_ghost(ghost, Materials.ghost(ok))
 	ghost.position = Coords.to3(p, Coords.ground_height(p))
+	if kind == "puerto":
+		ghost.rotation.y = BuildingModel.port_yaw(world, p)
 
 
 func clear_ghost() -> void:

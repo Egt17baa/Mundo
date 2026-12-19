@@ -5,10 +5,26 @@ extends RefCounted
 
 const PLAYER := 0
 const ENEMY := 1
-## Equipo neutral (solo en campaña: el Santuario). Tiene su propio color; no cuenta como bando.
-const NEUTRAL := 2
-const TEAM_COLORS := [Color(0.22, 0.5, 1.0), Color(0.92, 0.22, 0.2), Color(0.86, 0.84, 0.74)]
+## Equipo neutral (solo en campaña: el Santuario). Valor aparte de los equipos reales (0 a MAX_TEAMS - 1).
+const NEUTRAL := 99
+## Máximo de equipos en partida libre y multijugador (todos contra todos).
+const MAX_TEAMS := 4
+## Colores de equipo: azul, rojo, verde y amarillo (legibles de día y de noche y distinguibles entre sí).
+const TEAM_COLORS := [Color(0.22, 0.5, 1.0), Color(0.92, 0.22, 0.2), Color(0.18, 0.74, 0.3), Color(0.98, 0.84, 0.12)]
+const NEUTRAL_COLOR := Color(0.86, 0.84, 0.74)
 const TEAM_NAMES := ["Jugador", "Enemigo", "Neutral"]
+## Nombre del color de cada equipo (para los mensajes: «El equipo verde ha avanzado a…»).
+const TEAM_COLOR_NAMES := ["azul", "rojo", "verde", "amarillo"]
+
+
+## Color de un equipo (el neutral y cualquier índice fuera de rango dan el color neutral).
+static func team_color(t: int) -> Color:
+	return TEAM_COLORS[t] if t >= 0 and t < TEAM_COLORS.size() else NEUTRAL_COLOR
+
+
+## Nombre del color de un equipo («azul», «rojo»…); «neutral» para el neutral.
+static func team_color_name(t: int) -> String:
+	return TEAM_COLOR_NAMES[t] if t >= 0 and t < TEAM_COLOR_NAMES.size() else "neutral"
 
 const RES_TYPES := ["food", "wood", "stone", "gold"]
 const RES_NAMES := {"food": "Comida", "wood": "Madera", "stone": "Piedra", "gold": "Oro"}
@@ -38,7 +54,7 @@ const EPOCHS := [
 const EPOCH_SHORT := ["Piedra", "Bronce", "Hierro", "Media", "Pólvora", "Industrial", "Moderna", "Atómica"]
 const EPOCH_TIME := 30.0
 
-## cls: villager, infantry, spear, ranged, cavalry, siege
+## cls: villager, infantry, spear, ranged, cavalry, siege, religious, naval (barcos de guerra), fishing (pesquero)
 const UNITS := {
 	"aldeano": {
 		"name": "Aldeano", "hp": 40, "atk": 3, "range": 6, "cd": 1.2, "speed": 70, "armor": 0,
@@ -226,6 +242,54 @@ const UNITS := {
 		"cost": {"wood": 150, "gold": 100}, "time": 22, "cls": "siege", "epoch": 3, "radius": 15, "sight": 280,
 		"desc": "Destruye edificios desde lejos.",
 	},
+
+	# ---- Flota (se entrena en el Puerto). cls "naval" (guerra) o "fishing" (pesquero).
+	# bombard: hace daño de asedio contra edificios (cañones). vs: multiplicador de daño por tipo de unidad.
+	"pesquero": {
+		"name": "Pesquero", "hp": 60, "atk": 0, "range": 6, "cd": 1.0, "speed": 70, "armor": 0,
+		"cost": {"wood": 50}, "time": 10, "cls": "fishing", "epoch": 0, "radius": 16, "sight": 200,
+		"always": true, "desc": "Pesca en el agua profunda y entrega la comida en el Puerto.",
+	},
+	"piragua": {
+		"name": "Piragua", "hp": 70, "atk": 5, "range": 130, "cd": 1.5, "speed": 85, "armor": 0,
+		"cost": {"wood": 60}, "time": 12, "cls": "naval", "epoch": 0, "radius": 16, "sight": 230,
+		"desc": "Canoa con lanceros. Barata y frágil.",
+	},
+	"trirreme": {
+		"name": "Trirreme", "hp": 160, "atk": 10, "range": 150, "cd": 1.4, "speed": 90, "armor": 2,
+		"cost": {"wood": 100, "gold": 30}, "time": 16, "cls": "naval", "epoch": 1, "radius": 20, "sight": 250,
+		"desc": "Galera de remos con arqueros.",
+	},
+	"galera": {
+		"name": "Galera", "hp": 260, "atk": 14, "range": 190, "cd": 1.4, "speed": 85, "armor": 3,
+		"cost": {"wood": 130, "gold": 60}, "time": 20, "cls": "naval", "epoch": 3, "radius": 22, "sight": 270,
+		"desc": "Nave de guerra con ballesteros. Resistente.",
+	},
+	"galeon": {
+		"name": "Galeón", "hp": 420, "atk": 40, "range": 280, "cd": 3.5, "speed": 70, "armor": 4,
+		"cost": {"wood": 180, "gold": 120}, "time": 26, "cls": "naval", "epoch": 4, "radius": 26, "sight": 320,
+		"bombard": true, "desc": "Cañones de a bordo. Bombardea la costa.",
+	},
+	"fragata": {
+		"name": "Fragata", "hp": 520, "atk": 45, "range": 300, "cd": 3.0, "speed": 90, "armor": 6,
+		"cost": {"wood": 200, "gold": 150}, "time": 28, "cls": "naval", "epoch": 5, "radius": 26, "sight": 330,
+		"bombard": true, "desc": "Cañones de vapor. Rápida y de largo alcance.",
+	},
+	"destructor": {
+		"name": "Destructor", "hp": 600, "atk": 40, "range": 280, "cd": 2.0, "speed": 115, "armor": 8,
+		"cost": {"wood": 220, "gold": 200}, "time": 30, "cls": "naval", "epoch": 6, "radius": 26, "sight": 340,
+		"vs": {"submarino": 2.0}, "desc": "Rápido. Hace doble daño a los submarinos.",
+	},
+	"submarino": {
+		"name": "Submarino", "hp": 350, "atk": 90, "range": 200, "cd": 4.0, "speed": 85, "armor": 4,
+		"cost": {"wood": 200, "gold": 280}, "time": 34, "cls": "naval", "epoch": 6, "radius": 22, "sight": 280,
+		"desc": "Torpedos contra barcos. Solo lo ven los barcos, torres y puertos cercanos.",
+	},
+	"crucero": {
+		"name": "Crucero", "hp": 800, "atk": 120, "range": 420, "cd": 4.5, "speed": 95, "armor": 10,
+		"cost": {"wood": 300, "gold": 350}, "time": 38, "cls": "naval", "epoch": 7, "radius": 30, "sight": 380,
+		"bombard": true, "desc": "Misiles de largo alcance contra edificios y flotas.",
+	},
 }
 
 const BUILDINGS := {
@@ -277,6 +341,12 @@ const BUILDINGS := {
 		"pop": 0, "trains": ["catapulta", "canon", "artilleria", "obus", "lanzamisiles"], "dropoff": false, "epoch": 3, "armor": 2,
 		"desc": "Construye armas de asedio.",
 	},
+	"puerto": {
+		"name": "Puerto", "hp": 600, "cost": {"wood": 150}, "time": 30, "radius": 34, "pop": 0,
+		"trains": ["pesquero", "piragua", "trirreme", "galera", "galeon", "fragata", "destructor", "submarino", "crucero"],
+		"dropoff": true, "epoch": 0, "armor": 2,
+		"desc": "Se construye en la orilla. Entrena barcos y recibe la pesca.",
+	},
 	# ---- Edificios especiales de la campaña (no aparecen en la partida libre: "campaign": true).
 	# El Árbol Madre: PV y armadura dependen de la época (ver tree_hp y tree_armor).
 	"arbol_madre": {
@@ -297,13 +367,13 @@ const BUILDINGS := {
 	},
 	"santuario": {
 		"name": "Santuario", "hp": 9999, "cost": {}, "time": 1, "radius": 38, "pop": 0,
-		"trains": [], "dropoff": false, "epoch": 0, "armor": 99, "campaign": true, "team": 2,
+		"trains": [], "dropoff": false, "epoch": 0, "armor": 99, "campaign": true, "team": NEUTRAL,
 		"invulnerable": true, "desc": "Un templo que nadie recuerda haber construido. Un religioso puede capturarlo.",
 	},
 }
 
 ## Orden de los botones de construcción del aldeano.
-const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica"]
+const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica", "puerto"]
 
 ## Recursos, aldeanos y casas extra al empezar en una época más avanzada (por cada época).
 const ERA_BONUS_RES := {"food": 300.0, "wood": 250.0, "stone": 150.0, "gold": 200.0}
@@ -329,6 +399,7 @@ const BONUS := {
 	"cavalry:building": 0.5,
 	"villager:building": 0.5,
 	"building:siege": 0.6,
+	"naval:building": 0.3,
 }
 
 ## Bonificación de recolección de la IA según dificultad (fácil, normal, difícil).

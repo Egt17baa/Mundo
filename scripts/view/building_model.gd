@@ -16,12 +16,12 @@ extends RefCounted
 const HEIGHTS := {
 	"centro": 5.2, "casa": 3.0, "granja": 1.0, "almacen": 2.8, "cuartel": 4.2,
 	"templo": 5.0, "fabrica": 6.8, "torre": 7.5, "establo": 3.6, "taller": 4.6,
-	"arbol_madre": 14.0, "arca": 26.0, "campamento_kharo": 3.6, "santuario": 6.0,
+	"puerto": 3.2, "arbol_madre": 14.0, "arca": 26.0, "campamento_kharo": 3.6, "santuario": 6.0,
 }
 ## Edificios sin fase de obra visible (siempre terminados).
 const SOLID := ["arbol_madre", "santuario", "campamento_kharo"]
 ## Edificios con farola o antorcha que se enciende de noche.
-const LAMP_KINDS := ["centro", "casa", "almacen", "cuartel", "templo", "fabrica", "torre", "establo", "taller"]
+const LAMP_KINDS := ["centro", "casa", "almacen", "cuartel", "templo", "fabrica", "torre", "establo", "taller", "puerto"]
 const NO_FLAG := ["arbol_madre", "arca", "santuario", "granja"]
 
 const WOOD := Color(0.45, 0.31, 0.17)
@@ -39,7 +39,19 @@ static func build(b) -> Node3D:
 	var rig := Rig.new()
 	rig.setup(b.kind, b.team, _epoch_of(b), b.radius)
 	rig.refresh(b)
+	if b.kind == "puerto":
+		rig.rotation.y = port_yaw(b.world, b.position)
 	return rig
+
+
+## Rumbo (rad) con el que el muelle del Puerto mira al agua más cercana (el modelo apunta a +Z).
+static func port_yaw(world, p: Vector2) -> float:
+	if world == null or not world.has_water():
+		return 0.0
+	var d: Vector2 = world.nearest_water(p) - p
+	if d.length_squared() < 1.0:
+		return 0.0
+	return atan2(d.x, d.y)
 
 
 static func build_kind(kind: String, team: int, epoch: int) -> Node3D:
@@ -59,7 +71,7 @@ static func _epoch_of(b) -> int:
 		return 0
 	var t: int = b.team
 	if t < 0 or t > 1:
-		t = GameData.PLAYER
+		t = b.world.local_team
 	return b.world.epoch(t)
 
 
@@ -277,6 +289,8 @@ static func _body_mesh(kind: String, team: int, epoch: int, r_px: float) -> Arra
 				_b_establo(st, w, s, wall, roof)
 			"taller":
 				_b_taller(st, w, s, wall, roof)
+			"puerto":
+				_b_puerto(st, w, s, wall, roof, tc)
 			"campamento_kharo":
 				_b_campamento(st, w, tc)
 			"santuario":
@@ -438,6 +452,58 @@ static func _b_taller(st: SurfaceTool, w: float, s: int, wall: Color, roof: Colo
 	MeshUtil.cyl(st, Vector3(w * 0.85, 0.35, -d * 0.55), 0.25, 0.4, WOOD_D)
 	for i in 3:
 		MeshUtil.cyl(st, Vector3(-w * 0.8, 0.5 + float(i % 2) * 0.35, -d * 0.55 + float(i) * 0.2 - 0.1), 0.17, 1.2, WOOD, Vector3(0, 0, PI * 0.5))
+
+
+## Puerto: almacén en la orilla y muelle sobre pilotes hacia +Z (la vista lo gira hacia el agua), con grúa y mercancías.
+## Madera en las épocas antiguas, grúa de acero y cemento en las modernas.
+static func _b_puerto(st: SurfaceTool, w: float, s: int, wall: Color, roof: Color, tc: Color) -> void:
+	var d := w * 0.8
+	var h := 1.9 if s == 0 else 2.3
+	_walls(st, w, d, h, s, wall)
+	_door(st, d, 1.0, 1.5, s)
+	_roof(st, w, d, h, 1.0, s, roof)
+	MeshUtil.box(st, Vector3(w * 0.55, h * 0.6, d + 0.05), Vector3(0.9, 0.22, 0.06), tc)
+	# Muelle: tablones sobre pilotes que llegan al fondo.
+	var pl := 6.0
+	var pw := 1.7
+	var y := 0.32
+	var z0 := d + 0.1
+	var plank := WOOD if s < 5 else Color(0.5, 0.5, 0.52)
+	MeshUtil.box(st, Vector3(0, y, z0 + pl * 0.5), Vector3(pw, 0.14, pl), plank)
+	for i in int(pl / 0.5):
+		MeshUtil.box(st, Vector3(0, y + 0.075, z0 + 0.25 + 0.5 * float(i)), Vector3(pw + 0.04, 0.02, 0.05), WOOD_D)
+	MeshUtil.box(st, Vector3(0, y, z0 + pl - 0.5), Vector3(3.6, 0.14, 1.3), plank.darkened(0.05))   # cabeza en T
+	for sx in [-1.0, 1.0]:
+		for k in 4:
+			MeshUtil.cyl(st, Vector3(sx * pw * 0.5, -1.6, z0 + 0.6 + float(k) * 1.5), 0.11, 4.0, WOOD_D)
+		MeshUtil.cyl(st, Vector3(sx * 1.7, -1.6, z0 + pl - 0.5), 0.11, 4.0, WOOD_D)
+		MeshUtil.cyl(st, Vector3(sx * 1.7, 0.55, z0 + pl - 0.1), 0.1, 0.35, Color(0.18, 0.18, 0.2))   # norays
+		MeshUtil.cyl(st, Vector3(sx * 0.8, 0.55, z0 + pl * 0.5), 0.1, 0.35, Color(0.18, 0.18, 0.2))
+		MeshUtil.box(st, Vector3(sx * (pw * 0.5 + 0.02), y + 0.35, z0 + pl * 0.5), Vector3(0.05, 0.05, pl), WOOD_D)   # barandilla
+	# Mercancías: barriles y cajas.
+	for i in 3:
+		MeshUtil.cyl(st, Vector3(-0.5 + 0.3 * float(i), y + 0.35, z0 + 1.0), 0.17, 0.5, Color(0.5, 0.35, 0.2))
+	MeshUtil.box(st, Vector3(0.45, y + 0.28, z0 + 1.6), Vector3(0.45, 0.42, 0.45), Color(0.62, 0.48, 0.3), 0.3)
+	MeshUtil.box(st, Vector3(-0.45, y + 0.25, z0 + 2.4), Vector3(0.4, 0.36, 0.4), Color(0.58, 0.45, 0.28), -0.2)
+	MeshUtil.box(st, Vector3(-w * 0.8, 0.3, d + 0.6), Vector3(0.8, 0.5, 0.6), Color(0.6, 0.45, 0.28), 0.2)
+	# Grúa de pluma con polea.
+	var cx := -pw * 0.5 - 0.05
+	var cz := z0 + pl * 0.45
+	if s >= 5:
+		var steel := Color(0.78, 0.3, 0.22)
+		MeshUtil.box(st, Vector3(cx - 0.3, 1.6, cz), Vector3(0.18, 3.2, 0.18), steel)
+		MeshUtil.box(st, Vector3(cx + 0.9, 3.15, cz), Vector3(2.6, 0.16, 0.16), steel)
+		MeshUtil.box(st, Vector3(cx + 1.9, 2.5, cz), Vector3(0.04, 1.2, 0.04), Color(0.2, 0.2, 0.22))
+		MeshUtil.box(st, Vector3(cx + 1.9, 1.85, cz), Vector3(0.3, 0.2, 0.3), Color(0.2, 0.2, 0.22))
+	elif s >= 2:
+		MeshUtil.box(st, Vector3(cx - 0.2, 1.4, cz), Vector3(0.22, 2.8, 0.22), WOOD_D)
+		UnitParts.rod(st, Vector3(cx - 0.2, 2.5, cz), Vector3(cx + 1.7, 3.0, cz), 0.14, WOOD)
+		UnitParts.rod(st, Vector3(cx - 0.2, 1.2, cz), Vector3(cx + 0.8, 2.75, cz), 0.07, WOOD_D)
+		MeshUtil.box(st, Vector3(cx + 1.7, 2.3, cz), Vector3(0.03, 1.4, 0.03), Color(0.55, 0.45, 0.3))
+		MeshUtil.box(st, Vector3(cx + 1.7, 1.55, cz), Vector3(0.3, 0.3, 0.3), Color(0.5, 0.36, 0.2))
+	# Farol de la cabeza del muelle.
+	MeshUtil.box(st, Vector3(1.7, y + 0.9, z0 + pl - 0.1), Vector3(0.08, 1.5, 0.08), WOOD_D)
+	MeshUtil.box(st, Vector3(1.7, y + 1.7, z0 + pl - 0.1), Vector3(0.22, 0.22, 0.22), Color(1.0, 0.85, 0.45))
 
 
 ## Chimeneas de la fábrica (extremos superiores), compartidas con el humo.
@@ -943,6 +1009,8 @@ static func _flag_place(kind: String, w: float) -> Array:
 			return [Vector3(w * 1.1, 0.0, w * 0.7), 4.2]
 		"campamento_kharo":
 			return [Vector3(-w * 0.9, 0.0, w * 1.15), 3.4]
+		"puerto":
+			return [Vector3(-1.7, 0.4, w * 0.8 + 6.0), 2.6]
 	return [Vector3(w * 0.95, h * 0.55, w * 0.75), 2.2 + h * 0.3]
 
 

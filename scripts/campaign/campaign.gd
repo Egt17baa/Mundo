@@ -102,6 +102,8 @@ func begin() -> void:
 	world.tower_mult[GameData.ENEMY] = float(enemy.get("tower_range_mult", 1.0))
 	_place_specials()
 	_spawn_army(enemy.get("starting_army", []), 0)
+	_spawn_fleet(enemy.get("starting_fleet", []), false)
+	_spawn_fleet(enemy.get("sentries", []), true)
 	if ai != null:
 		ai.apply_campaign(enemy)
 	for k in chapter.get("defeat_if_lost", []):
@@ -142,7 +144,7 @@ func _place_specials() -> void:
 
 
 ## Posición simbólica → punto del mapa (en píxeles lógicos).
-func _symbolic_pos(sym: String, kind: String, idx: int, n: int) -> Vector2:
+func _symbolic_pos(sym: String, kind: String, idx: int, n: int, sp: Dictionary = {}) -> Vector2:
 	var center := World.MAP_SIZE * 0.5
 	var ptc = world.get_tc(GameData.PLAYER)
 	var etc = world.get_tc(GameData.ENEMY)
@@ -199,6 +201,29 @@ func _spawn_army(list: Array, _unused: int, anchor: Vector2 = Vector2.INF) -> Ar
 			out.append(u)
 			i += 1
 	return out
+
+
+## Flota inicial del enemigo en su bahía (junto al Centro Urbano) o, con sentry, vigilando el río junto a la isla central.
+func _spawn_fleet(list: Array, sentry: bool) -> void:
+	if list.is_empty() or not world.has_water():
+		return
+	var center := World.MAP_SIZE * 0.5
+	var etc = world.get_tc(GameData.ENEMY)
+	var home: Vector2 = etc.position if etc != null else Vector2(2680, 520)
+	var anchor: Vector2 = world.nearest_water(home + (center - home).normalized() * 470.0, true)
+	var axis := Vector2(0.70710678, 0.70710678)
+	var i := 0
+	for entry in list:
+		for k in int(entry[1]):
+			var p: Vector2
+			if sentry:
+				p = world.nearest_water(center + axis * (270.0 if i % 2 == 0 else -270.0) + Vector2(-axis.y, axis.x) * 40.0 * float(i / 2), true)
+			else:
+				p = anchor + Vector2(-axis.y, axis.x) * (float(i % 4) - 1.5) * 36.0 + axis * 40.0 * float(i / 4)
+			var u = world.spawn_unit(GameData.ENEMY, String(entry[0]), p)
+			if sentry:
+				u.ai_ignore = true   # centinelas: no salen con las oleadas
+			i += 1
 
 
 # ---------------------------------------------------------------- Bucle
@@ -259,6 +284,9 @@ func is_visible_objective(o: Dictionary) -> bool:
 
 
 func _on_phase_changed() -> void:
+	for o in objs:
+		if o["type"] == "sink_ships" and int(o["phase"]) <= phase and not o.has("base"):
+			o["base"] = int(world.ships_lost[GameData.ENEMY])
 	var cp: Variant = chapter.get("enemy", {}).get("counterattack_on_phase", null)
 	if cp != null and not counter_done and phase >= int(cp) and phase < 9999:
 		counter_done = true
@@ -365,6 +393,14 @@ func _eval(o: Dictionary, dt: float) -> bool:
 			var need4 := int(d.get("n", 1))
 			o["info"] = "%d/%d" % [mini(dk, need4), need4]
 			return dk >= need4
+		"sink_ships":
+			# Barcos enemigos hundidos desde que se activó la fase.
+			if not o.has("base"):
+				o["base"] = int(world.ships_lost[GameData.ENEMY])
+			var sunk := int(world.ships_lost[GameData.ENEMY]) - int(o["base"])
+			var need5 := int(d.get("n", 1))
+			o["info"] = "%d/%d" % [mini(sunk, need5), need5]
+			return sunk >= need5
 		"destroy_tc":
 			return int(destroyed.get("centro", 0)) >= 1
 		"army_count":

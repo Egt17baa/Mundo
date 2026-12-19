@@ -19,6 +19,42 @@ static func build(res) -> Node3D:
 	return rig
 
 
+static var _fish_spot: PlaneMesh
+
+
+static func _fish_spot_mesh() -> PlaneMesh:
+	if _fish_spot == null:
+		_fish_spot = PlaneMesh.new()
+		_fish_spot.size = Vector2(1.0, 1.0)
+	return _fish_spot
+
+
+## Un pez pequeño (cuerpo, cola y aleta) mirando a +Z.
+static func _fish_parts(st: SurfaceTool, off: Vector3, sc: float, col: Color) -> void:
+	MeshUtil.shape(st, "lowsph", off + Vector3(0, 0, 0) * sc, Vector3(0.1, 0.12, 0.34) * sc, col)
+	MeshUtil.shape(st, "pyr", off + Vector3(0, 0, -0.26 * sc), Vector3(0.02, 0.16, 0.16) * sc, col.darkened(0.15), 0.0, Vector3(-PI * 0.5, 0, 0))
+	MeshUtil.shape(st, "pyr", off + Vector3(0, 0.1 * sc, 0.0), Vector3(0.02, 0.08, 0.12) * sc, col.darkened(0.2))
+
+
+static func _fish_mesh() -> ArrayMesh:
+	return MeshUtil.cached("rfish:one", func(st: SurfaceTool):
+		_fish_parts(st, Vector3.ZERO, 1.3, Color(0.62, 0.7, 0.78)))
+
+
+static func _fish_school_mesh() -> ArrayMesh:
+	return MeshUtil.cached("rfish:school", func(st: SurfaceTool):
+		for i in 7:
+			var a := float(i) * TAU / 7.0
+			var rr := 0.9 + 0.5 * float(i % 3)
+			var tilt := Vector3(0, 0, 0)
+			MeshUtil.shape(st, "lowsph", Vector3(cos(a) * rr, 0.05 * float(i % 2), sin(a) * rr), Vector3(0.12, 0.14, 0.4), Color(0.12, 0.2, 0.26), -a, tilt)
+			MeshUtil.shape(st, "pyr", Vector3(cos(a) * rr - sin(a) * 0.0, 0.05 * float(i % 2), sin(a) * rr), Vector3(0.02, 0.18, 0.18), Color(0.1, 0.16, 0.2), -a, Vector3(-PI * 0.5, 0, 0)))
+
+
+static func release() -> void:
+	_fish_spot = null
+
+
 static func height_of(res) -> float:
 	match res.res_type:
 		"wood":
@@ -177,9 +213,65 @@ class Rig extends Node3D:
 	var _team := -1
 	var _base := 1.0
 
+	var is_fish := false
+	var spot: MeshInstance3D     # mancha con burbujas
+	var school: Node3D           # peces bajo la superficie, dando vueltas
+	var jumper: MeshInstance3D   # pez que salta de vez en cuando
+	var _ft := 0.0
+	var _jump_t := -1.0
+	var _next_jump := 2.0
+
+	func _setup_fish(h: int) -> void:
+		is_fish = true
+		rotation.y = 0.0
+		_ft = float(h % 100) * 0.1
+		_next_jump = 1.0 + float(h % 7)
+		spot = MeshInstance3D.new()
+		spot.mesh = ResourceModel._fish_spot_mesh()
+		spot.material_override = Materials.water_fx(2)
+		spot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spot.position.y = 0.04
+		add_child(spot)
+		school = Node3D.new()
+		school.position.y = -0.3
+		school.add_child(MeshUtil.instance(ResourceModel._fish_school_mesh(), false))
+		add_child(school)
+		jumper = MeshUtil.instance(ResourceModel._fish_mesh(), false)
+		jumper.visible = false
+		add_child(jumper)
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		if not is_fish or not is_visible_in_tree():
+			return
+		_ft += delta
+		school.rotation.y = _ft * 0.35
+		school.position.y = -0.3 + sin(_ft * 0.8) * 0.05
+		if _jump_t < 0.0:
+			_next_jump -= delta
+			if _next_jump <= 0.0:
+				_jump_t = 0.0
+				var a := fmod(_ft * 7.31, TAU)
+				jumper.position = Vector3(cos(a) * 1.4, -0.1, sin(a) * 1.4)
+				jumper.rotation.y = a + PI * 0.5
+		else:
+			_jump_t += delta
+			var k := _jump_t / 0.7
+			if k >= 1.0:
+				_jump_t = -1.0
+				_next_jump = 3.0 + fmod(_ft * 3.7, 6.0)
+				jumper.visible = false
+			else:
+				jumper.visible = true
+				jumper.position.y = -0.1 + 1.0 * sin(PI * k)
+				jumper.rotation.x = lerpf(-0.9, 0.9, k)
+
 	func setup(r) -> void:
 		res_type = r.res_type
 		is_farm = r.is_farm
+		if r.is_fish:
+			_setup_fish(int(r.get_instance_id()))
+			return
 		var h := int(r.get_instance_id())
 		variant = (r.variant + (h >> 4)) % ResourceModel.VARIANTS
 		_team = r.team
@@ -198,6 +290,11 @@ class Rig extends Node3D:
 
 	func refresh(r) -> void:
 		var frac := clampf(r.amount / maxf(r.max_amount, 1.0), 0.0, 1.0)
+		if is_fish:
+			var sf := 0.7 + 0.3 * frac
+			if spot != null:
+				spot.scale = Vector3(6.0 * sf, 1.0, 6.0 * sf)
+			return
 		if is_farm:
 			var step := clampi(int((1.0 - frac) * 3.99), 0, 3)
 			if step != _step:

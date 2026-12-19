@@ -36,6 +36,8 @@ static func scale_of(u) -> float:
 
 
 static func height_of(u) -> float:
+	if u.is_ship:
+		return ShipModel.height_of(u.kind)
 	return UnitParts.base_height(u) * scale_of(u)
 
 
@@ -46,6 +48,8 @@ static func style_of(u) -> String:
 
 
 static func build(u) -> Node3D:
+	if u.is_ship:
+		return ShipModel.build(u)
 	var rig := Rig.new()
 	rig.setup(u)
 	var s := scale_of(u)
