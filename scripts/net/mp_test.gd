@@ -205,11 +205,28 @@ func _remove_scouts() -> void:
 	var tc = world.get_tc(0)
 	if tc == null:
 		return
-	for i in 24:
-		var p: Vector2 = tc.position + Vector2.from_angle(float(i) * 0.5) * (200.0 + float(i) * 6.0)
-		if world.can_place("casa", p):
-			world.spawn_building(0, "casa", p, true)
+	# Busca un sitio que todos los invitados tengan explorado pero que ninguno vea ahora (sin los exploradores, otras
+	# unidades suyas pueden seguir mirando parte de la base); si no hay, cae al primero libre como antes.
+	var fallback := Vector2.INF
+	var chosen := Vector2.INF
+	for i in 72:
+		var p: Vector2 = tc.position + Vector2.from_angle(float(i) * 0.61) * (150.0 + float(i) * 6.0)
+		if not world.can_place("casa", p):
+			continue
+		if fallback == Vector2.INF:
+			fallback = p
+		var ok := true
+		for g in net.guests.values():
+			if g.fog == null or not g.fog.is_explored_at(p) or g.fog.is_visible_at(p):
+				ok = false
+				break
+		if ok:
+			chosen = p
 			break
+	if chosen == Vector2.INF:
+		chosen = fallback
+	if chosen != Vector2.INF:
+		world.spawn_building(0, "casa", chosen, true)
 	print("AUTOTEST MP: exploradores retirados; casa nueva en zona explorada")
 
 
