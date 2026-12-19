@@ -505,17 +505,33 @@ static func addresses() -> Array:
 			continue
 		var vpn := nm.begins_with("tun") or nm.begins_with("tap") or nm.begins_with("wg") or nm.begins_with("ovpn") \
 			or nm.begins_with("utun") or nm.begins_with("ppp") or fr.contains("openvpn") or fr.contains("vpn") \
-			or fr.contains("wintun") or fr.contains("wireguard") or fr.contains("tap-")
+			or fr.contains("wintun") or fr.contains("wireguard") or fr.contains("tap-") \
+			or nm.begins_with("tailscale") or nm.begins_with("zt") or fr.contains("tailscale") or fr.contains("zerotier")
+		# Datos móviles de Android (rmnet, ccmni, clat…): la operadora da una dirección interna inalcanzable desde fuera.
+		var mobile := nm.begins_with("rmnet") or nm.begins_with("ccmni") or nm.begins_with("pdp") or nm.begins_with("clat") \
+			or nm.begins_with("v4-") or nm.begins_with("seth") or nm.begins_with("rev_rmnet")
 		for a in itf.get("addresses", []):
 			var s := String(a)
 			if s.count(".") == 3 and not s.begins_with("127.") and not s.begins_with("169.254.") and not seen.has(s):
 				seen[s] = true
-				out.append({"ip": s, "vpn": vpn or s.begins_with("10.8.")})
+				var is_vpn: bool = vpn or s.begins_with("10.8.") or _is_cgnat_vpn(s, mobile)
+				out.append({"ip": s, "vpn": is_vpn, "mobile": mobile and not is_vpn})
 	if out.is_empty():
 		for s in NetSession.local_ips():
-			out.append({"ip": s, "vpn": String(s).begins_with("10.8.")})
-	out.sort_custom(func(a, b): return (not a["vpn"]) and b["vpn"])
+			out.append({"ip": s, "vpn": String(s).begins_with("10.8."), "mobile": false})
+	# Primero la VPN (la que sirve para amigos de lejos), después Wi-Fi y al final los datos móviles.
+	out.sort_custom(func(a, b): return _addr_rank(a) < _addr_rank(b))
 	return out
+
+
+## Tailscale da direcciones 100.64.0.0/10 en su propia interfaz (no en la de datos móviles).
+static func _is_cgnat_vpn(ip: String, mobile: bool) -> bool:
+	var o := ip.split(".")
+	return not mobile and int(o[0]) == 100 and int(o[1]) >= 64 and int(o[1]) <= 127
+
+
+static func _addr_rank(a: Dictionary) -> int:
+	return 0 if a.get("vpn", false) else (2 if a.get("mobile", false) else 1)
 
 
 func _refresh_host_settings() -> void:
@@ -534,9 +550,20 @@ func _refresh_host_settings() -> void:
 		c.queue_free()
 	if addrs.is_empty():
 		h_addr_box.add_child(_lbl("Sin conexión a ninguna red", 22, ERROR_COLOR))
+	var any_vpn := false
+	var any_mobile := false
 	for a in addrs.slice(0, 4):
-		var l := _lbl(("Dirección VPN: %s" if a["vpn"] else "Dirección: %s") % a["ip"], 28, Color(0.8, 0.95, 1.0) if not a["vpn"] else Color(0.7, 1.0, 0.75))
-		h_addr_box.add_child(l)
+		var txt := "Dirección VPN: %s" if a["vpn"] else ("Datos móviles: %s" if a.get("mobile", false) else "Dirección WiFi: %s")
+		var col := Color(0.7, 1.0, 0.75) if a["vpn"] else (ERROR_COLOR if a.get("mobile", false) else Color(0.8, 0.95, 1.0))
+		h_addr_box.add_child(_lbl(txt % a["ip"], 28, col))
+		any_vpn = any_vpn or a["vpn"]
+		any_mobile = any_mobile or a.get("mobile", false)
+	if not any_vpn:
+		var tip := "Sin VPN: solo pueden unirse amigos de tu misma WiFi." if not any_mobile \
+			else "Con datos móviles nadie puede unirse. Para jugar con amigos de lejos, activad los dos la misma VPN (por ejemplo, Tailscale)."
+		var tl := _lbl(tip, 16, ERROR_COLOR if any_mobile else Color(0.85, 0.85, 0.75))
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		h_addr_box.add_child(tl)
 	_refresh_room()
 
 
@@ -729,7 +756,7 @@ func _on_enter() -> void:
 	var ip := j_addr.text
 	var err := net.join(ip, j_code.text, _join_port())
 	if err != OK:
-		_join_failed("No se encuentra la partida. Comprueba que estáis en la misma WiFi o VPN y que la dirección es correcta.")
+		_join_failed("No se encuentra la partida. Comprueba la dirección y que estáis en la misma WiFi o en la misma VPN (si tu amigo está lejos, los dos necesitáis la misma VPN, por ejemplo Tailscale).")
 		return
 	last_ip = ip
 	_save_cfg()
@@ -762,7 +789,7 @@ static func friendly_reason(reason: String) -> String:
 	if reason.contains("bloqueada"):
 		return "Demasiados intentos fallidos. Espera a que el anfitrión cree otra sala."
 	if reason.contains("No se ha podido conectar"):
-		return "No se encuentra la partida. Comprueba que estáis en la misma WiFi o VPN y que la dirección es correcta."
+		return "No se encuentra la partida. Comprueba la dirección y que estáis en la misma WiFi o en la misma VPN (si tu amigo está lejos, los dos necesitáis la misma VPN, por ejemplo Tailscale)."
 	if reason.contains("Se ha perdido"):
 		return "Se ha perdido la conexión con el anfitrión."
 	return reason
@@ -1050,7 +1077,7 @@ func _test_host(base: String) -> void:
 		an.queue_free()
 	_back()
 	# Crear partida
-	test_addresses = [{"ip": "192.168.1.20", "vpn": false}, {"ip": "10.8.0.6", "vpn": true}]
+	test_addresses = [{"ip": "100.101.7.12", "vpn": true, "mobile": false}, {"ip": "192.168.1.20", "vpn": false, "mobile": false}]
 	_open_host()
 	_set_count(3)
 	h_era = 1
