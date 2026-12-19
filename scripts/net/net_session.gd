@@ -453,6 +453,7 @@ func _auth_cb(id: int, data: PackedByteArray) -> void:
 			elif s.begins_with("ch:") and s.length() <= 64:
 				var mac := auth_mac(pin, s.substr(3))
 				smp.send_auth(1, ("%s|%s|%s|%s" % [PROTO, _version(), clean_name(player_name), mac]).to_utf8_buffer())
+			elif s == "ok":
 				smp.complete_auth(1)
 		return
 	if not is_host or _rejected.has(id):
@@ -518,7 +519,7 @@ func _on_auth_failed(id: int) -> void:
 			_rejected[id] = true
 			_note_failure(id)   # tiempo agotado u otro fallo
 	elif is_guest:
-		_lost(auth_reason if auth_reason != "" else "No se ha podido conectar con el anfitrión")
+		_lost.call_deferred(auth_reason if auth_reason != "" else "No se ha podido conectar con el anfitrión")
 
 
 func _on_peer_connected(id: int) -> void:
@@ -579,12 +580,14 @@ func _on_connected_to_server() -> void:
 	connected.emit()
 
 
+# Las señales de la red llegan dentro de multiplayer.poll(): cerrar el peer ahí mismo libera el objeto que está
+# emitiendo y Godot puede caerse. El cierre se hace al final del fotograma.
 func _on_connection_failed() -> void:
-	_lost(auth_reason if auth_reason != "" else "No se ha podido conectar con el anfitrión")
+	_lost.call_deferred(auth_reason if auth_reason != "" else "No se ha podido conectar con el anfitrión")
 
 
 func _on_server_disconnected() -> void:
-	_lost(auth_reason if auth_reason != "" else "Se ha perdido la conexión con el anfitrión")
+	_lost.call_deferred(auth_reason if auth_reason != "" else "Se ha perdido la conexión con el anfitrión")
 
 
 func _lost(reason: String) -> void:
