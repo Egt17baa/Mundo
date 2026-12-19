@@ -989,7 +989,8 @@ func _naval_ia_report(game_ended: bool) -> Array:
 			t, ports, fishers, world.warships_built[t], world.warships_lost[t]])
 		if world.is_eliminated(t):
 			continue
-		if ports == 0 and not game_ended:
+		# Un puerto puede caer en combate al final; los barcos entrenados prueban que existió.
+		if ports == 0 and int(world.warships_built[t]) == 0 and not game_ended:
 			out.append("la IA del equipo %d no tiene puerto" % t)
 		elif int(world.warships_built[t]) == 0 and not game_ended:
 			out.append("la IA del equipo %d no ha entrenado barcos de guerra" % t)
