@@ -145,6 +145,8 @@ func _start_game(diff: int) -> void:
 		ai_player.setup(world, GameData.PLAYER, 1)
 		Engine.time_scale = 6.0 if autotest else 3.0
 		print("AUTOTEST: partida iniciada")
+		if autotest:
+			_print_base_resources()
 		if autotest and not OS.get_cmdline_user_args().has("--no-nav-test"):
 			_nav_test_setup()
 		if autotest:
@@ -833,6 +835,20 @@ func _water_failures() -> Array:
 			if not nv_res.get(k, false):
 				out.append("prueba naval '%s'" % k)
 	return out
+
+
+## Recursos a menos de 800 px de cada Centro Urbano al empezar: comprueba que el río no deja a una base sin ellos.
+func _print_base_resources() -> void:
+	for t in 2:
+		var tc = world.get_tc(t)
+		if tc == null:
+			continue
+		var tot := {}
+		for r in world.resources:
+			if r.is_fish or r.is_farm or r.position.distance_to(tc.position) > 800.0:
+				continue
+			tot[r.res_type] = int(tot.get(r.res_type, 0)) + int(r.amount)
+		print("AUTOTEST recursos base equipo=%d: %s" % [t, str(tot)])
 
 
 func _print_status() -> void:

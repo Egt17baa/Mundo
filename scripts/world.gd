@@ -523,7 +523,23 @@ func _spawn_base(t: int, base: Vector2) -> void:
 	_cluster("stone", base + away * 230.0 + side * 190.0, 4, 30.0, 350.0)
 
 
+## Si el centro de un grupo de recursos cae en el agua (el río o una bahía), lo desplaza a la tierra firme
+## más cercana con sitio para el grupo, para que ninguna base se quede sin piedra, oro, comida o madera.
+func _land_center(c: Vector2, spread: float) -> Vector2:
+	if _land_clear(c, spread + 20.0):
+		return c
+	for ring in range(1, 13):
+		var rr := float(ring) * 40.0
+		for k in 16:
+			var p := clamp_pos(c + Vector2.from_angle(float(k) * TAU / 16.0) * rr)
+			if _land_clear(p, spread + 20.0):
+				return p
+	return c
+
+
 func _cluster(type: String, center: Vector2, n: int, spread: float, amount: float) -> void:
+	if type != "fish":
+		center = _land_center(center, spread)
 	for i in n:
 		for attempt in 6:
 			var p := clamp_pos(center + Vector2(randf_range(-spread, spread), randf_range(-spread, spread)))
@@ -533,6 +549,7 @@ func _cluster(type: String, center: Vector2, n: int, spread: float, amount: floa
 
 
 func _forest(center: Vector2, n: int, spread: float) -> void:
+	center = _land_center(center, spread * 0.6)
 	for i in n:
 		for attempt in 6:
 			var p := clamp_pos(center + Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread)

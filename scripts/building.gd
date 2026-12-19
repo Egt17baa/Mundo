@@ -2,7 +2,7 @@ class_name Building
 extends Entity
 ## Edificio: construcción por aldeanos, cola de entrenamiento y defensa (torres y centro urbano).
 
-const MAX_QUEUE := 5
+const MAX_QUEUE := 50
 
 var complete := false
 var progress := 0.0

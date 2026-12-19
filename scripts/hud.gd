@@ -23,6 +23,8 @@ var sel_info: Label
 var action_grid: GridContainer
 var cost_buttons: Array = []
 var sel_signature := "#"
+const BATCHES := [1, 5, 10, 25, 50]
+var train_batch := 1   ## unidades que encola cada toque en un botón de entrenar
 var info_timer := 0.0
 var msg_label: Label
 var msg_timer := 0.0
@@ -675,7 +677,7 @@ func _signature(sel: Array) -> String:
 		parts.append(str(sel[0].get_instance_id()))
 		if sel[0] is Building:
 			parts.append(str(sel[0].complete))
-			parts.append(str(sel[0].queue.is_empty()))
+			parts.append(str(mini(sel[0].queue.size(), 2)))
 	var kinds := {}
 	for s in sel:
 		kinds[_kind_of(s)] = true
@@ -725,14 +727,20 @@ func _rebuild_actions() -> void:
 	if not mine.is_empty():
 		_add_action("Detener", func(): controller.stop_selected())
 	elif b != null and b.complete:
-		for k in b.trainable_units():
+		var units: Array = b.trainable_units()
+		if not units.is_empty():
+			_add_action("Lote: ×%d\n(toca para cambiar)" % train_batch, func(): _next_batch())
+		for k in units:
 			var ud: Dictionary = GameData.UNITS[k]
 			var uk: String = k
-			_add_action("%s\n%s" % [ud["name"], GameData.cost_text(ud["cost"])], func(): _train(b, uk), ud["cost"])
+			var lbl: String = ud["name"] if train_batch == 1 else "%s ×%d" % [ud["name"], train_batch]
+			_add_action("%s\n%s" % [lbl, GameData.cost_text(ud["cost"])], func(): _train(b, uk), ud["cost"])
 		if b.kind == "centro" and world.can_advance(GameData.PLAYER):
 			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(GameData.PLAYER))
 		if not b.queue.is_empty():
 			_add_action("Cancelar\núltimo", func(): b.cancel_last())
+		if b.queue.size() > 1:
+			_add_action("Cancelar\ntodo", func(): _cancel_all(b))
 
 
 ## Edificios que puede construir el aldeano: los de siempre y, en campaña, los especiales permitidos (el Arca).
@@ -750,12 +758,35 @@ func _add_action(text: String, cb: Callable, cost: Dictionary = {}) -> void:
 		cost_buttons.append([btn, cost])
 
 
+## Encola un lote de `train_batch` unidades: tantas como quepan en la cola y se puedan pagar.
 func _train(b, k: String) -> void:
 	if not Entity.alive(b):
 		return
-	var err: String = b.enqueue(k)
-	if err != "":
+	var done := 0
+	var err := ""
+	for i in train_batch:
+		err = b.enqueue(k)
+		if err != "":
+			break
+		done += 1
+	if done == 0:
 		_error(err)
+	elif done < train_batch:
+		_error("Encoladas %d de %d: %s" % [done, train_batch, err.to_lower()])
+
+
+## Tamaños de lote: 1, 5, 10, 25 y 50 unidades por toque.
+func _next_batch() -> void:
+	var i := BATCHES.find(train_batch)
+	train_batch = BATCHES[(i + 1) % BATCHES.size()]
+	_rebuild_actions()
+
+
+func _cancel_all(b) -> void:
+	if not Entity.alive(b):
+		return
+	while not b.queue.is_empty():
+		b.cancel_last()
 
 
 func _advance() -> void:
