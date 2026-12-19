@@ -9,10 +9,14 @@ extends Node
 ##                                                  el anfitrión lo rechaza: PIN, versión, partida llena...)
 ##   begin_game(params)                             solo anfitrión, con al menos un invitado (sala de espera: el
 ##                                                  anfitrión decide cuándo empezar; `all_joined()` si está completa)
+##   host_online(players) -> Error                  como host(), pero por internet a través del relevo (WebSocket,
+##                                                  docs/RELEVO_PROTOCOLO.md); señal online_room_ready(code); `share_code()`
+##                                                  = "SALA-PIN" para pasárselo a los invitados
+##   join_online(code) -> Error                     se une con "SALA-PIN" (mismas señales que join)
 ##   close()                                        cierra la conexión y el puerto
 ##   local_ips() -> Array                           IPs IPv4 locales (la de la VPN incluida)
 ##   guest_teams() -> Array                         equipos de los invitados conectados (sala de espera)
-## Señales: connected, peer_joined(id, team), peer_left(team), disconnected(reason), start_game(params),
+## Señales: online_room_ready, connected, peer_joined(id, team), peer_left(team), disconnected(reason), start_game(params),
 ## initial_state_applied. `start_game(params)` se emite en todos; quien la recibe (main.gd) crea el mundo y llama a
 ## `host_world_ready(world)` o `guest_world_ready(world)`.
 ## params: {"era": int, "lock_era": bool, "seed": int, "time_scale": float (solo pruebas)}; en cada máquina llega además
@@ -21,8 +25,11 @@ extends Node
 ## SEGURIDAD (docs/ARQUITECTURA.md §8b):
 ##  - Autenticación en la capa de SceneMultiplayer (`auth_callback`) con reto-respuesta: el anfitrión envía un nonce
 ##    aleatorio y el invitado responde HMAC-SHA256(PIN, nonce) en 5 s (el PIN nunca viaja); hasta validarlo no se procesa
-##    ninguna RPC de ese peer. Solo se aceptan IPs de LAN/VPN (privadas, CGNAT, enlace local, loopback). 5 fallos desde una
-##    IP la bloquean; 20 fallos en la sala generan un PIN nuevo (`pin_changed`).
+##    ninguna RPC de ese peer. En LAN solo se aceptan IPs de LAN/VPN (privadas, CGNAT, enlace local, loopback). 5 fallos desde
+##    una IP la bloquean; 20 fallos en la sala generan un PIN nuevo (`pin_changed`).
+##  - Por internet (`online`): el relevo solo reenvía; el anfitrión no conoce la IP del invitado, sino un token del relevo
+##    ("relay:<token>", HMAC de la IP) con el que cuenta los fallos por origen; no se aplica el filtro de IP privada. El
+##    código de la sala (6 caracteres aleatorios) no es secreto: lo que autentica es el PIN (reto-respuesta).
 ##  - Con la sala llena o la partida empezada se rechazan nuevas conexiones. No se deserializan objetos.
 ##  - Todas las RPC comprueban el remitente; las órdenes se saneian (`Commands.clean`), se limitan a ~30/s por peer y
 ##    solo actúan sobre entidades del equipo del remitente. Paquetes malformados repetidos desconectan al peer.
@@ -46,6 +53,8 @@ signal roster_changed
 signal pin_changed(new_pin: String)
 ## Un invitado se ha ido con la partida en marcha (ya no está en `world.remote_teams`): main.gd pone a la IA en su pueblo.
 signal guest_dropped(team: int, pname: String)
+## Por internet: el relevo ha creado la sala (código de 6 caracteres; `share_code()` añade el PIN).
+signal online_room_ready(code: String)
 ## Mensajes de aplicación entre las partes (los usa la prueba automática).
 signal app_message(kind: String, data)
 
@@ -57,6 +66,11 @@ const STYLES := ["arrow", "stone", "bullet", "shell", "missile"]
 const OVERHEAD := 50   ## estimación de bytes de cabecera (UDP, ENet y RPC) por paquete
 const AUTH_TIMEOUT := 5.0
 const MAX_IP_FAILS := 5
+const ONLINE_AUTH_TIMEOUT := 3.0   ## por internet, un intruso que no responde al reto ocupa menos tiempo la plaza
+const ONLINE_CHALLENGE_BURST := 5.0   ## por internet: retos de autenticación de golpe (los invitados legítimos llegan juntos)
+const ONLINE_CHALLENGE_EVERY := 2.0   ## ...y luego, como mucho uno cada 2 s
+const LOCK_FAILS := 5        ## por internet: fallos seguidos que cierran la sala un rato
+const LOCK_SECONDS := 60.0
 const MAX_ROOM_FAILS := 20   ## fallos de autenticación en la sala antes de cambiar el PIN
 const SPECTATOR_EVERY := 5   ## el eliminado recibe instantáneas a 2 Hz (cada 5 ticks)
 const MAX_STRIKES := 5
@@ -123,13 +137,16 @@ class GuestInfo extends RefCounted:
 		last_r.erase(nid)
 
 
-var peer: ENetMultiplayerPeer
+var peer: MultiplayerPeer
 var is_host := false
 var is_guest := false
 var active := false
 var in_game := false
-## PIN de la sala (4 dígitos; lo genera el anfitrión). En el invitado, el que se usa para conectar.
+## PIN de la sala (4 dígitos en LAN, 6 por internet; lo genera el anfitrión). En el invitado, el que se usa para conectar.
 var pin := ""
+## Partida por internet (relevo) y código de la sala (el anfitrión lo recibe del relevo; el invitado, de quien lo invita).
+var online := false
+var room_code := ""
 ## Nombre del jugador local (se envía en el saludo; ver `clean_name`).
 var player_name := ""
 ## Invitado: nombres de la sala por equipo, tal y como los envía el anfitrión.
@@ -149,6 +166,10 @@ var refused_full := 0
 var dropped_cmds := 0
 var _ip_fails := {}
 var _room_fails := 0
+var _streak_fails := 0       ## fallos de autenticación seguidos (se anula con una entrada correcta)
+var _lock_until := 0         ## ms: la sala está cerrada por exceso de fallos (por internet)
+var _challenge_tokens := 0.0
+var _challenge_t := 0
 var _rejected := {}
 var _challenges := {}   # peer id -> nonce enviado
 ## Solo pruebas: se llama con cada GuestInfo al empezar su tick (recuento independiente de lo que cada invitado ha visto).
@@ -253,11 +274,16 @@ func _n_teams() -> int:
 
 # ---------------------------------------------------------------- Conexión
 
-## PIN aleatorio de 4 dígitos (Crypto del sistema).
-static func make_pin() -> String:
-	var b := Crypto.new().generate_random_bytes(4)
-	var n := int(b[0]) | (int(b[1]) << 8) | (int(b[2]) << 16) | (int(b[3]) << 24)
-	return "%04d" % (absi(n) % 10000)
+## PIN aleatorio de `digits` cifras (4 en LAN, 6 por internet; Crypto del sistema).
+static func make_pin(digits: int = 4) -> String:
+	var b := Crypto.new().generate_random_bytes(8)
+	var n := 0
+	for i in 8:
+		n = (n << 7) ^ int(b[i])   # mezcla de 8 bytes; el sesgo del módulo es despreciable
+	var m := 1
+	for i in digits:
+		m *= 10
+	return ("%0" + str(digits) + "d") % (absi(n) % m)
 
 
 func host(port: int = DEFAULT_PORT, players: int = 2) -> int:
@@ -269,8 +295,8 @@ func host(port: int = DEFAULT_PORT, players: int = 2) -> int:
 		return err
 	peer = p
 	pin = make_pin()
-	_ip_fails.clear()
-	_room_fails = 0
+	_reset_auth_state()
+	(multiplayer as SceneMultiplayer).auth_timeout = AUTH_TIMEOUT
 	multiplayer.multiplayer_peer = peer
 	is_host = true
 	active = true
@@ -292,7 +318,94 @@ func join(ip: String, join_pin: String, port: int = DEFAULT_PORT) -> int:
 	return OK
 
 
+## Anfitrión por internet: crea la sala en el relevo (`players` de 2 a 4). La sala llega con `online_room_ready`.
+func host_online(players: int = 2) -> int:
+	if not RelayConfig.available():
+		return ERR_UNCONFIGURED
+	close()
+	max_players = clampi(players, 2, 4)
+	var p := RelayPeer.new()
+	var err := p.start_host(RelayConfig.url(), _version(), max_players - 1)
+	if err != OK:
+		return err
+	p.room_ready.connect(_on_room_ready)
+	p.lost.connect(_on_relay_lost)
+	peer = p
+	pin = make_pin(RelayProtocol.PIN_LEN)
+	_reset_auth_state()
+	(multiplayer as SceneMultiplayer).auth_timeout = minf(AUTH_TIMEOUT, ONLINE_AUTH_TIMEOUT)
+	room_code = ""
+	auth_reason = ""
+	multiplayer.multiplayer_peer = peer
+	is_host = true
+	active = true
+	online = true
+	return OK
+
+
+func _reset_auth_state() -> void:
+	_ip_fails.clear()
+	_room_fails = 0
+	_streak_fails = 0
+	_lock_until = 0
+	_challenge_tokens = ONLINE_CHALLENGE_BURST
+	_challenge_t = Time.get_ticks_msec()
+
+
+## Invitado por internet: `code` = "SALA-PIN" (se admiten espacios, minúsculas o sin guion).
+func join_online(code: String) -> int:
+	if not RelayConfig.available():
+		return ERR_UNCONFIGURED
+	var pc := RelayProtocol.parse_join_code(code)
+	if pc.is_empty():
+		return ERR_INVALID_PARAMETER
+	close()
+	var p := RelayPeer.new()
+	var err := p.start_join(RelayConfig.url(), _version(), String(pc["room"]))
+	if err != OK:
+		return err
+	p.lost.connect(_on_relay_lost)
+	peer = p
+	pin = String(pc["pin"])
+	room_code = String(pc["room"])
+	auth_reason = ""
+	multiplayer.multiplayer_peer = peer
+	is_guest = true
+	active = true
+	online = true
+	return OK
+
+
+## "SALA-PIN" para compartir (vacío mientras el relevo no ha creado la sala).
+func share_code() -> String:
+	return "" if room_code == "" else room_code + "-" + pin
+
+
+func _on_room_ready(code: String) -> void:
+	room_code = code
+	online_room_ready.emit(code)
+
+
+## El relevo se ha caído o ha rechazado la conexión. El invitado siempre se da por perdido; el anfitrión solo si aún no ha
+## empezado (con la partida en marcha, la caída de cada invitado la gestiona `_on_peer_disconnected`). Diferido: se llama
+## desde la emisión de una señal de `poll`.
+func _on_relay_lost(reason: String) -> void:
+	if is_guest or (is_host and not in_game):
+		_lost.call_deferred(_fail_reason(reason if reason != "" else "Se ha perdido la conexión con el servidor"))
+
+
+## Motivo de una desconexión: el rechazo del anfitrión, si lo hubo; si no, el error del relevo; si no, `fallback`.
+func _fail_reason(fallback: String) -> String:
+	if auth_reason != "":
+		return auth_reason
+	if online and peer is RelayPeer and (peer as RelayPeer).last_error != "":
+		return (peer as RelayPeer).last_error
+	return fallback
+
+
 func close() -> void:
+	online = false
+	room_code = ""
 	if peer != null:
 		peer.close()
 		peer = null
@@ -370,7 +483,9 @@ func _free_team() -> int:
 func _ip_of(id: int) -> String:
 	if peer == null:
 		return ""
-	var pp = peer.get_peer(id)
+	if online:
+		return ("relay:" + (peer as RelayPeer).peer_token(id)) if peer is RelayPeer else ""
+	var pp = (peer as ENetMultiplayerPeer).get_peer(id) if peer is ENetMultiplayerPeer else null
 	return String(pp.get_remote_address()) if pp != null else ""
 
 
@@ -427,7 +542,7 @@ func _on_authenticating(id: int) -> void:
 	if is_guest or not is_host:
 		return   # el invitado responde cuando llega el reto (`_auth_cb`)
 	var ip := _ip_of(id)
-	if not ip_allowed(ip):
+	if not online and not ip_allowed(ip):
 		_reject(id, "Red no permitida (solo LAN o VPN)", false)
 	elif int(_ip_fails.get(ip, 0)) >= MAX_IP_FAILS:
 		_reject(id, "IP bloqueada", false)
@@ -437,10 +552,23 @@ func _on_authenticating(id: int) -> void:
 	elif all_joined():
 		_reject(id, "La partida está llena", false)
 		refused_full += 1
+	elif online and not _take_challenge_token():
+		_reject(id, RelayProtocol.E_BLOCKED, false)
 	else:
 		var nonce := Crypto.new().generate_random_bytes(16).hex_encode()
 		_challenges[id] = nonce
 		smp.send_auth(id, ("ch:" + nonce).to_utf8_buffer())
+
+
+## Por internet, límite de retos de autenticación: ráfaga corta y luego uno cada 2 s (frena la fuerza bruta del PIN).
+func _take_challenge_token() -> bool:
+	var now := Time.get_ticks_msec()
+	_challenge_tokens = minf(ONLINE_CHALLENGE_BURST, _challenge_tokens + float(now - _challenge_t) / 1000.0 / ONLINE_CHALLENGE_EVERY)
+	_challenge_t = now
+	if _challenge_tokens < 1.0:
+		return false
+	_challenge_tokens -= 1.0
+	return true
 
 
 func _auth_cb(id: int, data: PackedByteArray) -> void:
@@ -478,6 +606,7 @@ func _auth_cb(id: int, data: PackedByteArray) -> void:
 		refused_full += 1
 	else:
 		_auth_names[id] = clean_name(parts[2])
+		_streak_fails = 0
 		smp.send_auth(id, "ok".to_utf8_buffer())
 		smp.complete_auth(id)
 
@@ -504,10 +633,17 @@ func _register_failure(ip: String) -> void:
 	auth_failures += 1
 	_ip_fails[ip] = int(_ip_fails.get(ip, 0)) + 1
 	_room_fails += 1
+	_streak_fails += 1
+	if online and _streak_fails >= LOCK_FAILS and peer != null and not in_game:
+		# Fuerza bruta por internet: la sala se cierra a nuevas conexiones durante un minuto.
+		_streak_fails = 0
+		_lock_until = Time.get_ticks_msec() + int(LOCK_SECONDS * 1000.0)
+		peer.refuse_new_connections = true
+		print("MP: %d fallos seguidos; sala cerrada %d s" % [LOCK_FAILS, int(LOCK_SECONDS)])
 	if _room_fails >= MAX_ROOM_FAILS:
 		# Fuerza bruta repartida entre IPs: el PIN cambia (los ya conectados no se ven afectados).
 		_room_fails = 0
-		pin = make_pin()
+		pin = make_pin(pin.length())
 		print("MP: demasiados intentos fallidos; PIN nuevo")
 		pin_changed.emit(pin)
 
@@ -519,7 +655,7 @@ func _on_auth_failed(id: int) -> void:
 			_rejected[id] = true
 			_note_failure(id)   # tiempo agotado u otro fallo
 	elif is_guest:
-		_lost.call_deferred(auth_reason if auth_reason != "" else "No se ha podido conectar con el anfitrión")
+		_lost.call_deferred(_fail_reason("No se ha podido conectar con el anfitrión"))
 
 
 func _on_peer_connected(id: int) -> void:
@@ -560,7 +696,7 @@ func _on_peer_disconnected(id: int) -> void:
 		guest_dropped.emit(t, g.pname)
 		if guests.is_empty():
 			_alone.call_deferred()
-	elif peer != null:
+	elif peer != null and Time.get_ticks_msec() >= _lock_until:
 		peer.refuse_new_connections = false
 
 
@@ -583,11 +719,11 @@ func _on_connected_to_server() -> void:
 # Las señales de la red llegan dentro de multiplayer.poll(): cerrar el peer ahí mismo libera el objeto que está
 # emitiendo y Godot puede caerse. El cierre se hace al final del fotograma.
 func _on_connection_failed() -> void:
-	_lost.call_deferred(auth_reason if auth_reason != "" else "No se ha podido conectar con el anfitrión")
+	_lost.call_deferred(_fail_reason("No se ha podido conectar con el anfitrión"))
 
 
 func _on_server_disconnected() -> void:
-	_lost.call_deferred(auth_reason if auth_reason != "" else "Se ha perdido la conexión con el anfitrión")
+	_lost.call_deferred(_fail_reason("Se ha perdido la conexión con el anfitrión"))
 
 
 func _lost(reason: String) -> void:
@@ -710,6 +846,10 @@ func guest_world_ready(w) -> void:
 # ---------------------------------------------------------------- Bucle
 
 func _process(_delta: float) -> void:
+	if _lock_until > 0 and Time.get_ticks_msec() >= _lock_until:
+		_lock_until = 0
+		if peer != null and is_host and not in_game and not all_joined():
+			peer.refuse_new_connections = false
 	if not active:
 		return
 	var now := Time.get_ticks_msec()
