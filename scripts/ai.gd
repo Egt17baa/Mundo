@@ -497,11 +497,46 @@ func _assign_villagers(villagers: Array, ep: int, tc) -> void:
 		weights = {"food": 0.4, "wood": 0.3, "gold": 0.2, "stone": 0.1}
 	if ep >= 2:
 		weights = {"food": 0.38, "wood": 0.27, "gold": 0.25, "stone": 0.1}
+	# Reparto dinámico: lo que sobra pesa menos y los pesqueros ya aportan comida.
+	var fishers := 0
+	for u in world.team_units(team):
+		if u.is_ship and u.is_fishing():
+			fishers += 1
+	weights["food"] = maxf(0.1, float(weights["food"]) - 0.05 * float(fishers))
+	for rt in weights:
+		if world.res(team, rt) > 1500.0:
+			weights[rt] = float(weights[rt]) * 0.25
+	var wsum := 0.0
+	for rt in weights:
+		wsum += float(weights[rt])
+	for rt in weights:
+		weights[rt] = float(weights[rt]) / maxf(wsum, 0.001)
 	var counts := {"food": 0, "wood": 0, "gold": 0, "stone": 0}
 	for v in villagers:
 		if v.state != Unit.State.IDLE and v.gather_type != "":
 			counts[v.gather_type] += 1
 	var total := villagers.size()
+	# Si un recurso se acumula (> 2000), pasa hasta 2 de sus recolectores al recurso que más falta.
+	var short := ""
+	for rt in weights:
+		if float(weights[rt]) > 0.0 and (short == "" or world.res(team, rt) < world.res(team, short)):
+			short = rt
+	if short != "" and world.res(team, short) < 400.0:
+		for rt in weights:
+			if rt == short or world.res(team, rt) <= 2000.0:
+				continue
+			var moved := 0
+			for v in villagers:
+				if moved >= 2:
+					break
+				if v.gather_type == rt and v.state == Unit.State.GATHER:
+					var r = world.find_resource(short, tc.position, 1500.0, team)
+					if r == null:
+						break
+					v.order_gather(r)
+					counts[rt] -= 1
+					counts[short] += 1
+					moved += 1
 	for v in villagers:
 		if v.state != Unit.State.IDLE:
 			continue
