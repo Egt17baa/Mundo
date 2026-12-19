@@ -121,7 +121,7 @@ func _start_game(diff: int) -> void:
 	var era: int = hud.selected_era
 	if shot_path != "":
 		era = 6
-	world.start(diff, 12345 if autotest else 0, era, hud.lock_era)
+	world.start(diff, 12345 if (autotest or shot_path != "") else 0, era, hud.lock_era)
 	sfx.set_music_era(era)
 	ai = EnemyAI.new()
 	ai.name = "EnemyAI"
@@ -259,6 +259,7 @@ func _take_screenshots() -> void:
 	var p2 := shot_path.replace(".png", "_mapa.png")
 	get_viewport().get_texture().get_image().save_png(p2)
 	print("CAPTURA guardada: ", p2)
+	await _take_water_shots(tc)
 	hud._set_paused(true)
 	await get_tree().create_timer(0.3, true, false, true).timeout
 	await RenderingServer.frame_post_draw
@@ -266,6 +267,127 @@ func _take_screenshots() -> void:
 	get_viewport().get_texture().get_image().save_png(p3)
 	print("CAPTURA guardada: ", p3)
 	_quit()
+
+
+## Capturas del agua: `_naval.png` (puerto del jugador con su bahía y una flota de cada equipo, algunos disparando) y
+## `_rio.png` (el río, la isla central y tropas vadeando).
+func _take_water_shots(tc) -> void:
+	if not world.has_water() or tc == null:
+		return
+	var port_pos: Vector2 = world.find_dock_spot(GameData.PLAYER, tc.position)
+	if port_pos == Vector2.INF:
+		print("CAPTURA naval omitida: sin sitio para el Puerto")
+		return
+	world.spawn_building(GameData.PLAYER, "puerto", port_pos, true)
+	# Puntos de agua profunda alrededor del puerto, separados entre sí (los más cercanos, para los barcos pequeños).
+	var order: Array = [[1, "pesquero"], [1, "piragua"], [0, "trirreme"], [1, "trirreme"], [1, "galera"], [0, "galeon"], [1, "galeon"],
+		[1, "fragata"], [0, "destructor"], [1, "destructor"], [1, "submarino"], [0, "submarino"], [1, "crucero"], [0, "crucero"]]
+	var spots: Array = []
+	var rr := 130.0
+	while rr < 1500.0 and spots.size() < order.size():
+		var steps := int(TAU * rr / 60.0)
+		for i in steps:
+			var q: Vector2 = port_pos + Vector2.from_angle(float(i) * TAU / float(steps) + rr * 0.01) * rr
+			if q.x < 40 or q.y < 40 or q.x > World.MAP_SIZE.x - 40 or q.y > World.MAP_SIZE.y - 40 or world.water_at(q) != 2:
+				continue
+			var ok := true
+			for o in spots:
+				if o.distance_to(q) < 72.0:
+					ok = false
+					break
+			if ok and spots.size() < order.size():
+				spots.append(q)
+		rr += 50.0
+	var ships: Array = []
+	for i in spots.size():
+		var u = world.spawn_unit(int(order[i][0]), String(order[i][1]), spots[i])
+		u.scan_timer = 999.0
+		u.def = u.def.duplicate()
+		u.def["invulnerable"] = true   # la captura no debe hundir a nadie
+		ships.append(u)
+	# Cada barco del jugador apunta al enemigo más cercano.
+	for u in ships:
+		if u.team != GameData.PLAYER:
+			continue
+		var best = null
+		for e in ships:
+			if e.team != u.team and (best == null or e.position.distance_to(u.position) < best.position.distance_to(u.position)):
+				best = e
+		if best != null:
+			u.target = best
+			u.state = Unit.State.ATTACK
+	print("CAPTURA naval: puerto ", port_pos, " barcos ", ships.size(), " primer punto ", spots[0] if spots.size() > 0 else "-")
+	var center := Vector2.ZERO
+	for q in spots:
+		center += q
+	center /= maxf(float(spots.size()), 1.0)
+	cam.focus = (center + port_pos) * 0.5
+	cam.zoom = 1.45
+	cam.yaw = 0.0
+	cam.snap()
+	controller.select([ships[0], ships[1]] if ships.size() > 1 else [])
+	await get_tree().create_timer(1.5, true, false, true).timeout
+	Engine.time_scale = 0.02
+	for i in ships.size():
+		if Entity.alive(ships[i]) and i % 3 != 1:
+			ships[i].attack_anim = 0.3
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	Engine.time_scale = 1.0
+	var pn := shot_path.replace(".png", "_naval.png")
+	get_viewport().get_texture().get_image().save_png(pn)
+	print("CAPTURA guardada: ", pn)
+	controller.clear_selection()
+	# Plano cercano de los barcos grandes (modelos, velas, estelas y destellos).
+	var big: Array = []
+	for u in ships:
+		if Entity.alive(u) and u.kind in ["galeon", "fragata", "destructor", "crucero", "submarino"]:
+			big.append(u)
+	if not big.is_empty():
+		var bc := Vector2.ZERO
+		for u in big:
+			bc += u.position
+		cam.focus = bc / float(big.size())
+		cam.zoom = 2.3
+		cam.snap()
+		Engine.time_scale = 0.02   # el fotograma tarda con el render por software: que el destello no se apague antes de la captura
+		for u in ships:
+			u.attack_anim = 0.3
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		Engine.time_scale = 1.0
+		var pc := shot_path.replace(".png", "_naval_cerca.png")
+		get_viewport().get_texture().get_image().save_png(pc)
+		print("CAPTURA guardada: ", pc)
+	# El río: isla central y un vado con tropas cruzando (se revela el mapa para ver el cauce entero).
+	if world.fog != null:
+		world.fog._reveal(World.MAP_SIZE * 0.5, 2200.0)
+	var ford := Vector2(31, 34) * World.WATER_CELL + Vector2(16, 16)
+	for i in 8:
+		var k := "arquero" if GameData.UNITS.has("arquero") and i % 3 == 0 else ("tanque" if i == 7 and GameData.UNITS.has("tanque") else "soldado")
+		var uu = world.spawn_unit(GameData.PLAYER, k, ford + Vector2(-90 + float(i % 4) * 22, 70 + float(i / 4) * 22))
+		uu.scan_timer = 999.0
+		uu.ai_ignore = true
+		uu.order_move(ford + Vector2(190, -170) + Vector2(float(i % 4) * 14, float(i / 4) * 14))
+	cam.focus = (ford + World.MAP_SIZE * 0.5) * 0.5 + Vector2(40, 0)
+	cam.zoom = 1.25
+	cam.snap()
+	await get_tree().create_timer(2.2, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pr := shot_path.replace(".png", "_rio.png")
+	get_viewport().get_texture().get_image().save_png(pr)
+	print("CAPTURA guardada: ", pr)
+	# Esquina noroeste: el río sale del mapa y se funde con el mar exterior (sin escalón con las colinas).
+	if world.fog != null:
+		world.fog._reveal(Vector2(300, 300), 900.0)
+	cam.focus = Vector2(240, 240)
+	cam.zoom = 0.6
+	cam.snap()
+	await get_tree().create_timer(0.5, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pe := shot_path.replace(".png", "_esquina.png")
+	get_viewport().get_texture().get_image().save_png(pe)
+	print("CAPTURA guardada: ", pe)
 
 
 ## Captura de una refriega de la Edad de Piedra (garroteros, honderos y aldeanos de los dos bandos), para revisar
@@ -677,6 +799,24 @@ func _naval_test_report() -> void:
 	print("AUTOTEST naval: ordenes %s (%s)" % ["OK" if nv_res.get("orden_barco_a_tierra", false) and nv_res.get("orden_tierra_a_agua", false) else "FALLO", str(nv_res.get("ordenes_detalle", ""))])
 
 
+## Informe de la IA naval de los dos equipos; devuelve los fallos (sin puerto al final de la partida).
+func _naval_ia_report(game_ended: bool) -> Array:
+	var out: Array = []
+	for t in [0, 1]:
+		var fishers := 0
+		for u in world.team_units(t):
+			if u.is_fishing():
+				fishers += 1
+		var ports := world.team_buildings(t, "puerto").size()
+		print("AUTOTEST naval-ia: equipo %d puertos=%d pesqueros=%d barcos_guerra_entrenados=%d barcos_hundidos=%d" % [
+			t, ports, fishers, world.warships_built[t], world.warships_lost[1 - t]])
+		if ports == 0 and not game_ended:
+			out.append("la IA del equipo %d no tiene puerto" % t)
+		elif int(world.warships_built[t]) == 0 and not game_ended:
+			out.append("la IA del equipo %d no ha entrenado barcos de guerra" % t)
+	return out
+
+
 ## Motivos de fallo del autotest del agua (vacío = todo bien).
 func _water_failures() -> Array:
 	var out: Array = []
@@ -727,6 +867,7 @@ func _finish_autotest(reason: String) -> void:
 	if nv_phase >= 0 and nv_phase < 4:
 		print("AUTOTEST naval: prueba incompleta (fase %d)" % nv_phase)
 	var fails := _water_failures()
+	fails.append_array(_naval_ia_report(reason.begins_with("terminada")))
 	Engine.time_scale = 1.0
 	if not fails.is_empty():
 		print("AUTOTEST FALLO: %s" % "; ".join(PackedStringArray(fails)))
@@ -1114,6 +1255,8 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			var camps := world.team_buildings(GameData.ENEMY, "campamento_kharo")
 			_ac_check(camps.size() == 1, tag + ": falta el campamento_kharo")
 			_ac_check((camps[0].def["trains"] as Array).is_empty() and camps[0].max_hp <= 300.0, tag + ": el campamento debe ser débil y no entrenar")
+		1:
+			_ac_check(hud.build_options().has("puerto"), tag + ": el Puerto debe ser construible")
 		4:
 			_ac_check(world.team_buildings(GameData.ENEMY, "torre").size() >= 4, tag + ": faltan las 4 torres kharas")
 			_ac_check(is_equal_approx(float(world.tower_mult[GameData.ENEMY]), 1.4), tag + ": alcance de torres +40 %")
@@ -1238,6 +1381,12 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 				world.spawn_building(GameData.ENEMY, kind2, sp, true)
 			for b2 in world.team_buildings(GameData.ENEMY, kind2):
 				b2.die()
+		"sink_ships":
+			# Hunde n barcos kharos: los crea en el agua del centro y los destruye.
+			var wp: Vector2 = world.nearest_water(World.MAP_SIZE * 0.5, true)
+			for k in int(d.get("n", 1)):
+				var sh = world.spawn_unit(GameData.ENEMY, "piragua", wp + Vector2(30.0 * float(k), 0))
+				sh.die()
 		"destroy_tc":
 			var etc = world.get_tc(GameData.ENEMY)
 			if etc != null:
@@ -1271,6 +1420,10 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 func _ac_capture(o: Dictionary, tag: String) -> bool:
 	var d: Dictionary = o["d"]
 	var sb = world.team_buildings(GameData.NEUTRAL, String(d["kind"]))[0]
+	# Los centinelas navales del río vigilan la isla: el jugador debe hundirlos antes de capturarla.
+	for u in world.team_units(GameData.ENEMY):
+		if u.is_ship:
+			u.die()
 	var foe = world.spawn_unit(GameData.ENEMY, "garrotero", sb.position + Vector2(120, 60))
 	foe.sight = 0.0
 	foe.scan_timer = 1.0e9

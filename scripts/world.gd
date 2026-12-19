@@ -570,6 +570,8 @@ func spawn_unit(t: int, k: String, p: Vector2) -> Unit:
 	units.append(u)
 	pop_count[t] += 1
 	stats[t]["trained"] += 1
+	if u.cls == "naval":
+		warships_built[t] += 1
 	entity_spawned.emit(u)
 	return u
 
@@ -628,6 +630,12 @@ func spawn_marker(p: Vector2, c: Color, size: float = 18.0, dur: float = 0.5) ->
 
 # ---------------------------------------------------------------- Eventos
 
+## Barcos hundidos por equipo (el índice es el dueño del barco perdido): todos y solo de guerra.
+var warships_built := [0, 0]
+var ships_lost := [0, 0]
+var warships_lost := [0, 0]
+
+
 func on_entity_died(e) -> void:
 	spawn_marker(e.position, Color(1, 0.5, 0.2), e.radius + 10.0, 0.6)
 	sound_at("collapse" if e is Building else "death", e.position)
@@ -637,6 +645,10 @@ func on_entity_died(e) -> void:
 	if e is Unit:
 		units.erase(e)
 		pop_count[t] -= 1
+		if e.is_ship:
+			ships_lost[t] += 1
+			if e.cls == "naval":
+				warships_lost[t] += 1
 	elif e is Building:
 		buildings.erase(e)
 		nav.remove_building(e.position, e.radius)

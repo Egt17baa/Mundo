@@ -16,6 +16,13 @@ var passive_until := 0.0
 var wave_every := 0.0
 var aggression := 0.5
 var target_gatherers := false
+## Guerra naval: en campaña solo si el capítulo lo pide (`navy`); `fleet` es el tope de barcos de guerra.
+var navy_on := true
+var fleet_cap_camp := 3
+var fleet_attacking := false
+var fleet_go := true   # en campaña la flota solo sale a atacar con las oleadas (o el contraataque)
+var fleet_cd := 0.0
+var port_cd := 0.0
 
 
 func setup(w, t: int, diff: int) -> void:
@@ -37,6 +44,9 @@ func apply_campaign(p: Dictionary) -> void:
 	wave_every = float(p.get("wave_every", 0.0))
 	aggression = float(p.get("aggression", 0.5))
 	target_gatherers = bool(p.get("target_gatherers", false))
+	navy_on = bool(p.get("navy", false))
+	fleet_cap_camp = int(p.get("fleet", 3))
+	fleet_go = false
 	wave_timer = passive_until if wave_every > 0.0 else 1.0e9
 
 
@@ -44,8 +54,10 @@ func apply_campaign(p: Dictionary) -> void:
 func send_all() -> void:
 	var army: Array = []
 	for u in world.team_units(team):
-		if not u.is_villager() and not u.is_religious() and not u.ai_ignore:
+		if not u.is_villager() and not u.is_religious() and not u.ai_ignore and not u.is_ship:
 			army.append(u)
+	fleet_go = true
+	fleet_cd = 0.0
 	_send_wave(army, true)
 
 
@@ -66,12 +78,18 @@ func _think() -> void:
 	var ep: int = world.epoch(team)
 	var villagers: Array = []
 	var army: Array = []
+	var ships: Array = []
+	var fishers: Array = []
 	var religious := 0
 	for u in world.team_units(team):
 		if u.ai_ignore:
 			continue
 		if u.is_villager():
 			villagers.append(u)
+		elif u.is_fishing():
+			fishers.append(u)
+		elif u.is_ship:
+			ships.append(u)
 		else:
 			army.append(u)
 			if u.is_religious():
@@ -101,6 +119,12 @@ func _think() -> void:
 		_build("taller", villagers, tc.position)
 	if ep >= 5 and _count("fabrica") == 0:
 		_build("fabrica", villagers, tc.position)
+	if navy_on and _count("puerto") == 0 and not _building_in_progress("puerto") \
+			and villagers.size() >= (6 if difficulty >= 2 else 8) and world.res(team, "wood") >= 190.0:
+		port_cd -= 1.0
+		if port_cd <= 0.0:
+			port_cd = 8.0
+			_build_port(villagers, army, tc)
 	if ep >= 1 and _count("torre") < 1 + difficulty and villagers.size() >= 10:
 		_build("torre", villagers, tc.position, 150.0, 300.0)
 	if _count("almacen") < 3 and not _building_in_progress("almacen"):
@@ -142,6 +166,10 @@ func _think() -> void:
 			if world.can_afford(team, GameData.UNITS[pick]["cost"]):
 				b.enqueue(pick)
 
+	# 5b. Pesca y flota
+	if navy_on or not ships.is_empty():
+		_naval(villagers, army, ships, fishers, ep, tc, saving)
+
 	# 6. Aldeanos ociosos
 	_assign_villagers(villagers, ep, tc)
 
@@ -170,6 +198,190 @@ func _think() -> void:
 				world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0)
 
 
+## Puerto en la orilla más cercana al Centro Urbano (World.find_dock_spot). Si el jugador-IA aún no ha explorado
+## la costa, manda a una unidad a verla y vuelve a intentarlo.
+func _build_port(villagers: Array, army: Array, tc) -> bool:
+	if not world.has_water() or not world.can_afford(team, GameData.BUILDINGS["puerto"]["cost"]):
+		return false
+	for i in 4:
+		var near: Vector2 = tc.position
+		if i > 0:
+			near += Vector2.from_angle(randf() * TAU) * randf_range(150.0, 600.0)
+		var spot: Vector2 = world.find_dock_spot(team, near)
+		if spot == Vector2.INF:
+			continue
+		var reason: String = world.check_place(team, "puerto", spot)
+		if reason == "":
+			var b = world.place_building(team, "puerto", spot)
+			if b != null:
+				_assign_builders(b, villagers, 2)
+				return true
+		elif reason.contains("explorar"):
+			var scout = null
+			for u in army:
+				if u.state == Unit.State.IDLE:
+					scout = u
+					break
+			if scout == null and not villagers.is_empty():
+				scout = villagers[0]
+			if scout != null:
+				scout.order_move(spot)
+			return false
+	return false
+
+
+## Pesca y flota de guerra: pesqueros, barcos del Puerto, defensa del puerto y ataque en grupo.
+func _naval(villagers: Array, army: Array, ships: Array, fishers: Array, ep: int, tc, saving: bool) -> void:
+	var port = null
+	for b in world.team_buildings(team, "puerto"):
+		if b.complete:
+			port = b
+			break
+	if port != null and navy_on:
+		var fish_bank = world.find_resource("food", port.position, 3000.0, team, true)
+		# 1. Pesqueros (2 a 5 según la época y la dificultad)
+		var want_fish := clampi(2 + ep / 3 + (1 if difficulty >= 2 else 0), 2, 5)
+		var queued_fish := 0
+		for k in port.queue:
+			if k == "pesquero":
+				queued_fish += 1
+		if fish_bank != null and fishers.size() + queued_fish < want_fish and port.queue.size() < 2 and villagers.size() >= 6:
+			port.enqueue("pesquero")
+		# 2. Barcos de guerra: el mejor de la época, sin ahogar la economía ni el ejército de tierra
+		var cap: int = fleet_cap_camp if camp else [5, 6, 8][difficulty]
+		var queued_war := 0
+		for k in port.queue:
+			if k != "pesquero":
+				queued_war += 1
+		var land_ok: bool = camp or army.size() >= 2 + difficulty * 2
+		var ratio_ok: bool = camp or ships.size() < 2 + army.size() / 3
+		if ships.size() + queued_war < cap and queued_war == 0 and port.queue.size() < 2 and not saving \
+				and villagers.size() >= 8 and land_ok and ratio_ok:
+			var pick := _pick_ship(port, ships)
+			if pick != "" and world.can_afford(team, GameData.UNITS[pick]["cost"]):
+				port.enqueue(pick)
+	# 3. Los pesqueros ociosos buscan otro banco
+	for f in fishers:
+		if f.state == Unit.State.IDLE:
+			var bank = world.find_resource("food", f.position, 3000.0, team, true)
+			if bank != null:
+				f.order_gather(bank)
+	_fleet(ships, port, tc)
+
+
+## Mejor barco de guerra de la época; en la Moderna mezcla destructores y submarinos (2:1).
+func _pick_ship(port, ships: Array) -> String:
+	var best_ep := -1
+	var naval: Array = []
+	for k in port.trainable_units():
+		if String(GameData.UNITS[k]["cls"]) == "naval":
+			naval.append(k)
+			best_ep = maxi(best_ep, int(GameData.UNITS[k]["epoch"]))
+	var cands: Array = []
+	for k in naval:
+		if int(GameData.UNITS[k]["epoch"]) == best_ep:
+			cands.append(k)
+	if cands.is_empty():
+		return ""
+	if cands.has("submarino") and cands.has("destructor"):
+		var subs := 0
+		for s in ships:
+			if s.kind == "submarino":
+				subs += 1
+		for k in port.queue:
+			if k == "submarino":
+				subs += 1
+		return "submarino" if subs * 2 < ships.size() - subs else "destructor"
+	return cands[randi() % cands.size()]
+
+
+## Órdenes de la flota cada pocos segundos: defender el puerto y atacar en grupo.
+func _fleet(ships: Array, port, tc) -> void:
+	if ships.is_empty():
+		fleet_attacking = false
+		return
+	fleet_cd -= 1.0
+	if fleet_cd > 0.0:
+		return
+	fleet_cd = 3.0
+	var home: Vector2 = port.position if port != null else tc.position
+	var lead = ships[0]
+	for s in ships:
+		if s.kind != "submarino":
+			lead = s
+			break
+	# Defensa: barcos (y tropas en la orilla) enemigos cerca del puerto
+	var threat = world.find_enemy_near(team, home, 700.0, true, lead)
+	if threat != null:
+		for s in ships:
+			if _free(s) and s.position.distance_to(home) < 1300.0 and world.can_attack(s, threat):
+				s.order_attack(threat)
+		return
+	var min_ships := 2 if camp else 4
+	if fleet_attacking and ships.size() < 2:
+		fleet_attacking = false
+	elif not fleet_attacking and ships.size() >= min_ships and fleet_go:
+		fleet_attacking = true
+	if not fleet_attacking:
+		# Reagrupa junto al puerto
+		var rally: Vector2 = world.nearest_water(home, true)
+		for s in ships:
+			if s.state == Unit.State.IDLE and s.position.distance_to(rally) > 450.0:
+				s.order_move(rally)
+		return
+	var center := Vector2.ZERO
+	for s in ships:
+		center += s.position
+	center /= float(ships.size())
+	var target = _naval_target(center, lead)
+	if target == null:
+		var etc = world.get_tc(enemy_team)
+		var goal: Vector2 = world.nearest_water(etc.position, true) if etc != null else center
+		for s in ships:
+			if s.state == Unit.State.IDLE and s.position.distance_to(goal) > 400.0:
+				s.order_move(goal, true)
+		return
+	for s in ships:
+		if not _free(s):
+			continue
+		if target is Unit:
+			if world.can_attack(s, target):
+				s.order_attack(target)
+		elif s.kind == "submarino":
+			s.order_move(lead.position, true)   # los submarinos escoltan: solo atacan barcos
+		else:
+			s.order_attack(target)
+
+
+func _free(s) -> bool:
+	return s.state == Unit.State.IDLE or (s.state == Unit.State.MOVE and not s.attack_move) \
+		or (s.state == Unit.State.MOVE and s.position.distance_to(s.move_target) < 30.0)
+
+
+## Objetivo naval: barcos enemigos detectados, luego el Puerto y luego edificios alcanzables desde el agua.
+func _naval_target(center: Vector2, lead):
+	var best = null
+	var bd := INF
+	for u in world.units:
+		if u.team != enemy_team or u.dead or not u.is_ship or not world.can_attack(lead, u):
+			continue
+		var d: float = center.distance_to(u.position) - (400.0 if u.cls == "naval" else 0.0)
+		if d < bd:
+			bd = d
+			best = u
+	if best != null:
+		return best
+	var rng: float = lead.attack_range - 10.0
+	for b in world.buildings:
+		if b.team != enemy_team or b.dead or world.land_to_water(b.position) - float(b.radius) > rng:
+			continue
+		var d2: float = center.distance_to(b.position) - (600.0 if b.kind == "puerto" else 0.0)
+		if d2 < bd:
+			bd = d2
+			best = b
+	return best
+
+
 ## Oleada de campaña. En las últimas oleadas (aggression ≥ 0,6) parte del ejército va a por el Árbol Madre.
 func _send_wave(army: Array, everything: bool) -> void:
 	var target = _attack_target()
@@ -196,6 +408,8 @@ func _send_wave(army: Array, everything: bool) -> void:
 		else:
 			u.order_move(target.position, true)
 		i += 1
+	if waves_sent >= 1:
+		fleet_go = true
 	waves_sent += 1
 	if enemy_team == GameData.PLAYER:
 		world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0)
@@ -258,19 +472,23 @@ func _build(k: String, villagers: Array, center: Vector2, min_d: float = 120.0, 
 			var b = world.place_building(team, k, p)
 			if b == null:
 				return false
-			var builders := 1 if k in ["casa", "granja", "almacen"] else 2
-			var sorted := villagers.duplicate()
-			sorted.sort_custom(func(a, c): return a.position.distance_squared_to(p) < c.position.distance_squared_to(p))
-			var assigned := 0
-			for v in sorted:
-				if v.state == Unit.State.BUILD:
-					continue
-				v.order_build(b)
-				assigned += 1
-				if assigned >= builders:
-					break
+			_assign_builders(b, villagers, 1 if k in ["casa", "granja", "almacen"] else 2)
 			return true
 	return false
+
+
+func _assign_builders(b, villagers: Array, builders: int) -> void:
+	var p: Vector2 = b.position
+	var sorted := villagers.duplicate()
+	sorted.sort_custom(func(a, c): return a.position.distance_squared_to(p) < c.position.distance_squared_to(p))
+	var assigned := 0
+	for v in sorted:
+		if v.state == Unit.State.BUILD:
+			continue
+		v.order_build(b)
+		assigned += 1
+		if assigned >= builders:
+			break
 
 
 func _assign_villagers(villagers: Array, ep: int, tc) -> void:

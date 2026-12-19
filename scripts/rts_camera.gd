@@ -66,7 +66,7 @@ static func distance_for(z: float) -> float:
 
 static func transform_for(f: Vector2, z: float, yw: float) -> Transform3D:
 	var basis := Basis(Vector3.UP, yw) * Basis(Vector3.RIGHT, -PITCH)
-	var target := Coords.to3(f, Coords.ground_height(f))
+	var target := Coords.to3(f, Coords.surface_height(f))
 	return Transform3D(basis, target + basis * Vector3(0, 0, distance_for(z)))
 
 
@@ -97,7 +97,7 @@ func _ground_hit(screen: Vector2, xf: Transform3D) -> Vector2:
 	for i in 3:
 		var t := (h - o.y) / minf(dir.y, -0.001)
 		hit = o + dir * t
-		h = Coords.ground_height_m(hit.x, hit.z)
+		h = Coords.surface_height_m(hit.x, hit.z)
 	return Coords.to2(hit)
 
 
@@ -112,7 +112,7 @@ func screen_to_world_target(screen: Vector2) -> Vector2:
 
 func world_to_screen(p: Vector2, y: float = 0.0) -> Vector2:
 	var xf := transform_for(_focus, _zoom, _yaw)
-	var v := xf.affine_inverse() * Coords.to3(p, Coords.ground_height(p) + y)
+	var v := xf.affine_inverse() * Coords.to3(p, Coords.surface_height(p) + y)
 	if v.z > -0.05:
 		return Vector2(-100000.0, -100000.0)
 	var vs := _viewport_size()

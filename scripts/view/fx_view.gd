@@ -44,7 +44,7 @@ func bind(m) -> void:
 		_torus.rings = 28
 		_torus.ring_segments = 4
 	var p: Vector2 = m.position
-	position = Coords.to3(p, Coords.ground_height(p) + 0.12)
+	position = Coords.to3(p, Coords.surface_height(p) + 0.12)
 	# Una muerte (anillo naranja de 0,6 s): explosión pequeña o derrumbe de edificio.
 	var is_death: bool = absf(m.duration - 0.6) < 0.01 and _col.is_equal_approx(Color(1, 0.5, 0.2))
 	if is_death:
@@ -52,7 +52,7 @@ func bind(m) -> void:
 		var seen: bool = fog == null or fog.is_explored_at(p)
 		if seen:
 			var host := get_parent()
-			var gp := Coords.to3(p, Coords.ground_height(p))
+			var gp := Coords.to3(p, Coords.surface_height(p))
 			if big:
 				var rm: float = (m.max_r - 10.0) / Coords.PX_PER_M
 				FxView.explosion(host, gp + Vector3(0, 1.5, 0), clampf(rm * 0.55, 1.2, 3.0))

@@ -65,7 +65,19 @@ static func ground_height_m(mx: float, mz: float) -> float:
 		var n := 0.5 + 0.5 * _hills.get_noise_2d(mx, mz)
 		var up := smoothstep(2.0, 24.0, d) * (1.0 - smoothstep(34.0, 60.0, d))
 		h += up * (6.0 + 16.0 * n) - smoothstep(30.0, RING_M, d) * 4.5
+		if _wn > 0:
+			h = _sink_water_out(mx, mz, h, d)
 	return h
+
+
+## Altura de la superficie visible (terreno o agua, la que quede más alta) en metros.
+static func surface_height_m(mx: float, mz: float) -> float:
+	return maxf(ground_height_m(mx, mz), WATER_Y)
+
+
+## Altura de la superficie visible en un punto lógico (para barcos, proyectiles y el rayo de la cámara).
+static func surface_height(p: Vector2) -> float:
+	return surface_height_m(p.x / PX_PER_M, p.y / PX_PER_M)
 
 
 ## Altura del terreno en un punto lógico.
@@ -129,3 +141,20 @@ static func _sink_water(mx: float, mz: float, h: float) -> float:
 		return h
 	var depth := _bilinear(_wd, gx, gy) / fw
 	return lerpf(h, WATER_Y - depth, smoothstep(0.15, 0.85, fw))
+
+
+## Fuera del mapa: el río sigue hacia el mar exterior. Se toma el agua del punto más cercano del borde del mapa y se baja
+## el anillo de colinas a lo largo de esa prolongación (un cauce que se ensancha y se funde con el agua exterior), así no
+## queda un escalón donde el río toca el borde. Solo cambia el anillo decorativo, nunca el mapa jugable.
+static func _sink_water_out(mx: float, mz: float, h: float, d: float) -> float:
+	var m := map_m()
+	var qx := clampf(mx, 0.0, m.x)
+	var qz := clampf(mz, 0.0, m.y)
+	var gx := qx * PX_PER_M / _wcell - 0.5
+	var gy := qz * PX_PER_M / _wcell - 0.5
+	var fw := _bilinear(_wf, gx, gy)
+	if fw < 0.02:
+		return h
+	var depth := _bilinear(_wd, gx, gy) / fw
+	var k := smoothstep(0.15, 0.85, fw) * (1.0 - smoothstep(52.0, 64.0, d))
+	return lerpf(h, WATER_Y - depth, k)

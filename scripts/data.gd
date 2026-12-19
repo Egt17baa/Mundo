@@ -231,47 +231,47 @@ const UNITS := {
 	# bombard: hace daño de asedio contra edificios (cañones). vs: multiplicador de daño por tipo de unidad.
 	"pesquero": {
 		"name": "Pesquero", "hp": 60, "atk": 0, "range": 6, "cd": 1.0, "speed": 70, "armor": 0,
-		"cost": {"wood": 50}, "time": 10, "cls": "fishing", "epoch": 0, "radius": 14, "sight": 200,
+		"cost": {"wood": 50}, "time": 10, "cls": "fishing", "epoch": 0, "radius": 16, "sight": 200,
 		"always": true, "desc": "Pesca en el agua profunda y entrega la comida en el Puerto.",
 	},
 	"piragua": {
 		"name": "Piragua", "hp": 70, "atk": 5, "range": 130, "cd": 1.5, "speed": 85, "armor": 0,
-		"cost": {"wood": 60}, "time": 12, "cls": "naval", "epoch": 0, "radius": 14, "sight": 230,
+		"cost": {"wood": 60}, "time": 12, "cls": "naval", "epoch": 0, "radius": 16, "sight": 230,
 		"desc": "Canoa con lanceros. Barata y frágil.",
 	},
 	"trirreme": {
 		"name": "Trirreme", "hp": 160, "atk": 10, "range": 150, "cd": 1.4, "speed": 90, "armor": 2,
-		"cost": {"wood": 100, "gold": 30}, "time": 16, "cls": "naval", "epoch": 1, "radius": 16, "sight": 250,
+		"cost": {"wood": 100, "gold": 30}, "time": 16, "cls": "naval", "epoch": 1, "radius": 20, "sight": 250,
 		"desc": "Galera de remos con arqueros.",
 	},
 	"galera": {
 		"name": "Galera", "hp": 260, "atk": 14, "range": 190, "cd": 1.4, "speed": 85, "armor": 3,
-		"cost": {"wood": 130, "gold": 60}, "time": 20, "cls": "naval", "epoch": 3, "radius": 17, "sight": 270,
+		"cost": {"wood": 130, "gold": 60}, "time": 20, "cls": "naval", "epoch": 3, "radius": 22, "sight": 270,
 		"desc": "Nave de guerra con ballesteros. Resistente.",
 	},
 	"galeon": {
 		"name": "Galeón", "hp": 420, "atk": 40, "range": 280, "cd": 3.5, "speed": 70, "armor": 4,
-		"cost": {"wood": 180, "gold": 120}, "time": 26, "cls": "naval", "epoch": 4, "radius": 20, "sight": 320,
+		"cost": {"wood": 180, "gold": 120}, "time": 26, "cls": "naval", "epoch": 4, "radius": 26, "sight": 320,
 		"bombard": true, "desc": "Cañones de a bordo. Bombardea la costa.",
 	},
 	"fragata": {
 		"name": "Fragata", "hp": 520, "atk": 45, "range": 300, "cd": 3.0, "speed": 90, "armor": 6,
-		"cost": {"wood": 200, "gold": 150}, "time": 28, "cls": "naval", "epoch": 5, "radius": 20, "sight": 330,
+		"cost": {"wood": 200, "gold": 150}, "time": 28, "cls": "naval", "epoch": 5, "radius": 26, "sight": 330,
 		"bombard": true, "desc": "Cañones de vapor. Rápida y de largo alcance.",
 	},
 	"destructor": {
 		"name": "Destructor", "hp": 600, "atk": 40, "range": 280, "cd": 2.0, "speed": 115, "armor": 8,
-		"cost": {"wood": 220, "gold": 200}, "time": 30, "cls": "naval", "epoch": 6, "radius": 19, "sight": 340,
+		"cost": {"wood": 220, "gold": 200}, "time": 30, "cls": "naval", "epoch": 6, "radius": 26, "sight": 340,
 		"vs": {"submarino": 2.0}, "desc": "Rápido. Hace doble daño a los submarinos.",
 	},
 	"submarino": {
 		"name": "Submarino", "hp": 350, "atk": 90, "range": 200, "cd": 4.0, "speed": 85, "armor": 4,
-		"cost": {"wood": 200, "gold": 280}, "time": 34, "cls": "naval", "epoch": 6, "radius": 17, "sight": 280,
+		"cost": {"wood": 200, "gold": 280}, "time": 34, "cls": "naval", "epoch": 6, "radius": 22, "sight": 280,
 		"desc": "Torpedos contra barcos. Solo lo ven los barcos, torres y puertos cercanos.",
 	},
 	"crucero": {
 		"name": "Crucero", "hp": 800, "atk": 120, "range": 420, "cd": 4.5, "speed": 95, "armor": 10,
-		"cost": {"wood": 300, "gold": 350}, "time": 38, "cls": "naval", "epoch": 7, "radius": 22, "sight": 380,
+		"cost": {"wood": 300, "gold": 350}, "time": 38, "cls": "naval", "epoch": 7, "radius": 30, "sight": 380,
 		"bombard": true, "desc": "Misiles de largo alcance contra edificios y flotas.",
 	},
 }

@@ -223,6 +223,18 @@ static func team_disc(team: int, selected: bool) -> ShaderMaterial:
 	return m
 
 
+## Efectos sobre el agua (0 ondas al vadear, 1 estela de barco, 2 mancha de peces): un material compartido por modo.
+static func water_fx(mode: int) -> ShaderMaterial:
+	var key := ["waterfx", mode]
+	if _cache.has(key):
+		return _cache[key]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://scripts/view/water_fx_shader.gdshader")
+	m.set_shader_parameter("mode", mode)
+	_cache[key] = m
+	return m
+
+
 ## Bandera ondeante del equipo (ShaderMaterial compartido por equipo).
 static func flag(team: int) -> ShaderMaterial:
 	var key := ["flagsh", team]

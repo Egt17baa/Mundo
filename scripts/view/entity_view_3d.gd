@@ -32,15 +32,19 @@ var _disc: MeshInstance3D
 var _disc_sel := false
 var _disc_team := -1
 var _last_p := Vector2(-1e9, -1e9)
+var _is_ship := false
+var _on_water := false   # barcos y bancos de peces: a la altura de la superficie del agua
+var _ripple: MeshInstance3D   # ondas al vadear (solo unidades de tierra)
 
 static var _ring_mesh: TorusMesh
 static var _disc_mesh: QuadMesh
+static var _ripple_mesh: PlaneMesh
 
 
 ## Altura aproximada (m) de la parte superior de una entidad lógica; la usa el overlay de barras de vida.
 static func top_height(e) -> float:
 	if e is Unit:
-		return UnitModel.height_of(e) * UNIT_VIS_SCALE
+		return UnitModel.height_of(e) * (1.0 if e.is_ship else UNIT_VIS_SCALE)
 	if e is Building:
 		return BuildingModel.height_of(e.kind)
 	if e is ResourceNode:
@@ -51,6 +55,7 @@ static func top_height(e) -> float:
 static func release() -> void:
 	_ring_mesh = null
 	_disc_mesh = null
+	_ripple_mesh = null
 
 
 func bind(e) -> void:
@@ -60,7 +65,9 @@ func bind(e) -> void:
 	is_building = e is Building
 	is_resource = e is ResourceNode
 	_prev2 = e.position
-	if is_unit:
+	_is_ship = is_unit and e.is_ship
+	_on_water = _is_ship or (is_resource and e.is_fish)
+	if is_unit and not _is_ship:
 		scale = Vector3.ONE * UNIT_VIS_SCALE
 	_build_model()
 	_sync_transform(0.0, true)
@@ -144,8 +151,11 @@ func _sync_transform(delta: float, first: bool) -> void:
 	var p: Vector2 = entity.position
 	if first or p != _last_p:
 		_last_p = p
-		position = Coords.to3(p, Coords.ground_height(p))   # el relieve es estático: solo se recalcula al moverse
+		# El relieve es estático: solo se recalcula al moverse. Los barcos flotan en la superficie del agua.
+		position = Coords.to3(p, Coords.WATER_Y if _on_water else Coords.ground_height(p))
 		_last_pos = position
+		if is_unit and not _is_ship:
+			_update_ripple(p)
 	if is_unit:
 		var e = entity
 		var mv: Vector2 = p - _prev2
@@ -190,10 +200,36 @@ func _update_disc() -> void:
 		_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var r := _unit_radius() * 0.9
 		_disc.scale = Vector3(r, 1.0, r)
+		if _is_ship:
+			var dm := ShipModel.dims(_kind)
+			_disc.scale = Vector3(dm.x + 0.45, 1.0, dm.y + 0.55)
 		_disc.position = Vector3(0, 0.07, 0)
 		add_child(_disc)
 	_disc_team = entity.team
 	_disc.material_override = Materials.team_disc(_disc_team, _disc_sel)
+
+
+## Ondas alrededor de las piernas de las unidades de tierra que vadean (un quad compartido, creado la primera vez).
+func _update_ripple(p: Vector2) -> void:
+	var in_ford: bool = entity.world != null and entity.world.water_at(p) == 1
+	if not in_ford:
+		if _ripple != null:
+			_ripple.visible = false
+		return
+	if _ripple == null:
+		if _ripple_mesh == null:
+			_ripple_mesh = PlaneMesh.new()
+			_ripple_mesh.size = Vector2(1.0, 1.0)
+		_ripple = MeshInstance3D.new()
+		_ripple.mesh = _ripple_mesh
+		_ripple.material_override = Materials.water_fx(0)
+		_ripple.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ripple.set_meta("noflash", true)
+		var r := (_unit_radius() + 0.5) * 2.0 if entity.cls != "cavalry" else 3.5
+		_ripple.scale = Vector3(r, 1.0, r)
+		add_child(_ripple)
+	_ripple.visible = true
+	_ripple.position.y = (Coords.WATER_Y - position.y + 0.04) / UNIT_VIS_SCALE
 
 
 ## Radio (m, sin la escala visual) del anillo de selección y del disco de una unidad.
@@ -224,6 +260,9 @@ func _make_ring() -> void:
 	_ring.material_override = Materials.unlit(col)
 	var r: float = _unit_radius() if is_unit else entity.radius / Coords.PX_PER_M + 0.5
 	_ring.scale = Vector3(r, 1.0, r)
+	if _is_ship:
+		var dm := ShipModel.dims(_kind)
+		_ring.scale = Vector3(dm.x + 0.5, 1.0, dm.y + 0.6)
 	_ring.position = Vector3(0, 0.1, 0)
 	add_child(_ring)
 
@@ -240,7 +279,7 @@ func _update_flash(on: bool) -> void:
 
 
 func _collect_meshes(n: Node) -> void:
-	if n is MeshInstance3D:
+	if n is MeshInstance3D and not n.has_meta("noflash"):
 		_flash_meshes.append(n)
 	for c in n.get_children():
 		_collect_meshes(c)
@@ -268,11 +307,14 @@ func _do_death(delta: float) -> void:
 	_death_t += delta
 	var k := clampf(_death_t / DEATH_TIME, 0.0, 1.0)
 	var sink := 1.2 if not is_building else 3.5
+	if _is_ship:
+		sink = 2.6
+		rotation.z = k * 0.45
 	if is_resource:
 		sink = 1.0
 	position.y = _last_pos.y - sink * k * k
 	var s := 1.0 - 0.35 * k
-	var base := UNIT_VIS_SCALE if is_unit else 1.0
+	var base := UNIT_VIS_SCALE if (is_unit and not _is_ship) else 1.0
 	scale = Vector3(s, 1.0 - 0.5 * k, s) * base
 	if k >= 1.0:
 		queue_free()

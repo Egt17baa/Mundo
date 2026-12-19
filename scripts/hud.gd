@@ -827,15 +827,38 @@ func _update_info(sel: Array) -> void:
 
 # ---------------------------------------------------------------- Minimapa
 
+var _mm_water: ImageTexture
+var _mm_water_for := PackedByteArray()
+
+
+## Textura del río para el minimapa: agua profunda y vado en dos tonos (la tierra queda transparente).
+func _make_water_tex() -> ImageTexture:
+	var n := World.WATER_N
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var m: int = world.water[y * n + x]
+			img.set_pixel(x, y, Color(0.1, 0.24, 0.5, 1.0) if m == 2 else (Color(0.36, 0.6, 0.72, 1.0) if m == 1 else Color(0, 0, 0, 0)))
+	return ImageTexture.create_from_image(img)
+
+
 func _draw_minimap() -> void:
 	if world == null or not world.started or cam == null:
 		return
 	var sz := minimap.size
 	var k: Vector2 = sz / World.MAP_SIZE
 	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.2, 0.32, 0.16))
+	if world.has_water():
+		if _mm_water == null or _mm_water_for != world.water:
+			_mm_water = _make_water_tex()
+			_mm_water_for = world.water
+		minimap.draw_texture_rect(_mm_water, Rect2(Vector2.ZERO, sz), false)
 	for r in world.resources:
 		var rp: Vector2 = r.position
-		minimap.draw_rect(Rect2(rp * k - Vector2(1, 1), Vector2(2, 2)), GameData.RES_COLORS[r.res_type])
+		if r.is_fish:
+			minimap.draw_rect(Rect2(rp * k - Vector2(1.5, 1.5), Vector2(3, 3)), Color(0.75, 0.95, 1.0, 0.9))
+		else:
+			minimap.draw_rect(Rect2(rp * k - Vector2(1, 1), Vector2(2, 2)), GameData.RES_COLORS[r.res_type])
 	if world.fog != null:
 		minimap.draw_texture_rect(world.fog.tex, Rect2(Vector2.ZERO, sz), false)
 	for b in world.buildings:
@@ -848,7 +871,14 @@ func _draw_minimap() -> void:
 			continue
 		var up: Vector2 = u.position
 		var c: Color = GameData.TEAM_COLORS[u.team]
-		minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))
+		if u.is_ship:
+			# Barco: rombo con borde claro para distinguirlo de las tropas.
+			var sp := up * k
+			var dia := PackedVector2Array([sp + Vector2(0, -3.5), sp + Vector2(3.5, 0), sp + Vector2(0, 3.5), sp + Vector2(-3.5, 0)])
+			minimap.draw_colored_polygon(dia, c.lightened(0.3))
+			minimap.draw_polyline(PackedVector2Array([dia[0], dia[1], dia[2], dia[3], dia[0]]), Color(1, 1, 1, 0.85), 1.0)
+		else:
+			minimap.draw_rect(Rect2(up * k - Vector2(1.5, 1.5), Vector2(3, 3)), c.lightened(0.3))
 	# Trapecio que ve la cámara 3D (se gira con ella).
 	var poly := cam.visible_world_polygon()
 	var pts := PackedVector2Array()
