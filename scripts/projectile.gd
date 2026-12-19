@@ -30,6 +30,14 @@ func setup(src, tgt, dmg: float, is_siege: bool) -> void:
 			style = "shell"
 		if tier >= 7 and (siege or (src is Unit and src.cls == "spear")):
 			style = "missile"
+	apply_style(style)
+	var start: Vector2 = src.position
+	position = start + Vector2(0, -12)
+
+
+## Velocidad y bandera de asedio según el estilo (también lo usa el invitado al recrear el proyectil).
+func apply_style(st: String) -> void:
+	style = st
 	match style:
 		"bullet":
 			speed = 1100.0
@@ -43,8 +51,6 @@ func setup(src, tgt, dmg: float, is_siege: bool) -> void:
 			speed = 260.0
 		_:
 			speed = 460.0
-	var start: Vector2 = src.position
-	position = start + Vector2(0, -12)
 
 
 func _process(delta: float) -> void:
@@ -52,11 +58,15 @@ func _process(delta: float) -> void:
 	if not Entity.alive(target) or life <= 0.0:
 		queue_free()
 		return
+	var replica: bool = world != null and world.replica
 	var tpos: Vector2 = target.position
 	var to := tpos + Vector2(0, -6) - position
 	var d := to.length()
 	var step := speed * delta
 	if d <= step + 4.0:
+		if replica:
+			queue_free()   # el invitado solo dibuja: el daño lo aplica el anfitrión
+			return
 		var src = source if Entity.alive(source) else null
 		if siege and world != null:
 			world.sound_at("boom", tpos)

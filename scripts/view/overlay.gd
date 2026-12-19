@@ -64,7 +64,7 @@ func _bar(e, screen: Rect2, _ppu: float, width: float) -> void:
 	_canvas.draw_rect(Rect2(p - Vector2(2, 2), Vector2(width + 4, 12)), Color(0, 0, 0, 0.9))
 	_canvas.draw_rect(Rect2(p - Vector2(1, 1), Vector2(width + 2, 10)), Color(0.12, 0.12, 0.12, 1.0))
 	var col := Color(0.3, 0.95, 0.3) if frac > 0.6 else (Color(1.0, 0.85, 0.2) if frac > 0.3 else Color(1.0, 0.28, 0.2))
-	if e.team != GameData.PLAYER:
+	if e.team != world.local_team:
 		col = Color(1.0, 0.35, 0.28) if frac > 0.3 else Color(1.0, 0.15, 0.15)
 	_canvas.draw_rect(Rect2(p, Vector2(width * frac, 8)), col)
 	_canvas.draw_rect(Rect2(p, Vector2(width * frac, 3)), col.lightened(0.35))
@@ -79,7 +79,7 @@ func _unit_bar(u, screen: Rect2, ppu: float) -> void:
 	var frac := clampf(u.hp / u.max_hp, 0.0, 1.0)
 	var p := s - Vector2(width * 0.5, 0.0)
 	var col := Color(0.35, 0.95, 0.35) if frac > 0.6 else (Color(1.0, 0.85, 0.2) if frac > 0.3 else Color(1.0, 0.3, 0.2))
-	if u.team != GameData.PLAYER:
+	if u.team != world.local_team:
 		col = Color(1.0, 0.36, 0.3)
 	_canvas.draw_rect(Rect2(p - Vector2(1, 1), Vector2(width + 2, h + 2)), Color(0, 0, 0, 0.75))
 	_canvas.draw_rect(Rect2(p, Vector2(width * frac, h)), col)
@@ -96,7 +96,7 @@ func _draw_orders() -> void:
 		_canvas.draw_line(a, r, Color(1, 1, 1, 0.45), 2.0)
 		_canvas.draw_line(r, r + Vector2(0, -24), Color(0.9, 0.9, 0.9), 2.0)
 		_canvas.draw_colored_polygon(PackedVector2Array([r + Vector2(0, -24), r + Vector2(14, -19), r + Vector2(0, -14)]),
-			GameData.TEAM_COLORS[GameData.PLAYER])
+			GameData.TEAM_COLORS[world.local_team])
 	for u in controller.my_units():
 		if u.state == Unit.State.MOVE:
 			_canvas.draw_line(cam.world_to_screen(u.position), cam.world_to_screen(u.move_target), Color(1, 1, 1, 0.2), 1.5)

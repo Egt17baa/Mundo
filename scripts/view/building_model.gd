@@ -71,7 +71,7 @@ static func _epoch_of(b) -> int:
 		return 0
 	var t: int = b.team
 	if t < 0 or t > 1:
-		t = GameData.PLAYER
+		t = b.world.local_team
 	return b.world.epoch(t)
 
 

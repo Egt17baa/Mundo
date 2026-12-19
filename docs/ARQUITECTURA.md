@@ -133,36 +133,42 @@ Texturas con mipmaps y anisotropía 4x (`project.godot` + `filter_linear_mipmap_
 - `xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/ruta/captura.png`: genera capturas para revisarlas visualmente (además de `_vehiculos`, `_mapa` y `_pausa`: `_naval`, `_naval_cerca`, `_rio` y `_esquina`; la semilla es fija y se puede añadir `--hour=22`). Con Vulkan por software (lavapipe): `source /opt/lavapipe/use-lavapipe.sh` no sirve como script de shell (es para Chromium); basta exportar `VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json` y usar `--rendering-driver vulkan`.
 
 ## 8b. Multijugador en red local (también a través de OpenVPN)
-**Modelo: anfitrión con autoridad e instantáneas interpoladas** (no lockstep). El anfitrión ejecuta la única simulación; el invitado solo dibuja y manda órdenes. Por qué:
+**Modelo: anfitrión con autoridad e instantáneas interpoladas** (no lockstep). El anfitrión ejecuta la única simulación; los invitados solo dibujan y mandan órdenes. Por qué:
 - El lockstep exige una simulación bit a bit determinista entre ARM y x86, y GDScript con `float`, `sin` o `randf` no lo garantiza.
 - Con anfitrión no hay desincronizaciones posibles, y Rust no hace falta. La simulación es la de siempre y Godot ya trae ENet.
 - En una LAN o en una VPN (20-60 ms) la latencia es imperceptible en un RTS: la orden llega al anfitrión en medio RTT y el invitado ve al instante el marcador y el sonido de la orden.
-- Coste de red: unos 3 KB por instantánea con 200 unidades a 10 Hz, unos 30 KB/s, holgado incluso por OpenVPN.
+- Coste de red: del orden de 5-15 KB/s por invitado con 50-100 unidades (objetivo < 40 KB/s con 200).
 
-**Partida.** 1 contra 1: el anfitrión lleva a los Aldaros (equipo 0) y el invitado a los Kharos (equipo 1), sin IA. El anfitrión elige la época, el mapa (semilla) y las reglas.
+**Partida.** De 2 a 4 jugadores (`max_players`, lo elige el anfitrión). Equipos por orden de llegada: anfitrión 0, invitados 1 a 3. Sala de espera: el anfitrión empieza cuando quiere (`begin_game`) con los invitados que haya. El anfitrión elige época, semilla y reglas. `NetSession` y la réplica no asumen 2 equipos (todo va en arrays por equipo, tamaño `world.teams.size()`); la generalización del `World` a más de 2 equipos es aparte. La prueba actual es de 2 jugadores.
 
 **Red.**
-- Transporte: `ENetMultiplayerPeer`, puerto UDP 7777.
-- Descubrimiento: anuncio UDP por difusión en el puerto 7778 cada segundo. Funciona en LAN y en OpenVPN en modo `tap`.
-- Conexión manual: campo para escribir la IP del anfitrión. Es la que sirve con OpenVPN en modo `tun`, que no deja pasar la difusión.
-- El anfitrión muestra sus IP locales, incluida la de la VPN (`10.8.x.x`).
+- Transporte: `ENetMultiplayerPeer`, puerto UDP 7777. `NetSession.host(port, max_players)` / `join(ip, pin, port)`.
+- Descubrimiento (menú): anuncio UDP por difusión en el puerto 7778 cada segundo (sin el PIN). Funciona en LAN y en OpenVPN en modo `tap`. Con OpenVPN en modo `tun` se escribe la IP del anfitrión (`NetSession.local_ips()` muestra las suyas, incluida la `10.8.x.x`).
+
+**Seguridad** (que no se nos meta nadie):
+- **PIN**: al crear la sala el anfitrión genera un PIN aleatorio de 4 dígitos (`Crypto`) que muestra en pantalla. La autenticación va en la capa de `SceneMultiplayer` (`auth_callback`, `auth_timeout` de 5 s): el invitado envía `MDI1|versión|PIN` y hasta que el anfitrión lo valida no se procesa ninguna RPC de ese peer. Versión o PIN distintos, o saludo que no llega a tiempo: se rechaza con motivo y se desconecta. 5 fallos desde una IP la bloquean durante la sesión.
+- **Aforo**: `max_clients = max_players - 1`; con la sala llena o la partida empezada se rechaza toda conexión nueva (`refuse_new_connections` y comprobación en la autenticación).
+- **Nada de objetos ni código**: `allow_object_decoding = false`; las RPC llevan solo tipos simples (enteros, cadenas acotadas, `PackedByteArray`, `Dictionary` saneado). Los `kind` se comprueban contra `GameData` y los `net_id` contra la tabla y el equipo del remitente. Nunca se usa nada de la red como ruta, método o script.
+- **Autoridad**: las RPC de estado (instantáneas, eventos, inicio) solo se aceptan si vienen del anfitrión (`get_remote_sender_id() == 1`); el anfitrión nunca acepta estado del invitado, solo `Commands`. `Commands.clean` reconstruye cada orden con claves, tipos y rangos conocidos; las órdenes sobre entidades de otro equipo se ignoran.
+- **Límites**: ~30 órdenes por segundo y peer (ráfaga de 100), 64 órdenes y 400 KB por paquete; el exceso se descarta. Un paquete malformado cuenta como falta y a las 5 se desconecta al peer.
+- **Sin hacer trampas**: el anfitrión calcula la niebla de cada equipo remoto (`Fog` con `compute_only`) y a cada invitado solo le envía las unidades que su equipo ve (más 2 s de margen para evitar parpadeos), los edificios y granjas ya explorados, los recursos del mapa y los recursos y población de su propio equipo. Los mensajes y sonidos con posición se filtran con esa niebla. Las construcciones en zona no explorada se rechazan en el anfitrión.
+- **Puertos**: solo se abre mientras se crea o se juega la partida y se cierra a los 6 s del fin (o al salir). Sin UPnP.
 
 **Simulación en red** (`scripts/net/`):
-- `net_id`: identificador entero de cada entidad, asignado por el `World` del anfitrión al crearla.
-- `Commands`: toda acción del jugador (mover, atacar, recoger, construir o colocar, reparar, entrenar, cancelar, avanzar de época, detener, punto de reunión...) es un `Dictionary` que se ejecuta con `Commands.execute(world, team, cmd)`.
-  - En solitario y en el anfitrión se ejecuta en el acto.
-  - En el invitado viaja por RPC fiable al anfitrión, que comprueba que las entidades son de ese equipo antes de ejecutarla.
-  - `PlayerController` y `Hud` ya no llaman directamente a métodos de las entidades.
-- Instantáneas: 10 Hz, sin fiabilidad pero ordenadas.
-  - Unidades: posición cuantizada, rumbo, PV, estado, carga, `attack_anim` y banderas.
-  - Edificios: PV, progreso y cola.
-  - Recursos: cantidades solo cuando cambian.
-  - Recursos, población y época de los equipos.
-- Eventos fiables: nacer y morir de entidades, proyectiles, mensajes, sonidos y fin de partida.
-- Réplica: el invitado tiene un `World` en modo réplica, que no ejecuta lógica de unidades, edificios, IA ni proyectiles. Crea, actualiza y destruye entidades a partir de la red y las interpola con un búfer de unos 100 ms. La niebla de guerra se calcula en local con sus unidades. Las vistas 3D no cambian, porque leen las mismas propiedades.
-- Desconexión: aviso y vuelta al menú. La pausa se desactiva en multijugador.
+- `net_id`: entero de 16 bits de cada entidad (único entre las vivas), asignado por el `World` del anfitrión al crearla (`World.by_net_id`).
+- `Commands` (`commands.gd`): toda acción del jugador (`order`, `move`, `attack`, `gather`, `build`, `stop`, `place`, `train`, `cancel_last`, `cancel_all`, `rally`, `advance`) es un `Dictionary` que se emite con `Commands.issue(cmd)`.
+  - En solitario y en el anfitrión se ejecuta en el acto (`Commands.execute`), como antes.
+  - En el invitado viaja por RPC fiable al anfitrión (agrupadas por fotograma), que las sanea, limita y ejecuta si las entidades son de su equipo. Los fallos vuelven como mensaje. El invitado da el marcador y el sonido al instante.
+  - `PlayerController`, `Hud` y la IA ya no llaman directamente a métodos de las entidades (la IA, cuando corre en un mundo réplica, emite sus órdenes por `Commands`).
+- Eventos fiables (un paquete por tick y por invitado): nacer y morir (o entrar y salir de la visión) de entidades, proyectiles, mensajes, sonidos, conversiones y fin de partida.
+- Instantáneas a 10 Hz, canal 1 sin fiabilidad pero ordenado: equipos, edificios (PV, progreso, cola, punto de reunión), unidades (posición cuantizada a 1/20 px, PV, estado, equipo, carga, `attack_anim`, objetivo si ataca) y cantidades de recursos. Solo lo que cambia (repetido 3 veces) y un refresco cada 2 s.
+- Réplica (`replica.gd`): el invitado tiene un `World` con `replica = true`: no ejecuta lógica de unidades, edificios, proyectiles ni épocas (`Unit._process` solo interpola con un búfer de un intervalo, ~100 ms, y anima). Crea, actualiza y destruye entidades a partir de la red. La niebla se calcula en local con `local_team`. Las vistas no cambian, porque leen las mismas propiedades; la cámara, el HUD y el controlador usan `world.local_team`.
+- Desconexión: aviso y vuelta al menú. La pausa se desactiva en multijugador. Pings cada segundo miden el RTT.
+- Línea de órdenes: `-- --host [--players=N] [--era=N] [--port=N]` (muestra el PIN) y `-- --join=IP --pin=NNNN [--port=N]`.
 
-**Prueba automática.** `--autotest-mp` lanza un anfitrión y un invitado (dos procesos en 127.0.0.1). Las dos IA juegan, y la del invitado lo hace solo por `Commands` y por la red. Al final se comparan los recuentos de entidades de los dos lados y se miden latencia y ancho de banda: `AUTOTEST MP OK`.
+**Prueba automática.** `-- --autotest-mp` lanza dos procesos más (invitado e intrusos) en 127.0.0.1; ver `tools/mp_test.sh` y `scripts/net/mp_test.gd`. Las dos IA juegan (la del invitado solo por `Commands` y por la red), con un combate dirigido en la isla central. Al final el anfitrión congela su mundo, el invitado envía su recuento de entidades y se compara con lo que ese equipo debe ver; se miden RTT y KB/s. Casos negativos que hacen fallar la prueba: PIN incorrecto rechazado, segundo cliente con el PIN bueno sin poder entrar con la sala llena y la partida empezada (el intruso imprime `rechazado` o `sin respuesta`; si entrara, sale con error), órdenes sobre unidades ajenas ignoradas, orden mal formada contabilizada y ráfaga de órdenes limitada. Resultado: `AUTOTEST MP OK` o `AUTOTEST MP FALLO: motivo`.
+
+**Pendiente.** Servidor dedicado (headless, sin jugador local, equipos por orden de llegada; `NetSession` ya guarda a los invitados por peer y la réplica no cambia), descubrimiento LAN y pantalla de sala (menú), y el `World` con más de 2 equipos (en la partida de red el fin de partida y la IA de 2 equipos siguen asumiendo 2).
 
 ## 9. Evolución: núcleo en Rust (opcional, futuro)
 Godot ya exporta a Linux, Windows, macOS, Android e iOS con el mismo GDScript; para iOS solo se necesita un Mac con Xcode y una cuenta de desarrollador de Apple. Rust **no** hace falta para la portabilidad.

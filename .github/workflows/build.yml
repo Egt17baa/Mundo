@@ -62,6 +62,14 @@ jobs:
           fi
           grep -q "CAMPAIGN AUTOTEST OK" campaign.log || { echo "::error::La prueba de la campaña no terminó"; exit 1; }
 
+      - name: Prueba automática del multijugador (anfitrión, invitado e intrusos en 127.0.0.1)
+        run: |
+          timeout 700 godot --headless -- --autotest-mp 2>&1 | tee mp.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" mp.log; then
+            echo "::error::Hay errores de script en el multijugador"; exit 1
+          fi
+          grep -q "AUTOTEST MP OK" mp.log || { echo "::error::La prueba del multijugador falló"; grep "AUTOTEST MP" mp.log; exit 1; }
+
       - name: Capturas de pantalla del juego
         run: |
           sudo apt-get install -y -qq xvfb > /dev/null 2>&1 || true

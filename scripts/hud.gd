@@ -55,6 +55,7 @@ var quality_btns: Array = []
 var fps_btns: Array = []
 var vibration_btns: Array = []
 var free_box: Control
+var pause_btn: Button
 
 
 func setup(w, c, camera: RtsCamera) -> void:
@@ -179,7 +180,8 @@ func _build_top_bar() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(spacer)
-	hb.add_child(_button("Pausa", func(): _set_paused(true), Vector2(100, 36), 18))
+	pause_btn = _button("Pausa", func(): _set_paused(true), Vector2(100, 36), 18)
+	hb.add_child(pause_btn)
 	blocking.append(bar)
 	game_ui.append(bar)
 
@@ -483,17 +485,19 @@ func show_menu() -> void:
 func on_game_started() -> void:
 	menu_panel.visible = false
 	_set_game_ui_visible(true)
+	if pause_btn != null:
+		pause_btn.visible = not (world != null and (world.net != null or world.replica))
 
 
 func show_end(victory: bool) -> void:
 	end_title.text = "¡Victoria!" if victory else "Derrota"
 	end_title.add_theme_color_override("font_color", Color(1, 0.85, 0.3) if victory else Color(1, 0.4, 0.35))
-	var s: Dictionary = world.stats[GameData.PLAYER]
+	var s: Dictionary = world.stats[world.local_team]
 	var mins := int(world.elapsed / 60.0)
 	var secs := int(world.elapsed) % 60
 	end_stats.text = "Duración: %d:%02d\nUnidades creadas: %d · Perdidas: %d · Enemigos destruidos: %d\nRecursos recogidos: %d · Época alcanzada: %s" % [
 		mins, secs, int(s["trained"]), int(s["lost"]), int(s["kills"]), int(s["gathered"]),
-		GameData.epoch_name(world.epoch(GameData.PLAYER))]
+		GameData.epoch_name(world.epoch(world.local_team))]
 	end_panel.visible = true
 	pause_panel.visible = false
 
@@ -511,6 +515,8 @@ func _set_game_ui_visible(v: bool) -> void:
 
 
 func _set_paused(p: bool) -> void:
+	if world != null and (world.net != null or world.replica):
+		return   # en multijugador no hay pausa
 	get_tree().paused = p
 	pause_panel.visible = p
 	_update_audio_buttons()
@@ -645,12 +651,12 @@ func _process(delta: float) -> void:
 	if world == null or not world.started:
 		return
 	for r in GameData.RES_TYPES:
-		res_labels[r].text = "%s %d" % [GameData.RES_NAMES[r], int(world.res(GameData.PLAYER, r))]
-	pop_label.text = "Población %d/%d" % [world.pop(GameData.PLAYER), world.pop_cap(GameData.PLAYER)]
-	var ep: int = world.epoch(GameData.PLAYER)
+		res_labels[r].text = "%s %d" % [GameData.RES_NAMES[r], int(world.res(world.local_team, r))]
+	pop_label.text = "Población %d/%d" % [world.pop(world.local_team), world.pop_cap(world.local_team)]
+	var ep: int = world.epoch(world.local_team)
 	var et := GameData.epoch_name(ep)
-	if world.is_advancing(GameData.PLAYER):
-		et += "  (avanzando %d%%)" % int(world.advance_progress(GameData.PLAYER) * 100.0)
+	if world.is_advancing(world.local_team):
+		et += "  (avanzando %d%%)" % int(world.advance_progress(world.local_team) * 100.0)
 	epoch_label.text = et
 	if msg_timer > 0.0:
 		msg_timer -= delta
@@ -684,8 +690,8 @@ func _signature(sel: Array) -> String:
 	var keys: Array = kinds.keys()
 	keys.sort()
 	parts.append_array(keys)
-	parts.append(str(world.epoch(GameData.PLAYER)))
-	parts.append(str(world.is_advancing(GameData.PLAYER)))
+	parts.append(str(world.epoch(world.local_team)))
+	parts.append(str(world.is_advancing(world.local_team)))
 	return "|".join(PackedStringArray(parts))
 
 
@@ -705,7 +711,7 @@ func _refresh_selection() -> void:
 	for pair in cost_buttons:
 		var btn = pair[0]
 		if is_instance_valid(btn):
-			var ok: bool = world.can_afford(GameData.PLAYER, pair[1])
+			var ok: bool = world.can_afford(world.local_team, pair[1])
 			btn.modulate = Color(1, 1, 1) if ok else Color(1, 0.55, 0.55, 0.8)
 
 
@@ -714,7 +720,7 @@ func _rebuild_actions() -> void:
 		action_grid.remove_child(c)
 		c.queue_free()
 	cost_buttons.clear()
-	var ep: int = world.epoch(GameData.PLAYER)
+	var ep: int = world.epoch(world.local_team)
 	var mine: Array = controller.my_units()
 	var b = controller.selected_building()
 	if controller.has_villagers():
@@ -735,10 +741,10 @@ func _rebuild_actions() -> void:
 			var uk: String = k
 			var lbl: String = ud["name"] if train_batch == 1 else "%s ×%d" % [ud["name"], train_batch]
 			_add_action("%s\n%s" % [lbl, GameData.cost_text(ud["cost"])], func(): _train(b, uk), ud["cost"])
-		if b.kind == "centro" and world.can_advance(GameData.PLAYER):
-			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(GameData.PLAYER))
+		if b.kind == "centro" and world.can_advance(world.local_team):
+			_add_action("Avanzar a\n%s" % GameData.epoch_name(ep + 1), func(): _advance(), world.advance_cost(world.local_team))
 		if not b.queue.is_empty():
-			_add_action("Cancelar\núltimo", func(): b.cancel_last())
+			_add_action("Cancelar\núltimo", func(): Commands.issue({"t": "cancel_last", "id": b.net_id}))
 		if b.queue.size() > 1:
 			_add_action("Cancelar\ntodo", func(): _cancel_all(b))
 
@@ -762,17 +768,10 @@ func _add_action(text: String, cb: Callable, cost: Dictionary = {}) -> void:
 func _train(b, k: String) -> void:
 	if not Entity.alive(b):
 		return
-	var done := 0
-	var err := ""
-	for i in train_batch:
-		err = b.enqueue(k)
-		if err != "":
-			break
-		done += 1
-	if done == 0:
+	# El comando devuelve el motivo del fallo (en el invitado llega después, por mensaje del anfitrión).
+	var err: String = Commands.issue({"t": "train", "id": b.net_id, "kind": k, "n": train_batch})
+	if err != "":
 		_error(err)
-	elif done < train_batch:
-		_error("Encoladas %d de %d: %s" % [done, train_batch, err.to_lower()])
 
 
 ## Tamaños de lote: 1, 5, 10, 25 y 50 unidades por toque.
@@ -785,12 +784,11 @@ func _next_batch() -> void:
 func _cancel_all(b) -> void:
 	if not Entity.alive(b):
 		return
-	while not b.queue.is_empty():
-		b.cancel_last()
+	Commands.issue({"t": "cancel_all", "id": b.net_id})
 
 
 func _advance() -> void:
-	var err: String = world.start_advance(GameData.PLAYER)
+	var err: String = Commands.issue({"t": "advance"})
 	if err != "":
 		_error(err)
 
@@ -812,7 +810,7 @@ func _update_info(sel: Array) -> void:
 		sel_title.text = s.display_name()
 		sel_info.text = "Quedan %d de %s" % [int(s.amount), GameData.RES_NAMES[s.res_type]]
 		return
-	var enemy: bool = s.team == GameData.ENEMY
+	var enemy: bool = s.team != world.local_team and s.team != GameData.NEUTRAL
 	var neutral: bool = s.team == GameData.NEUTRAL
 	sel_title.text = s.display_name() + ("  (enemigo)" if enemy else ("  (neutral)" if neutral else ""))
 	var lines: Array = []
@@ -845,11 +843,11 @@ func _update_info(sel: Array) -> void:
 				var uname: String = GameData.UNITS[s.queue[0]]["name"]
 				lines.append("Entrenando %s: %d%% (%d en cola)" % [uname, int(s.train_progress() * 100.0), s.queue.size()])
 			if s.kind == "centro":
-				if world.is_advancing(GameData.PLAYER):
-					lines.append("Avanzando de época: %d%%" % int(world.advance_progress(GameData.PLAYER) * 100.0))
-				elif world.can_advance(GameData.PLAYER):
-					lines.append("Siguiente época (%s): %s" % [GameData.epoch_name(world.epoch(GameData.PLAYER) + 1),
-						GameData.cost_text(world.advance_cost(GameData.PLAYER))])
+				if world.is_advancing(world.local_team):
+					lines.append("Avanzando de época: %d%%" % int(world.advance_progress(world.local_team) * 100.0))
+				elif world.can_advance(world.local_team):
+					lines.append("Siguiente época (%s): %s" % [GameData.epoch_name(world.epoch(world.local_team) + 1),
+						GameData.cost_text(world.advance_cost(world.local_team))])
 			if s.def.get("trains", []).size() > 0:
 				lines.append("Toca el suelo para fijar el punto de reunión")
 		lines.append(String(s.def.get("desc", "")))

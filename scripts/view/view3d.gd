@@ -503,7 +503,7 @@ func set_ghost(kind: String, p: Vector2, ok: bool) -> void:
 	if ghost == null or kind != ghost_kind:
 		clear_ghost()
 		ghost_kind = kind
-		ghost = BuildingModel.build_kind(kind, GameData.PLAYER, world.epoch(GameData.PLAYER))
+		ghost = BuildingModel.build_kind(kind, world.local_team, world.epoch(world.local_team))
 		add_child(ghost)
 		ghost_ok = not ok   # fuerza aplicar el material
 	if ok != ghost_ok:

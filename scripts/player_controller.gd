@@ -133,7 +133,7 @@ func _update_ghost() -> void:
 	if view == null:
 		return
 	if place_kind != "" and using_mouse:
-		var ok: bool = world.check_place(GameData.PLAYER, place_kind, hover_world) == ""
+		var ok: bool = world.check_place(world.local_team, place_kind, hover_world) == ""
 		view.set_ghost(place_kind, hover_world, ok)
 	else:
 		view.clear_ghost()
@@ -191,7 +191,7 @@ func clear_selection() -> void:
 func my_units() -> Array:
 	var out: Array = []
 	for s in selection:
-		if s is Unit and s.team == GameData.PLAYER and not s.dead:
+		if s is Unit and s.team == world.local_team and not s.dead:
 			out.append(s)
 	return out
 
@@ -204,14 +204,14 @@ func has_villagers() -> bool:
 
 
 func selected_building():
-	if selection.size() == 1 and selection[0] is Building and selection[0].team == GameData.PLAYER:
+	if selection.size() == 1 and selection[0] is Building and selection[0].team == world.local_team:
 		return selection[0]
 	return null
 
 
 func select_idle_villager() -> void:
 	var idle: Array = []
-	for u in world.team_units(GameData.PLAYER):
+	for u in world.team_units(world.local_team):
 		if u.is_villager() and u.is_idle():
 			idle.append(u)
 	if idle.is_empty():
@@ -226,7 +226,7 @@ func select_idle_villager() -> void:
 
 func select_army() -> void:
 	var army: Array = []
-	for u in world.team_units(GameData.PLAYER):
+	for u in world.team_units(world.local_team):
 		if not u.is_villager():
 			army.append(u)
 	if army.is_empty():
@@ -236,7 +236,7 @@ func select_army() -> void:
 
 
 func select_town_center() -> void:
-	var tc = world.get_tc(GameData.PLAYER)
+	var tc = world.get_tc(world.local_team)
 	if tc != null:
 		select([tc])
 		focus(tc.position)
@@ -248,13 +248,12 @@ func focus(p: Vector2) -> void:
 
 
 func stop_selected() -> void:
-	for u in my_units():
-		u.stop()
+	Commands.issue({"t": "stop", "ids": Commands.ids(my_units())})
 
 
 func _select_same_kind_on_screen(k: String) -> void:
 	var out: Array = []
-	for u in world.team_units(GameData.PLAYER):
+	for u in world.team_units(world.local_team):
 		if u.kind == k and u.visible and cam.is_on_screen(u.position):
 			out.append(u)
 	select(out)
@@ -263,7 +262,7 @@ func _select_same_kind_on_screen(k: String) -> void:
 func _box_select(a: Vector2, b: Vector2, additive: bool) -> void:
 	var rect := Rect2(a, Vector2.ZERO).expand(b)
 	var found: Array = []
-	for u in world.team_units(GameData.PLAYER):
+	for u in world.team_units(world.local_team):
 		if u.visible and rect.has_point(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5)):
 			found.append(u)
 	if additive:
@@ -287,30 +286,18 @@ func cancel_place() -> void:
 
 
 func _try_place(wp: Vector2) -> void:
-	var reason: String = world.check_place(GameData.PLAYER, place_kind, wp)
+	var reason: String = world.check_place(world.local_team, place_kind, wp)
 	if reason != "":
 		world.notify(reason)
 		world.sound("error")
 		world.spawn_marker(wp, Color(1, 0.2, 0.2), 30.0)
 		return
-	var b = world.place_building(GameData.PLAYER, place_kind, wp)
+	# Los aldeanos seleccionados construyen; si no hay ninguno, el más cercano (lo decide Commands).
 	var builders: Array = []
 	for u in my_units():
 		if u.is_villager():
 			builders.append(u)
-	if builders.is_empty():
-		var best = null
-		var bd := INF
-		for u in world.team_units(GameData.PLAYER):
-			if u.is_villager():
-				var d: float = u.position.distance_to(wp)
-				if d < bd:
-					bd = d
-					best = u
-		if best != null:
-			builders.append(best)
-	for u in builders:
-		u.order_build(b)
+	Commands.issue({"t": "place", "kind": place_kind, "pos": wp, "ids": Commands.ids(builders)})
 	world.spawn_marker(wp, Color(1, 0.85, 0.3), 30.0)
 	if not Input.is_key_pressed(KEY_SHIFT):
 		cancel_place()
@@ -323,48 +310,26 @@ func _command(e, wp: Vector2) -> void:
 	if us.is_empty():
 		var b = selected_building()
 		if b != null and b.complete and not b.def.get("trains", []).is_empty():
-			b.rally = wp
-			b.has_rally = true
+			Commands.issue({"t": "rally", "id": b.net_id, "pos": wp})
 			world.spawn_marker(wp, Color(0.4, 0.8, 1.0))
 			world.sound("ack")
 		return
 	world.sound("ack")
-	if e is Entity and e.team != GameData.PLAYER:
-		for u in us:
-			u.order_attack(e)
+	var lt: int = world.local_team
+	# Un único comando de orden: el anfitrión decide según el objetivo (atacar, recoger, construir o mover en formación).
+	var cmd := {"t": "order", "ids": Commands.ids(us), "pos": wp, "target": 0}
+	if e is Entity and e.team != lt:
+		cmd["target"] = e.net_id
 		world.spawn_marker(e.position, Color(1, 0.25, 0.2), e.radius + 8.0)
-	elif e is ResourceNode and (not e.is_farm or e.team == GameData.PLAYER):
-		for u in us:
-			if u.is_villager() or u.is_fishing():
-				u.order_gather(e)
-			else:
-				u.order_move(wp)
+	elif e is ResourceNode and (not e.is_farm or e.team == lt):
+		cmd["target"] = e.net_id
 		world.spawn_marker(e.position, Color(1, 0.9, 0.3), e.radius + 6.0)
-	elif e is Building and e.team == GameData.PLAYER and not e.complete:
-		var n := 0
-		for u in us:
-			if u.is_villager():
-				u.order_build(e)
-			else:
-				u.order_move(wp + _formation_offset(n, us.size()))
-			n += 1
+	elif e is Building and e.team == lt and not e.complete:
+		cmd["target"] = e.net_id
 		world.spawn_marker(e.position, Color(1, 0.85, 0.3), e.radius + 6.0)
 	else:
-		var i := 0
-		for u in us:
-			u.order_move(wp + _formation_offset(i, us.size()))
-			i += 1
 		world.spawn_marker(wp, Color(0.4, 1, 0.4))
-
-
-func _formation_offset(i: int, n: int) -> Vector2:
-	if n <= 1:
-		return Vector2.ZERO
-	var cols := int(ceil(sqrt(float(n))))
-	var rows := int(ceil(float(n) / float(cols)))
-	var cx := i % cols
-	var cy := floori(float(i) / float(cols))
-	return Vector2(float(cx) - float(cols - 1) * 0.5, float(cy) - float(rows - 1) * 0.5) * 26.0
+	Commands.issue(cmd)
 
 
 ## Toque en pantalla táctil: selecciona lo propio y ordena sobre lo demás.
@@ -374,7 +339,7 @@ func _tap(screen_pos: Vector2) -> void:
 		_try_place(wp)
 		return
 	var e = pick_screen(screen_pos, pick_radius())
-	if e is Entity and e.team == GameData.PLAYER:
+	if e is Entity and e.team == world.local_team:
 		if e is Building and not e.complete and has_villagers():
 			_command(e, wp)
 			return
@@ -406,7 +371,7 @@ func _left_click(sp: Vector2, additive: bool) -> void:
 		if not additive:
 			clear_selection()
 		return
-	if e is Unit and e.team == GameData.PLAYER:
+	if e is Unit and e.team == world.local_team:
 		var now := Time.get_ticks_msec()
 		if now - last_tap_ms < DOUBLE_TAP_MS and last_tap_kind == e.kind:
 			_select_same_kind_on_screen(e.kind)

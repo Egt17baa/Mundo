@@ -14,6 +14,8 @@ var cls := ""
 var selected := false
 var dead := false
 var hit_flash := 0.0
+## Identificador de red (lo asigna el World del anfitrión; 0 = sin asignar). Ver scripts/net/.
+var net_id := 0
 
 
 static func alive(e) -> bool:
@@ -33,8 +35,8 @@ func take_damage(amount: float, attacker) -> void:
 		return
 	hp -= maxf(1.0, amount - armor)
 	hit_flash = 0.12
-	if team == GameData.PLAYER and Entity.alive(attacker):
-		world.notify_once("attacked", "¡Te están atacando!", 15.0, position)
+	if world.is_human(team) and Entity.alive(attacker):
+		world.notify_once("attacked", "¡Te están atacando!", 15.0, position, team)
 	_on_damaged(attacker)
 	if hp <= 0.0:
 		die()

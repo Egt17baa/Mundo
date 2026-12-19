@@ -100,7 +100,7 @@ func _think() -> void:
 	# 1. Aldeanos
 	var want_vill := mini(12 + ep * 4 + difficulty * 2, 40)
 	if villagers.size() < want_vill and tc.queue.size() < 2:
-		tc.enqueue("aldeano")
+		_enq(tc, "aldeano")
 
 	# 2. Casas
 	if cap < GameData.MAX_POP and cap - pop <= 4 and not _building_in_progress("casa"):
@@ -139,7 +139,7 @@ func _think() -> void:
 
 	# 4. Avanzar de época
 	if world.can_advance(team) and villagers.size() >= 8 + ep * 3:
-		world.start_advance(team)
+		_advance()
 
 	# 5. Ejército (solo cuando la economía es razonable)
 	# Ahorra para la siguiente época salvo que ya tenga un ejército mínimo o le ataquen.
@@ -164,7 +164,7 @@ func _think() -> void:
 					modern.append(k)
 			var pick: String = modern[randi() % modern.size()]
 			if world.can_afford(team, GameData.UNITS[pick]["cost"]):
-				b.enqueue(pick)
+				_enq(b, pick)
 
 	# 5b. Pesca y flota
 	if navy_on or not ships.is_empty():
@@ -178,7 +178,7 @@ func _think() -> void:
 	if threat != null:
 		for u in army:
 			if u.state == Unit.State.IDLE or (u.state == Unit.State.MOVE and not u.attack_move):
-				u.order_attack(threat)
+				_attack(u, threat)
 
 	# 8. Oleadas de ataque
 	if camp:
@@ -190,12 +190,12 @@ func _think() -> void:
 		var target = _attack_target()
 		if target != null:
 			for u in army:
-				u.order_move(target.position, true)
+				_move(u, target.position, true)
 			waves_sent += 1
 			wave_timer = [220.0, 160.0, 110.0][difficulty]
 			wave_size += 2 + difficulty
-			if enemy_team == GameData.PLAYER:
-				world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0)
+			if world.is_human(enemy_team):
+				world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0, Vector2.INF, enemy_team)
 
 
 ## Puerto en la orilla más cercana al Centro Urbano (World.find_dock_spot). Si el jugador-IA aún no ha explorado
@@ -212,9 +212,7 @@ func _build_port(villagers: Array, army: Array, tc) -> bool:
 			continue
 		var reason: String = world.check_place(team, "puerto", spot)
 		if reason == "":
-			var b = world.place_building(team, "puerto", spot)
-			if b != null:
-				_assign_builders(b, villagers, 2)
+			if _place(villagers, "puerto", spot, 2):
 				return true
 		elif reason.contains("explorar"):
 			var scout = null
@@ -225,7 +223,7 @@ func _build_port(villagers: Array, army: Array, tc) -> bool:
 			if scout == null and not villagers.is_empty():
 				scout = villagers[0]
 			if scout != null:
-				scout.order_move(spot)
+				_move(scout, spot)
 			return false
 	return false
 
@@ -246,7 +244,7 @@ func _naval(villagers: Array, army: Array, ships: Array, fishers: Array, ep: int
 			if k == "pesquero":
 				queued_fish += 1
 		if fish_bank != null and fishers.size() + queued_fish < want_fish and port.queue.size() < 2 and villagers.size() >= 6:
-			port.enqueue("pesquero")
+			_enq(port, "pesquero")
 		# 2. Barcos de guerra: el mejor de la época, sin ahogar la economía ni el ejército de tierra
 		var cap: int = fleet_cap_camp if camp else [5, 6, 8][difficulty]
 		var queued_war := 0
@@ -259,13 +257,13 @@ func _naval(villagers: Array, army: Array, ships: Array, fishers: Array, ep: int
 				and villagers.size() >= 8 and land_ok and ratio_ok:
 			var pick := _pick_ship(port, ships)
 			if pick != "" and world.can_afford(team, GameData.UNITS[pick]["cost"]):
-				port.enqueue(pick)
+				_enq(port, pick)
 	# 3. Los pesqueros ociosos buscan otro banco
 	for f in fishers:
 		if f.state == Unit.State.IDLE:
 			var bank = world.find_resource("food", f.position, 3000.0, team, true)
 			if bank != null:
-				f.order_gather(bank)
+				_gather(f, bank)
 	_fleet(ships, port, tc)
 
 
@@ -315,7 +313,7 @@ func _fleet(ships: Array, port, tc) -> void:
 	if threat != null:
 		for s in ships:
 			if _free(s) and s.position.distance_to(home) < 1300.0 and world.can_attack(s, threat):
-				s.order_attack(threat)
+				_attack(s, threat)
 		return
 	var min_ships := 2 if camp else 4
 	if fleet_attacking and ships.size() < 2:
@@ -327,7 +325,7 @@ func _fleet(ships: Array, port, tc) -> void:
 		var rally: Vector2 = world.nearest_water(home, true)
 		for s in ships:
 			if s.state == Unit.State.IDLE and s.position.distance_to(rally) > 450.0:
-				s.order_move(rally)
+				_move(s, rally)
 		return
 	var center := Vector2.ZERO
 	for s in ships:
@@ -339,18 +337,18 @@ func _fleet(ships: Array, port, tc) -> void:
 		var goal: Vector2 = world.nearest_water(etc.position, true) if etc != null else center
 		for s in ships:
 			if s.state == Unit.State.IDLE and s.position.distance_to(goal) > 400.0:
-				s.order_move(goal, true)
+				_move(s, goal, true)
 		return
 	for s in ships:
 		if not _free(s):
 			continue
 		if target is Unit:
 			if world.can_attack(s, target):
-				s.order_attack(target)
+				_attack(s, target)
 		elif s.kind == "submarino":
-			s.order_move(lead.position, true)   # los submarinos escoltan: solo atacan barcos
+			_move(s, lead.position, true)   # los submarinos escoltan: solo atacan barcos
 		else:
-			s.order_attack(target)
+			_attack(s, target)
 
 
 func _free(s) -> bool:
@@ -402,17 +400,17 @@ func _send_wave(army: Array, everything: bool) -> void:
 		if u.is_religious():
 			continue
 		if final_waves and tree != null and i % 2 == 1:
-			u.order_attack(tree)
+			_attack(u, tree)
 		elif victim != null and i % 3 != 0:
-			u.order_move(victim.position, true)
+			_move(u, victim.position, true)
 		else:
-			u.order_move(target.position, true)
+			_move(u, target.position, true)
 		i += 1
 	if waves_sent >= 1:
 		fleet_go = true
 	waves_sent += 1
-	if enemy_team == GameData.PLAYER:
-		world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0)
+	if world.is_human(enemy_team):
+		world.notify_once("wave", "¡Un ejército enemigo se acerca!", 20.0, Vector2.INF, enemy_team)
 
 
 ## Aldeano del jugador que recolecta (el oro primero), para acosarlo.
@@ -469,26 +467,88 @@ func _build(k: String, villagers: Array, center: Vector2, min_d: float = 120.0, 
 	for attempt in 30:
 		var p: Vector2 = center + Vector2.from_angle(randf() * TAU) * randf_range(min_d, max_d)
 		if world.can_place(k, p):
-			var b = world.place_building(team, k, p)
-			if b == null:
-				return false
-			_assign_builders(b, villagers, 1 if k in ["casa", "granja", "almacen"] else 2)
-			return true
+			return _place(villagers, k, p, 1 if k in ["casa", "granja", "almacen"] else 2)
 	return false
 
 
-func _assign_builders(b, villagers: Array, builders: int) -> void:
-	var p: Vector2 = b.position
+## Los n aldeanos más cercanos a p que no estén ya construyendo.
+func _pick_builders(p: Vector2, villagers: Array, n: int) -> Array:
 	var sorted := villagers.duplicate()
 	sorted.sort_custom(func(a, c): return a.position.distance_squared_to(p) < c.position.distance_squared_to(p))
-	var assigned := 0
+	var out: Array = []
 	for v in sorted:
 		if v.state == Unit.State.BUILD:
 			continue
-		v.order_build(b)
-		assigned += 1
-		if assigned >= builders:
+		out.append(v)
+		if out.size() >= n:
 			break
+	return out
+
+
+func _assign_builders(b, villagers: Array, builders: int) -> void:
+	for v in _pick_builders(b.position, villagers, builders):
+		_build_at(v, b)
+
+
+# ---------------------------------------------------------------- Órdenes
+# En solitario y en el anfitrión actúan directamente sobre las entidades. En el invitado (mundo réplica) la IA
+# solo puede emitir órdenes de red (Commands), que ejecuta el anfitrión tras validarlas.
+
+func _move(u, p: Vector2, aggressive: bool = false) -> void:
+	if world.replica:
+		Commands.issue({"t": "move", "ids": [u.net_id], "pos": p, "aggr": aggressive, "q": 1})
+	else:
+		u.order_move(p, aggressive)
+
+
+func _attack(u, e) -> void:
+	if world.replica:
+		Commands.issue({"t": "attack", "ids": [u.net_id], "target": e.net_id, "q": 1})
+	else:
+		u.order_attack(e)
+
+
+func _gather(u, r) -> void:
+	if world.replica:
+		Commands.issue({"t": "gather", "ids": [u.net_id], "target": r.net_id, "q": 1})
+	else:
+		u.order_gather(r)
+
+
+func _build_at(u, b) -> void:
+	if world.replica:
+		Commands.issue({"t": "build", "ids": [u.net_id], "target": b.net_id, "q": 1})
+	else:
+		u.order_build(b)
+
+
+func _enq(b, k: String) -> void:
+	if world.replica:
+		Commands.issue({"t": "train", "id": b.net_id, "kind": k, "n": 1, "q": 1})
+	else:
+		b.enqueue(k)
+
+
+func _advance() -> void:
+	if world.replica:
+		Commands.issue({"t": "advance", "q": 1})
+	else:
+		world.start_advance(team)
+
+
+## Coloca un edificio y le asigna constructores. true si se ha colocado (en el invitado, si se ha enviado la orden).
+func _place(villagers: Array, k: String, p: Vector2, n_builders: int) -> bool:
+	if world.replica:
+		var ids: Array = []
+		for v in _pick_builders(p, villagers, n_builders):
+			ids.append(v.net_id)
+		Commands.issue({"t": "place", "kind": k, "pos": p, "ids": ids, "q": 1})
+		return true
+	var b = world.place_building(team, k, p)
+	if b == null:
+		return false
+	_assign_builders(b, villagers, n_builders)
+	return true
 
 
 func _assign_villagers(villagers: Array, ep: int, tc) -> void:
@@ -533,7 +593,7 @@ func _assign_villagers(villagers: Array, ep: int, tc) -> void:
 					var r = world.find_resource(short, tc.position, 1500.0, team)
 					if r == null:
 						break
-					v.order_gather(r)
+					_gather(v, r)
 					counts[rt] -= 1
 					counts[short] += 1
 					moved += 1
@@ -545,6 +605,6 @@ func _assign_villagers(villagers: Array, ep: int, tc) -> void:
 		for rt in order:
 			var r = world.find_resource(rt, tc.position, 1500.0, team)
 			if r != null:
-				v.order_gather(r)
+				_gather(v, r)
 				counts[rt] += 1
 				break

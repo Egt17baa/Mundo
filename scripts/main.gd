@@ -32,6 +32,13 @@ var in_campaign := false
 var chapter_idx := -1
 var finale_mode := false
 var autotest_campaign := false
+# Multijugador (scripts/net/)
+var net: NetSession
+var mp_test: MpTest
+var autotest_mp := false
+var autotest_mp_client := false
+var autotest_mp_intruder := false
+var net_port := NetSession.DEFAULT_PORT
 var campaign_shot := ""
 var ac_start_ms := 0
 var ac_stage := "chapters"
@@ -43,6 +50,9 @@ func _ready() -> void:
 	autotest = args.has("--autotest")
 	autotest_campaign = args.has("--autotest-campaign")
 	finale_mode = args.has("--finale")
+	autotest_mp = args.has("--autotest-mp")
+	autotest_mp_client = args.has("--autotest-mp-client")
+	autotest_mp_intruder = args.has("--autotest-mp-intruder")
 	for a in args:
 		if a.begins_with("--screenshot="):
 			shot_path = a.substr(13)
@@ -50,6 +60,8 @@ func _ready() -> void:
 			battle_shot = true
 		elif a.begins_with("--campaign-shot="):
 			campaign_shot = a.substr(16)
+		elif a.begins_with("--port="):
+			net_port = int(a.substr(7))
 	world = World.new()
 	world.name = "World"
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -94,6 +106,17 @@ func _ready() -> void:
 	campaign_ui.menu_back.connect(_on_campaign_menu_back)
 	campaign_ui.end_action.connect(_on_end_action)
 	ac_start_ms = Time.get_ticks_msec()
+	net = NetSession.new()
+	net.name = "Net"
+	add_child(net)
+	net.start_game.connect(_on_net_start_game)
+	net.disconnected.connect(_on_net_disconnected)
+	net.initial_state_applied.connect(_on_net_initial)
+	Commands.bind(world, 0)
+	var join_ip := ""
+	for a in args:
+		if a.begins_with("--join="):
+			join_ip = a.substr(7)
 	if finale_mode:
 		_start_finale_mode()
 	elif autotest_campaign:
@@ -108,6 +131,8 @@ func _ready() -> void:
 	elif Engine.has_meta("open_campaign_menu"):
 		Engine.remove_meta("open_campaign_menu")
 		_open_campaign_menu()
+	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "":
+		_start_net_cli(join_ip)
 	elif autotest or shot_path != "":
 		_start_game(1)
 	else:
@@ -156,7 +181,7 @@ func _start_game(diff: int) -> void:
 
 
 func _on_epoch_changed(t: int, e: int) -> void:
-	if t == GameData.PLAYER:
+	if t == world.local_team:
 		sfx.set_music_era(e)
 
 
@@ -164,7 +189,8 @@ func _on_game_finished(victory: bool) -> void:
 	if in_campaign:
 		return   # en campaña el desenlace lo gestiona el gestor de campaña
 	controller.cancel_place()
-	get_tree().paused = true
+	if world.net == null:
+		get_tree().paused = true
 	sfx.play("victory" if victory else "defeat")
 	hud.show_end(victory)
 	if autotest:
@@ -891,6 +917,126 @@ func _finish_autotest(reason: String) -> void:
 		return
 	print("AUTOTEST OK: %s, tiempo de juego %ds, época máxima %d" % [reason, int(test_time), max_epoch])
 	_quit()
+
+
+# ================================================================ Multijugador
+
+## Arranque por línea de órdenes: `--host [--players=N] [--era=N]`, `--join=IP --pin=NNNN`, `--port=N` y las pruebas
+## `--autotest-mp[-client|-intruder]`.
+func _start_net_cli(join_ip: String) -> void:
+	var args := OS.get_cmdline_user_args()
+	hud.menu_panel.visible = false
+	var pin := ""
+	var players := 2
+	var era := 0
+	for a in args:
+		if a.begins_with("--pin="):
+			pin = a.substr(6)
+		elif a.begins_with("--players="):
+			players = int(a.substr(10))
+		elif a.begins_with("--era="):
+			era = int(a.substr(6))
+	if join_ip != "" or autotest_mp_client or autotest_mp_intruder:
+		var ip := join_ip if join_ip != "" else "127.0.0.1"
+		var err := net.join(ip, pin, net_port)
+		print("MP: uniéndose a %s:%d (%s)" % [ip, net_port, error_string(err)])
+		if autotest_mp_intruder:
+			net.connected.connect(func():
+				print("MP INTRUSO: ENTRÓ (fallo de seguridad)")
+				_quit(1))
+			get_tree().create_timer(12.0, true, false, true).timeout.connect(func():
+				print("MP INTRUSO: sin respuesta")
+				_quit(0))
+		elif autotest_mp_client:
+			mp_test = MpTest.new()
+			add_child(mp_test)
+			mp_test.setup(self, true)
+		return
+	var err2 := net.host(net_port, players)
+	print("MP: anfitrión en el puerto %d (%s); PIN %s; jugadores %d; IPs: %s" % [net_port, error_string(err2), net.pin, players, str(NetSession.local_ips())])
+	if err2 != OK:
+		_quit(1)
+		return
+	var params := {"era": era, "lock_era": false, "seed": randi()}
+	if autotest_mp:
+		params = {"era": 0, "lock_era": false, "seed": 12345, "time_scale": 4.0}
+		mp_test = MpTest.new()
+		add_child(mp_test)
+		mp_test.setup(self, false)
+		# Intruso con PIN incorrecto (antes de que entre el invitado) e invitado legítimo
+		var bad := "%04d" % ((int(net.pin) + 1) % 10000)
+		MpTest.spawn_process(net_port, bad, "--autotest-mp-intruder")
+		await get_tree().create_timer(1.5, true, false, true).timeout
+		var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
+		print("AUTOTEST MP: invitado lanzado (pid %d)" % pid)
+	net.peer_joined.connect(func(_id, _team):
+		if net.all_joined():
+			net.begin_game(params))
+
+
+## Empieza la partida en red (en el anfitrión y en el invitado). Ver NetSession.start_game.
+func _on_net_start_game(params: Dictionary) -> void:
+	if started:
+		return
+	started = true
+	var team := int(params.get("team", 0))
+	var era := int(params.get("era", 0))
+	var lock := bool(params.get("lock_era", false))
+	world.local_team = team
+	if net.is_host:
+		world.remote_teams = net.guest_teams()
+		world.start(1, int(params.get("seed", 0)), era, lock)
+		net.host_world_ready(world)
+	else:
+		world.start_replica(era, lock)
+		net.guest_world_ready(world)
+	Commands.bind(world, team, null if net.is_host else net)
+	sfx.set_music_era(era)
+	view.on_game_started()
+	_focus_own_base()
+	cam.zoom = 1.6
+	cam.yaw = 0.0
+	cam.snap()
+	controller.active = true
+	hud.on_game_started()
+	if params.has("time_scale"):
+		Engine.time_scale = float(params["time_scale"])
+	if autotest_mp or autotest_mp_client:
+		ai_player = EnemyAI.new()
+		ai_player.name = "PlayerAI"
+		ai_player.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(ai_player)
+		ai_player.setup(world, team, 2)
+		print("AUTOTEST MP: partida iniciada (equipo %d, %s)" % [team, "anfitrión" if net.is_host else "invitado"])
+
+
+func _focus_own_base() -> void:
+	var tc = world.get_tc(world.local_team)
+	if tc != null:
+		cam.focus = tc.position + Vector2(0, -60)
+		cam.snap()
+
+
+func _on_net_initial() -> void:
+	_focus_own_base()
+
+
+## Conexión perdida: aviso y vuelta al menú (o fin del proceso en las pruebas).
+func _on_net_disconnected(reason: String) -> void:
+	print("MP: desconectado: ", reason)
+	if autotest_mp_intruder:
+		print("MP INTRUSO: rechazado (%s)" % reason)
+		_quit(0)
+		return
+	if autotest_mp or autotest_mp_client:
+		print("AUTOTEST MP FALLO: desconexión (%s)" % reason)
+		_quit(1)
+		return
+	hud.show_message(reason)
+	await get_tree().create_timer(2.5, true, false, true).timeout
+	Engine.time_scale = 1.0
+	get_tree().paused = false
+	_reload_scene()
 
 
 # ================================================================ Campaña

@@ -94,7 +94,7 @@ func setup(w, t: int, k: String) -> void:
 	bombard = bool(def.get("bombard", false))
 	heal_rate = float(def.get("heal", 0.0))
 	convert_time = float(def.get("convert", 0.0))
-	auto_convert = t != GameData.PLAYER
+	auto_convert = not w.is_human(t)
 	scan_timer = randf() * 0.5
 
 
@@ -196,6 +196,9 @@ func stop() -> void:
 func _process(delta: float) -> void:
 	if dead:
 		return
+	if world.replica:
+		_replica_process(delta)
+		return
 	var before := position
 	cd_timer = maxf(0.0, cd_timer - delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
@@ -227,6 +230,32 @@ func _process(delta: float) -> void:
 		anim += delta
 		if absf(moved.x) > 0.05:
 			facing = signf(moved.x)
+
+
+## Réplica (invitado): interpola entre las posiciones recibidas y anima como la unidad original.
+## rp_from/rp_to/rp_t/rp_dur los fija `Replica.apply_unit` en cada instantánea.
+var rp_from := Vector2.ZERO
+var rp_to := Vector2.ZERO
+var rp_t := 1.0
+var rp_dur := 0.1
+
+
+func _replica_process(delta: float) -> void:
+	cd_timer = 0.0
+	hit_flash = maxf(0.0, hit_flash - delta)
+	attack_anim = maxf(0.0, attack_anim - delta)
+	heal_fx_t = maxf(0.0, heal_fx_t - delta)
+	var before := position
+	if rp_t < 1.0:
+		rp_t = minf(1.0, rp_t + delta / rp_dur)
+		position = rp_from.lerp(rp_to, rp_t)
+	if is_walking:
+		anim += delta
+		var mx := position.x - before.x
+		if absf(mx) > 0.02:
+			facing = signf(mx)
+	elif state == State.GATHER or state == State.BUILD:
+		work_anim += delta
 
 
 func _on_damaged(attacker) -> void:

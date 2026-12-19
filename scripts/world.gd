@@ -69,6 +69,20 @@ var stats := [
 	{"trained": 0, "lost": 0, "kills": 0, "gathered": 0.0},
 	{"trained": 0, "lost": 0, "kills": 0, "gathered": 0.0},
 ]
+## Multijugador (ver scripts/net/ y docs/ARQUITECTURA.md §8b).
+## Modo réplica (invitado): el mundo no ejecuta lógica; solo aplica lo que llega por la red.
+var replica := false
+## Equipo del jugador de esta máquina (0 en solitario y anfitrión; 1 en el invitado).
+var local_team := 0
+## Equipos controlados por invitados remotos (solo en el anfitrión de una partida en red).
+var remote_teams: Array = []
+## Niebla de cada equipo remoto (solo cálculo, sin textura): el anfitrión filtra con ella lo que envía a cada invitado.
+var fogs := {}
+## Sesión de red (NetSession) cuando hay partida en red; null en solitario.
+var net = null
+## Entidades por identificador de red (los asigna el mundo del anfitrión; el invitado los recibe).
+var by_net_id := {}
+var next_net_id := 0
 
 
 func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false) -> void:
@@ -106,7 +120,35 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 	fog = Fog.new()
 	fog.name = "Fog"
 	add_child(fog)
-	fog.setup(self, GameData.PLAYER)
+	fog.setup(self, local_team)
+	started = true
+
+
+## Invitado: mundo réplica. Genera solo el agua (determinista) y la niebla del equipo local; las entidades
+## llegan por la red (ver scripts/net/replica.gd).
+func start_replica(era: int, lock_era: bool) -> void:
+	replica = true
+	difficulty = 1
+	start_epoch = clampi(era, 0, GameData.EPOCHS.size() - 1)
+	epoch_locked = lock_era
+	objects = Node2D.new()
+	objects.name = "Objects"
+	add_child(objects)
+	fx = Node2D.new()
+	fx.name = "FX"
+	add_child(fx)
+	gathered_res = [{}, {}]
+	teams = []
+	for i in 2:
+		var t := {"epoch": start_epoch, "advancing": false, "advance_timer": 0.0}
+		for r in GameData.RES_TYPES:
+			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
+		teams.append(t)
+	_generate_water()
+	fog = Fog.new()
+	fog.name = "Fog"
+	add_child(fog)
+	fog.setup(self, local_team)
 	started = true
 
 
@@ -114,6 +156,8 @@ func _process(delta: float) -> void:
 	if not started or game_over:
 		return
 	elapsed += delta
+	if replica:
+		return   # el invitado solo dibuja: el anfitrión simula
 	_rebuild_grid()
 	nav.process(delta)
 	nav_big.process(delta)
@@ -127,11 +171,10 @@ func _process(delta: float) -> void:
 				td["advance_timer"] = 0.0
 				td["epoch"] = int(td["epoch"]) + 1
 				var ename := GameData.epoch_name(int(td["epoch"]))
-				if t == GameData.PLAYER:
-					message.emit("¡Has entrado en la %s!" % ename)
-					sound("fanfare%d" % int(td["epoch"]))
-				else:
-					message.emit("El enemigo ha avanzado a la %s" % ename)
+				notify_team(t, "¡Has entrado en la %s!" % ename)
+				sound_team(t, "fanfare%d" % int(td["epoch"]))
+				if t < 2:
+					notify_team(1 - t, "El enemigo ha avanzado a la %s" % ename)
 				epoch_changed.emit(t, int(td["epoch"]))
 				for tb in team_buildings(t, "arbol_madre"):
 					tb.refresh_tree_stats()
@@ -581,8 +624,9 @@ func spawn_unit(t: int, k: String, p: Vector2) -> Unit:
 	var u := Unit.new()
 	u.setup(self, t, k)
 	u.position = _own_medium_pos(u, clamp_pos(p))
-	if fog != null and t != GameData.PLAYER:
+	if fog != null and t != local_team:
 		u.visible = fog.is_visible_at(u.position)
+	_register(u)
 	objects.add_child(u)
 	units.append(u)
 	pop_count[t] += 1
@@ -597,8 +641,9 @@ func spawn_building(t: int, k: String, p: Vector2, built: bool) -> Building:
 	var b := Building.new()
 	b.setup(self, t, k, built)
 	b.position = p
-	if fog != null and t != GameData.PLAYER:
+	if fog != null and t != local_team:
 		b.visible = fog.is_explored_at(p)
+	_register(b)
 	objects.add_child(b)
 	buildings.append(b)
 	nav.add_building(p, b.radius)
@@ -614,6 +659,7 @@ func spawn_resource(type: String, p: Vector2, amount: float, farm: bool = false,
 		r.is_fish = true
 		r.radius = 14.0
 	r.position = p
+	_register(r)
 	objects.add_child(r)
 	resources.append(r)
 	if type == "wood" and not farm:
@@ -645,6 +691,58 @@ func spawn_marker(p: Vector2, c: Color, size: float = 18.0, dur: float = 0.5) ->
 	entity_spawned.emit(m)
 
 
+# ---------------------------------------------------------------- Red (identificadores y avisos por equipo)
+
+## Asigna a la entidad un net_id libre (1..65535, cíclico: los snapshots usan 16 bits).
+func _register(e) -> void:
+	if replica:
+		return
+	for i in 65535:
+		next_net_id = next_net_id % 65535 + 1
+		if not by_net_id.has(next_net_id):
+			break
+	e.net_id = next_net_id
+	by_net_id[next_net_id] = e
+
+
+## La entidad deja el mundo (muerte, agotamiento, granja terminada): libera el identificador y avisa a la red.
+func _unregister(e, silent: bool = false) -> void:
+	if e.net_id == 0 or replica:
+		return
+	by_net_id.erase(e.net_id)
+	if net != null:
+		net.on_despawn(e.net_id, silent)
+
+
+## Entidad viva por net_id (null si no existe o ha muerto).
+func entity_by_id(id: int):
+	var e = by_net_id.get(id)
+	if e != null and is_instance_valid(e) and not e.dead:
+		return e
+	return null
+
+
+## ¿Equipo controlado por una persona (en esta máquina o en la red)?
+func is_human(t: int) -> bool:
+	return t == local_team or t in remote_teams
+
+
+## Mensaje para la persona que lleva el equipo t (local o remota).
+func notify_team(t: int, text: String) -> void:
+	if t == local_team:
+		message.emit(text)
+	elif t in remote_teams and net != null:
+		net.send_message(t, text, Vector2.INF, false)
+
+
+## Sonido global para la persona que lleva el equipo t.
+func sound_team(t: int, sound_name: String) -> void:
+	if t == local_team:
+		sound(sound_name)
+	elif t in remote_teams and net != null:
+		net.queue_sound(sound_name, Vector2.INF, t)
+
+
 # ---------------------------------------------------------------- Eventos
 
 ## Barcos hundidos por equipo (el índice es el dueño del barco perdido): todos y solo de guerra.
@@ -657,6 +755,7 @@ func on_entity_died(e) -> void:
 	spawn_marker(e.position, Color(1, 0.5, 0.2), e.radius + 10.0, 0.6)
 	sound_at("collapse" if e is Building else "death", e.position)
 	var t: int = e.team
+	_unregister(e)
 	stats[t]["lost"] += 1
 	stats[1 - t]["kills"] += 1
 	if e is Unit:
@@ -676,7 +775,9 @@ func on_entity_died(e) -> void:
 			# En campaña solo la caída del CU del jugador termina la partida: el enemigo lo gestionan los objetivos.
 			if not campaign_mode or t == GameData.PLAYER:
 				game_over = true
-				game_finished.emit(t != GameData.PLAYER)
+				if net != null:
+					net.send_game_end(1 - t)
+				game_finished.emit(t != local_team)
 
 
 ## Un religioso ha convertido a la unidad u: pasa al equipo new_team.
@@ -688,30 +789,37 @@ func convert_unit(u, new_team: int) -> void:
 	pop_count[new_team] += 1
 	stats[new_team]["kills"] += 1
 	u.team = new_team
-	u.auto_convert = new_team != GameData.PLAYER
+	u.auto_convert = not is_human(new_team)
 	u.stop()
 	u.gather_type = ""
 	u.carry = 0.0
 	u.set_selected(false)
-	u.visible = new_team == GameData.PLAYER or fog == null or fog.is_visible_at(u.position)
+	u.visible = new_team == local_team or fog == null or fog.is_visible_at(u.position)
 	spawn_marker(u.position, Color(1, 0.95, 0.6), 26.0, 0.9)
-	if new_team == GameData.PLAYER:
-		message.emit("¡Has convertido a un %s enemigo!" % u.display_name())
-		sound("complete")
-	elif old == GameData.PLAYER:
-		last_alert_pos = u.position
-		message.emit("¡El enemigo ha convertido a tu %s!" % u.display_name())
-		sound("alert")
+	if net != null:
+		net.on_convert(u)
+	if is_human(new_team):
+		notify_team(new_team, "¡Has convertido a un %s enemigo!" % u.display_name())
+		sound_team(new_team, "complete")
+	if is_human(old):
+		if old == local_team:
+			last_alert_pos = u.position
+		elif net != null:
+			net.send_message(old, "", u.position, false)   # solo fija el punto de la Alerta
+		notify_team(old, "¡El enemigo ha convertido a tu %s!" % u.display_name())
+		sound_team(old, "alert")
 
 
 func on_resource_depleted(r) -> void:
+	_unregister(r)
 	resources.erase(r)
 	if r.res_type == "wood" and not r.is_farm:
 		var tk := Vector2i(int(r.position.x / CELL), int(r.position.y / CELL))
 		if tree_grid.has(tk):
 			tree_grid[tk].erase(r)
-		nav.remove_tree(r.position)
-		nav_big.remove_tree(r.position)
+		if nav != null:
+			nav.remove_tree(r.position)
+			nav_big.remove_tree(r.position)
 
 
 func on_building_completed(b) -> void:
@@ -720,6 +828,7 @@ func on_building_completed(b) -> void:
 		for u in units:
 			if u.target == b:
 				u.order_gather(farm)
+		_unregister(b, true)
 		buildings.erase(b)
 		nav.remove_building(b.position, b.radius)
 		nav_big.remove_building(b.position, b.radius)
@@ -728,9 +837,8 @@ func on_building_completed(b) -> void:
 		return
 	_recompute_caps()
 	building_completed.emit(b)
-	if b.team == GameData.PLAYER:
-		message.emit("%s terminado" % b.display_name())
-		sound("complete")
+	notify_team(b.team, "%s terminado" % b.display_name())
+	sound_team(b.team, "complete")
 
 
 func _recompute_caps() -> void:
@@ -746,16 +854,22 @@ func notify(text: String) -> void:
 	message.emit(text)
 
 
-func notify_once(key: String, text: String, cooldown: float, pos: Vector2 = Vector2.INF) -> void:
-	var last: float = float(notified.get(key, -9999.0))
+## t: equipo al que va el aviso (por defecto, el local). Cada equipo tiene su propio enfriamiento.
+func notify_once(key: String, text: String, cooldown: float, pos: Vector2 = Vector2.INF, t: int = -2) -> void:
+	var tt := local_team if t == -2 else t
+	var ck := key if tt == local_team else "%s@%d" % [key, tt]
+	var last: float = float(notified.get(ck, -9999.0))
 	if elapsed - last < cooldown:
 		return
-	notified[key] = elapsed
-	if pos != Vector2.INF:
-		last_alert_pos = pos
-	if key == "attacked" or key == "wave":
-		sound("alert")
-	message.emit(text)
+	notified[ck] = elapsed
+	if tt == local_team:
+		if pos != Vector2.INF:
+			last_alert_pos = pos
+		if key == "attacked" or key == "wave":
+			sound("alert")
+		message.emit(text)
+	elif tt in remote_teams and net != null:
+		net.send_message(tt, text, pos, key == "attacked" or key == "wave")
 
 
 func sound(sound_name: String) -> void:
@@ -766,6 +880,8 @@ func sound(sound_name: String) -> void:
 func sound_at(sound_name: String, pos: Vector2) -> void:
 	if sfx != null:
 		sfx.play_at(sound_name, pos)
+	if net != null:
+		net.queue_sound(sound_name, pos)
 
 
 # ---------------------------------------------------------------- Economía
@@ -817,7 +933,7 @@ func pop_cap(t: int) -> int:
 
 
 func _ai_bonus(t: int) -> float:
-	return float(GameData.AI_ECO_BONUS[difficulty]) if t == GameData.ENEMY else 1.0
+	return float(GameData.AI_ECO_BONUS[difficulty]) if t == GameData.ENEMY and not is_human(t) else 1.0
 
 
 func gather_mult(t: int) -> float:
@@ -861,8 +977,7 @@ func start_advance(t: int) -> String:
 	spend(t, cost)
 	teams[t]["advancing"] = true
 	teams[t]["advance_timer"] = 0.0
-	if t == GameData.PLAYER:
-		message.emit("Avanzando a la %s..." % GameData.epoch_name(epoch(t) + 1))
+	notify_team(t, "Avanzando a la %s..." % GameData.epoch_name(epoch(t) + 1))
 	return ""
 
 
@@ -882,7 +997,8 @@ func check_place(t: int, k: String, p: Vector2) -> String:
 		return "Recursos insuficientes"
 	if not can_place(k, p):
 		return "No se puede construir ahí"
-	if t == GameData.PLAYER and fog != null and not fog.is_explored_at(p):
+	var tf = fog if t == local_team else fogs.get(t)
+	if tf != null and not tf.is_explored_at(p):
 		return "No puedes construir en una zona sin explorar"
 	return ""
 

@@ -140,7 +140,7 @@ func poll() -> void:
 	var r = entity
 	var vis := true
 	var fog = r.world.fog if r.world != null else null
-	if fog != null and not (r.is_farm and r.team == GameData.PLAYER):
+	if fog != null and not (r.is_farm and r.team == r.world.local_team):
 		vis = fog.is_explored_at(r.position)
 	visible = vis
 	model.refresh(r)
@@ -255,7 +255,7 @@ func _make_ring() -> void:
 	var col := Color(0.35, 1.0, 0.35)
 	if is_resource:
 		col = Color(1.0, 1.0, 0.4)
-	elif entity.team != GameData.PLAYER:
+	elif entity.world != null and entity.team != entity.world.local_team:
 		col = Color(1.0, 0.4, 0.3)
 	_ring.material_override = Materials.unlit(col)
 	var r: float = _unit_radius() if is_unit else entity.radius / Coords.PX_PER_M + 0.5
