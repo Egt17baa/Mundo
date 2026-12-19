@@ -4,8 +4,8 @@ config_version=5
 
 [application]
 
-config/name="Mundo de Imperios"
-config/description="Estrategia en tiempo real: de la Edad de Piedra a la Edad Media."
+config/name="Raíces de Aldar"
+config/description="Estrategia en tiempo real: guía a los Aldaros a orillas del río Aldar, de la Edad de Piedra a la Era Atómica."
 config/version="0.1.0"
 run/main_scene="res://scenes/main.tscn"
 config/quit_on_go_back=false

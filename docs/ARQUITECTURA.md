@@ -1,4 +1,4 @@
-# Arquitectura técnica — Mundo de Imperios 3D
+# Arquitectura técnica — Raíces de Aldar
 
 RTS en **Godot 4.3** (GDScript) para Android y PC. Todo se genera por código: no hay recursos de pago ni ficheros de modelos o de audio.
 

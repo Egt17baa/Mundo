@@ -133,21 +133,21 @@ jobs:
       - name: Exportar Android, Windows y Linux
         run: |
           mkdir -p build/android build/windows build/linux
-          godot --headless --export-debug "Android" build/android/MundoDeImperios.apk 2>&1 | tee export_android.log
-          godot --headless --export-release "Windows Desktop" build/windows/MundoDeImperios.exe 2>&1 | tee export_windows.log
-          godot --headless --export-release "Linux" build/linux/MundoDeImperios.x86_64 2>&1 | tee export_linux.log
+          godot --headless --export-debug "Android" build/android/RaicesDeAldar.apk 2>&1 | tee export_android.log
+          godot --headless --export-release "Windows Desktop" build/windows/RaicesDeAldar.exe 2>&1 | tee export_windows.log
+          godot --headless --export-release "Linux" build/linux/RaicesDeAldar.x86_64 2>&1 | tee export_linux.log
           ls -la build/*
-          test -s build/android/MundoDeImperios.apk
-          cd build/windows && zip -q ../MundoDeImperios-Windows.zip * && cd ../..
-          cd build/linux && zip -q ../MundoDeImperios-Linux.zip * && cd ../..
+          test -s build/android/RaicesDeAldar.apk
+          cd build/windows && zip -q ../RaicesDeAldar-Windows.zip * && cd ../..
+          cd build/linux && zip -q ../RaicesDeAldar-Linux.zip * && cd ../..
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MundoDeImperios
+          name: RaicesDeAldar
           path: |
-            build/android/MundoDeImperios.apk
-            build/MundoDeImperios-Windows.zip
-            build/MundoDeImperios-Linux.zip
+            build/android/RaicesDeAldar.apk
+            build/RaicesDeAldar-Windows.zip
+            build/RaicesDeAldar-Linux.zip
 
       - name: Publicar versión de prueba descargable
         env:
@@ -155,10 +155,10 @@ jobs:
         run: |
           gh release delete ultima-version --yes --cleanup-tag || true
           gh release create ultima-version \
-            build/android/MundoDeImperios.apk \
-            build/MundoDeImperios-Windows.zip \
-            build/MundoDeImperios-Linux.zip \
+            build/android/RaicesDeAldar.apk \
+            build/RaicesDeAldar-Windows.zip \
+            build/RaicesDeAldar-Linux.zip \
             $(ls build/capturas/*.png 2>/dev/null) \
             --prerelease --target "$GITHUB_SHA" \
-            --title "Mundo de Imperios v${APP_VERSION}" \
+            --title "Raíces de Aldar v${APP_VERSION}" \
             --notes "Versión ${APP_VERSION} (commit ${GITHUB_SHA}). Descarga el APK desde el móvil e instálalo. La versión aparece en el menú principal del juego."

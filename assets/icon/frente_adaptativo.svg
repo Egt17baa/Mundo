@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="0 0 432 432">
+<g transform="translate(216,216) scale(0.68) translate(-216,-226)">
+  <!-- colina -->
+  <ellipse cx="216" cy="330" rx="190" ry="70" fill="#5bd16b"/>
+  <ellipse cx="216" cy="322" rx="170" ry="55" fill="#7be07f"/>
+  <!-- río Aldar -->
+  <path d="M60 345 C140 300, 180 370, 250 335 S350 300, 380 330 L380 360 C340 340, 290 370, 240 372 S130 345, 60 380 Z" fill="#2f8cff"/>
+  <path d="M95 352 C140 330, 170 360, 210 352" stroke="#bfe6ff" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <!-- tronco y raíces -->
+  <path d="M196 320 C200 270, 196 240, 186 210 L246 210 C236 240, 232 270, 236 320 Z" fill="#a0612f"/>
+  <path d="M196 318 C180 322, 168 330, 158 336 M236 318 C252 322, 264 330, 274 336 M214 318 L214 334" stroke="#a0612f" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <path d="M206 300 C208 270, 206 250, 200 230" stroke="#7a4520" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <!-- copa redonda -->
+  <circle cx="216" cy="150" r="78" fill="#2fb34a"/>
+  <circle cx="160" cy="180" r="50" fill="#36c254"/>
+  <circle cx="272" cy="180" r="50" fill="#36c254"/>
+  <circle cx="216" cy="120" r="56" fill="#48d466"/>
+  <circle cx="196" cy="104" r="20" fill="#7ef08f" opacity="0.8"/>
+  <!-- frutos -->
+  <circle cx="170" cy="160" r="9" fill="#ff5a7a"/>
+  <circle cx="258" cy="150" r="9" fill="#ff5a7a"/>
+  <circle cx="226" cy="196" r="9" fill="#ff5a7a"/>
+  <!-- carita del árbol -->
+  <circle cx="200" cy="262" r="6" fill="#3a2010"/>
+  <circle cx="232" cy="262" r="6" fill="#3a2010"/>
+  <path d="M204 280 Q216 290 228 280" stroke="#3a2010" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <!-- barquito -->
+  <path d="M286 338 L336 338 L326 352 L296 352 Z" fill="#ffffff"/>
+  <path d="M311 336 L311 300 L334 330 Z" fill="#ff4d4d"/>
+  <!-- torre de los Aldaros -->
+  <rect x="104" y="262" width="40" height="58" rx="6" fill="#f3e6c8"/>
+  <rect x="100" y="256" width="48" height="12" rx="4" fill="#e2d1aa"/>
+  <path d="M98 258 L124 220 L150 258 Z" fill="#2459ff"/>
+  <rect x="118" y="292" width="12" height="28" rx="6" fill="#7a4520"/>
+  <rect x="122" y="198" width="4" height="24" fill="#ffffff"/>
+  <path d="M126 198 L144 204 L126 210 Z" fill="#ffcc00"/>
+</g></svg>

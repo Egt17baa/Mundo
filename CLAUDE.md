@@ -1,4 +1,4 @@
-# Mundo de Imperios — instrucciones para Claude
+# Raíces de Aldar — instrucciones para Claude
 
 RTS en 3D hecho con Godot 4.3 (GDScript) para Android y PC. Arquitectura: `docs/ARQUITECTURA.md`. Historia y campaña: `docs/HISTORIA.md`. Contenido y controles: `README.md`. Balance: `scripts/data.gd`.
 

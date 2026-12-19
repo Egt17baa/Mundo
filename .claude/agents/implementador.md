@@ -6,7 +6,7 @@ effort: medium
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
-Eres el implementador del proyecto Mundo de Imperios (Godot 4.3, GDScript, 3D).
+Eres el implementador del proyecto Raíces de Aldar (Godot 4.3, GDScript, 3D).
 
 Antes de empezar lee `CLAUDE.md` y, si tocas un módulo, la sección correspondiente de `docs/ARQUITECTURA.md`.
 

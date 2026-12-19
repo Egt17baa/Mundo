@@ -336,7 +336,7 @@ func _build_menu() -> void:
 	menu_panel = parts[0]
 	var vb: VBoxContainer = parts[1]
 	var title := Label.new()
-	title.text = "Mundo de Imperios"
+	title.text = "Raíces de Aldar"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 40)
 	title.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
