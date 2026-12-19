@@ -1,4 +1,4 @@
-# Historia — «Mundo de Imperios: La Crónica del Árbol Madre»
+# Historia — «Raíces de Aldar: La Crónica del Árbol Madre»
 
 Campaña de 8 capítulos, uno por época. La narra **Ilen, la Cronista**, que al principio parece una historiadora más. Solo se delata por cómo percibe el mundo: habla del suelo, de la savia, del calor de las raíces y del peso de las hachas, nunca de tronos ni de espadas. En el final se descubre que es el propio Árbol Madre.
 
@@ -56,7 +56,7 @@ El Arca es un cohete de piedra, acero y raíces. Lleva a bordo **una semilla del
    - *«Yo soy Ilen. Yo era el árbol. Os vi nacer y os vi caer.»*
    - *«Pero una semilla viaja ahora entre las estrellas, y lleva mi nombre.»*
 7. **Último plano**: cielo estrellado. Una **estela azul**, el Arca, se aleja. Un parpadeo, y una **estela roja** sube en paralelo desde un punto lejano del horizonte, en el lado opuesto (las tierras altas kharas), lejos del Arca. No hay texto: el color lo cuenta (Sira sigue viva).
-8. Pantalla negra: **«FIN DE LA PRIMERA CRÓNICA»** y, tras una pausa, **«Mundo de Imperios V2 — Nuevos Mundos»** con el texto *«La semilla ha encontrado tierra. Y no está sola.»* Después, los créditos.
+8. Pantalla negra: **«FIN DE LA PRIMERA CRÓNICA»** y, tras una pausa, **«Raíces de Aldar II — Nuevos Mundos»** con el texto *«La semilla ha encontrado tierra. Y no está sola.»* Después, los créditos.
 
 ## Requisitos técnicos de la campaña
 - **Menú principal**: «Campaña» (con los capítulos desbloqueados por progreso; los demás, con candado) y «Partida libre» (el modo actual, con épocas y dificultad).

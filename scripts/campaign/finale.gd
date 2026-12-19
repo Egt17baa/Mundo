@@ -2,7 +2,7 @@ extends Node
 ## Cinemática final «La semilla» (solo presentación, sin control del jugador). Dura unos 70 s:
 ##  1 alerta · 2 lanzamiento del Arca · 3 desde lo alto: misiles · 4 impacto: destello, onda y cenizas ·
 ##  5 silencio: el Árbol Madre arde y se apaga · 6 narración final · 7 cielo estrellado con dos estelas ·
-##  8 «FIN DE LA PRIMERA CRÓNICA» y «Mundo de Imperios V2» · créditos.
+##  8 «FIN DE LA PRIMERA CRÓNICA» y «Raíces de Aldar II» · créditos.
 ## Se maneja con una línea de tiempo `t` (segundos). Usa su propia cámara y el sol/entorno de View3D.
 ## Mientras corre, el árbol de escena está en pausa (esta cinemática y Sfx siguen activos).
 

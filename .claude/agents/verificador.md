@@ -6,7 +6,7 @@ effort: low
 tools: Bash, Read, Grep
 ---
 
-Eres el verificador del proyecto Mundo de Imperios.
+Eres el verificador del proyecto Raíces de Aldar.
 
 Ejecuta los comandos que te indique el director (por defecto los de "Comandos" en `CLAUDE.md`). Redirige la salida larga a un fichero en `/tmp` y busca en él con grep; nunca pegues el log entero.
 

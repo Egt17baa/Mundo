@@ -1,4 +1,4 @@
-# Mundo de Imperios
+# Raíces de Aldar
 
 Juego de estrategia en tiempo real (RTS) gratuito para **Android** y **PC**: recoge recursos,
 construye tu ciudad, avanza de la **Edad de Piedra** a la **Edad Media** y destruye el
@@ -11,10 +11,10 @@ se dibujan por código, así que no hace falta ningún recurso de pago.
 
 1. Cada vez que se sube código, GitHub Actions compila el juego automáticamente.
 2. En el móvil, abre la página **Releases** del repositorio → **«Última versión»** y descarga
-   `MundoDeImperios.apk`.
+   `RaicesDeAldar.apk`.
 3. Ábrelo y permite «instalar apps de origen desconocido» cuando Android lo pida.
 
-En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desde la misma página.
+En PC: descarga `RaicesDeAldar-Windows.zip` o `RaicesDeAldar-Linux.zip` desde la misma página.
 
 > **Requisito:** el móvil debe soportar **Vulkan** (Android 7+ con GPU compatible). Con Godot 4.3 el juego no tiene
 > recurso automático a OpenGL: en un móvil sin Vulkan no arrancará.

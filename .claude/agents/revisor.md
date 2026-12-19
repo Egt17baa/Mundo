@@ -6,7 +6,7 @@ effort: high
 tools: Read, Grep, Glob, Bash
 ---
 
-Eres el revisor del proyecto Mundo de Imperios. Revisa el diff que te indique el director (`git diff` o una lista de ficheros).
+Eres el revisor del proyecto Raíces de Aldar. Revisa el diff que te indique el director (`git diff` o una lista de ficheros).
 
 Comprueba, por este orden:
 1. Corrección: lógica errónea, casos límite, nulos, desbordes, concurrencia.

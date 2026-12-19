@@ -3,7 +3,7 @@ extends RefCounted
 ## Datos de la campaña «La Crónica del Árbol Madre». Solo datos: sin lógica de juego.
 ## Posiciones simbólicas de `special`: "near_player_tc", "map_center", "enemy_side".
 
-const V2_TITLE := "Mundo de Imperios V2 — Nuevos Mundos"
+const V2_TITLE := "Raíces de Aldar II — Nuevos Mundos"
 const V2_TAGLINE := "La semilla ha encontrado tierra. Y no está sola."
 
 const FINALE_LINES: Array[String] = [
@@ -13,7 +13,7 @@ const FINALE_LINES: Array[String] = [
 ]
 
 const CREDITS: Array[String] = [
-	"Mundo de Imperios",
+	"Raíces de Aldar",
 	"La Crónica del Árbol Madre",
 	"Una crónica creada con Godot",
 	"Personajes MakeHuman, animaciones de Quaternius, texturas de Poly Haven (CC0)",
