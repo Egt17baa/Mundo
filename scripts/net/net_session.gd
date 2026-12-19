@@ -19,12 +19,15 @@ extends Node
 ## "team" (su equipo).
 ##
 ## SEGURIDAD (docs/ARQUITECTURA.md §8b):
-##  - Autenticación en la capa de SceneMultiplayer (`auth_callback`): el invitado envía versión + PIN en 5 s; hasta
-##    validarlo no se procesa ninguna RPC de ese peer. 5 fallos desde una IP la bloquean durante la sesión.
+##  - Autenticación en la capa de SceneMultiplayer (`auth_callback`) con reto-respuesta: el anfitrión envía un nonce
+##    aleatorio y el invitado responde HMAC-SHA256(PIN, nonce) en 5 s (el PIN nunca viaja); hasta validarlo no se procesa
+##    ninguna RPC de ese peer. Solo se aceptan IPs de LAN/VPN (privadas, CGNAT, enlace local, loopback). 5 fallos desde una
+##    IP la bloquean; 20 fallos en la sala generan un PIN nuevo (`pin_changed`).
 ##  - Con la sala llena o la partida empezada se rechazan nuevas conexiones. No se deserializan objetos.
 ##  - Todas las RPC comprueban el remitente; las órdenes se saneian (`Commands.clean`), se limitan a ~30/s por peer y
 ##    solo actúan sobre entidades del equipo del remitente. Paquetes malformados repetidos desconectan al peer.
-##  - El anfitrión solo envía a cada invitado lo que su equipo ve (niebla propia) más los edificios ya explorados.
+##  - El anfitrión solo envía a cada invitado lo que su equipo ve ahora (niebla propia); los edificios y recursos ajenos
+##    que dejó de ver quedan «recordados» tal como estaban (sin cola ni punto de reunión, nunca) hasta que vuelve a verlos.
 ##
 ## Tráfico (anfitrión -> invitado): canal 0 fiable, eventos (nacer/morir al entrar o salir de la visión, proyectiles,
 ## mensajes, sonidos, conversiones, fin) en un paquete por tick; canal 1 ordenado sin fiabilidad, a 10 Hz, instantáneas
@@ -39,6 +42,10 @@ signal start_game(params: Dictionary)
 signal initial_state_applied
 ## La lista de jugadores de la sala ha cambiado (nombres por equipo; "" = hueco libre).
 signal roster_changed
+## El anfitrión ha generado un PIN nuevo (demasiados intentos fallidos).
+signal pin_changed(new_pin: String)
+## Un invitado se ha ido con la partida en marcha (ya no está en `world.remote_teams`): main.gd pone a la IA en su pueblo.
+signal guest_dropped(team: int, pname: String)
 ## Mensajes de aplicación entre las partes (los usa la prueba automática).
 signal app_message(kind: String, data)
 
@@ -50,13 +57,15 @@ const STYLES := ["arrow", "stone", "bullet", "shell", "missile"]
 const OVERHEAD := 50   ## estimación de bytes de cabecera (UDP, ENet y RPC) por paquete
 const AUTH_TIMEOUT := 5.0
 const MAX_IP_FAILS := 5
+const MAX_ROOM_FAILS := 20   ## fallos de autenticación en la sala antes de cambiar el PIN
+const SPECTATOR_EVERY := 5   ## el eliminado recibe instantáneas a 2 Hz (cada 5 ticks)
 const MAX_STRIKES := 5
 const CMD_RATE := 30.0    ## órdenes por segundo y peer
 const CMD_BURST := 100.0
 const MAX_CMDS_PER_PACKET := 64
 const MAX_PACKET := 400000
 const HIDE_TICKS := 20    ## una unidad que deja de verse se mantiene 2 s en el invitado (evita parpadeos de nacer/morir)
-const PROTO := "MDI1"
+const PROTO := "MDI2"
 
 const EV_SPAWN_UNIT := 1
 const EV_SPAWN_BUILDING := 2
@@ -92,6 +101,9 @@ class GuestInfo extends RefCounted:
 	var tokens := 60.0
 	var token_t := 0
 	var known := {}       # net_id -> 0 unidad, 1 edificio, 2 recurso
+	var kpos := {}        # net_id -> posición del edificio/recurso recordado
+	var kown := {}        # net_id -> true si es del propio equipo (se despawnea siempre)
+	var pend := {}        # net_id -> true: destruido sin que el invitado lo viera (desaparece en silencio al volver a verlo)
 	var hidden := {}      # net_id -> ticks sin verse (unidades)
 	var last_u := {}
 	var rep_u := {}
@@ -136,7 +148,11 @@ var auth_failures := 0
 var refused_full := 0
 var dropped_cmds := 0
 var _ip_fails := {}
+var _room_fails := 0
 var _rejected := {}
+var _challenges := {}   # peer id -> nonce enviado
+## Solo pruebas: se llama con cada GuestInfo al empezar su tick (recuento independiente de lo que cada invitado ha visto).
+var test_probe := Callable()
 
 var rtt_ms := 0.0
 var rtt_n := 0
@@ -209,6 +225,7 @@ func _ready() -> void:
 	building_kinds()
 	var smp := multiplayer as SceneMultiplayer
 	smp.allow_object_decoding = false
+	smp.server_relay = false   # los invitados no pueden hablar entre sí a través del anfitrión
 	smp.auth_timeout = AUTH_TIMEOUT
 	smp.auth_callback = _auth_cb
 	smp.peer_authenticating.connect(_on_authenticating)
@@ -253,6 +270,7 @@ func host(port: int = DEFAULT_PORT, players: int = 2) -> int:
 	peer = p
 	pin = make_pin()
 	_ip_fails.clear()
+	_room_fails = 0
 	multiplayer.multiplayer_peer = peer
 	is_host = true
 	active = true
@@ -288,6 +306,7 @@ func close() -> void:
 	is_guest = false
 	guests.clear()
 	_auth_names.clear()
+	_challenges.clear()
 	roster = []
 	link_up = false
 	world = null
@@ -355,17 +374,62 @@ func _ip_of(id: int) -> String:
 	return String(pp.get_remote_address()) if pp != null else ""
 
 
-## Autenticación (SceneMultiplayer): el invitado manda "MDI1|versión|pin"; el anfitrión valida y completa o rechaza.
+## ¿IP de una red privada (LAN o VPN)? Loopback, 10/8, 172.16/12, 192.168/16, CGNAT 100.64/10 (algunas VPN), enlace
+## local (169.254/16, fe80::/10) y ULA IPv6 (fc00::/7). Cualquier otra (IP pública o IPv6 global) se rechaza.
+static func ip_allowed(ip: String) -> bool:
+	var s := ip.strip_edges().to_lower()
+	if s.begins_with("::ffff:") and s.count(".") == 3:
+		s = s.substr(7)   # IPv4 mapeada en IPv6
+	if s.count(".") == 3:
+		var o := s.split(".")
+		var n: Array = []
+		for x in o:
+			if not x.is_valid_int():
+				return false
+			n.append(int(x))
+		for v in n:
+			if v < 0 or v > 255:
+				return false
+		return n[0] == 127 or n[0] == 10 or (n[0] == 172 and n[1] >= 16 and n[1] <= 31) \
+			or (n[0] == 192 and n[1] == 168) or (n[0] == 100 and n[1] >= 64 and n[1] <= 127) \
+			or (n[0] == 169 and n[1] == 254)
+	if s.contains(":"):
+		if s == "::1":
+			return true
+		var first := s.split(":")[0]
+		if first == "" or not first.is_valid_hex_number():
+			return false
+		var h := first.hex_to_int()
+		return (h >= 0xfc00 and h <= 0xfdff) or (h >= 0xfe80 and h <= 0xfebf)
+	return false
+
+
+static func auth_mac(key: String, nonce: String) -> String:
+	var h := HMACContext.new()
+	h.start(HashingContext.HASH_SHA256, (key if key != "" else "-").to_utf8_buffer())
+	h.update(nonce.to_utf8_buffer())
+	return h.finish().hex_encode()
+
+
+static func _same(a: String, b: String) -> bool:
+	if a.length() != b.length():
+		return false
+	var d := 0
+	for i in a.length():
+		d |= a.unicode_at(i) ^ b.unicode_at(i)
+	return d == 0
+
+
+## Autenticación (SceneMultiplayer, reto-respuesta): el anfitrión envía un nonce; el invitado responde
+## "MDI2|versión|nombre|HMAC-SHA256(PIN, nonce)"; el anfitrión valida y completa o rechaza. El PIN no viaja.
 func _on_authenticating(id: int) -> void:
 	var smp := multiplayer as SceneMultiplayer
-	if is_guest:
-		smp.send_auth(1, ("%s|%s|%s|%s" % [PROTO, _version(), pin, clean_name(player_name)]).to_utf8_buffer())
-		smp.complete_auth(1)
-		return
-	if not is_host:
-		return
+	if is_guest or not is_host:
+		return   # el invitado responde cuando llega el reto (`_auth_cb`)
 	var ip := _ip_of(id)
-	if int(_ip_fails.get(ip, 0)) >= MAX_IP_FAILS:
+	if not ip_allowed(ip):
+		_reject(id, "Red no permitida (solo LAN o VPN)", false)
+	elif int(_ip_fails.get(ip, 0)) >= MAX_IP_FAILS:
 		_reject(id, "IP bloqueada", false)
 	elif in_game:
 		_reject(id, "La partida ya ha empezado", false)
@@ -373,6 +437,10 @@ func _on_authenticating(id: int) -> void:
 	elif all_joined():
 		_reject(id, "La partida está llena", false)
 		refused_full += 1
+	else:
+		var nonce := Crypto.new().generate_random_bytes(16).hex_encode()
+		_challenges[id] = nonce
+		smp.send_auth(id, ("ch:" + nonce).to_utf8_buffer())
 
 
 func _auth_cb(id: int, data: PackedByteArray) -> void:
@@ -382,18 +450,24 @@ func _auth_cb(id: int, data: PackedByteArray) -> void:
 			var s := data.get_string_from_utf8()
 			if s.begins_with("no:"):
 				auth_reason = s.substr(3)
+			elif s.begins_with("ch:") and s.length() <= 64:
+				var mac := auth_mac(pin, s.substr(3))
+				smp.send_auth(1, ("%s|%s|%s|%s" % [PROTO, _version(), clean_name(player_name), mac]).to_utf8_buffer())
+				smp.complete_auth(1)
 		return
 	if not is_host or _rejected.has(id):
 		return
-	if data.size() > 160:
+	var nonce := String(_challenges.get(id, ""))
+	_challenges.erase(id)   # el reto vale una sola vez
+	if data.size() > 200 or nonce == "":
 		_reject(id, "Saludo no válido", true)
 		return
 	var parts := data.get_string_from_utf8().split("|")
-	if parts.size() < 3 or parts.size() > 4 or parts[0] != PROTO:
+	if parts.size() != 4 or parts[0] != PROTO:
 		_reject(id, "Saludo no válido", true)
 	elif parts[1] != _version():
 		_reject(id, "Versiones distintas del juego (anfitrión %s, invitado %s)" % [_version(), parts[1].substr(0, 16)], true)
-	elif parts[2] != pin:
+	elif not _same(parts[3], auth_mac(pin, nonce)):
 		_reject(id, "PIN incorrecto", true)
 	elif in_game:
 		_reject(id, "La partida ya ha empezado", false)
@@ -402,7 +476,7 @@ func _auth_cb(id: int, data: PackedByteArray) -> void:
 		_reject(id, "La partida está llena", false)
 		refused_full += 1
 	else:
-		_auth_names[id] = clean_name(parts[3]) if parts.size() == 4 else ""
+		_auth_names[id] = clean_name(parts[2])
 		smp.send_auth(id, "ok".to_utf8_buffer())
 		smp.complete_auth(id)
 
@@ -411,6 +485,7 @@ func _reject(id: int, reason: String, is_failure: bool) -> void:
 	if _rejected.has(id):
 		return
 	_rejected[id] = true
+	_challenges.erase(id)
 	if is_failure:
 		_note_failure(id)
 	print("MP: conexión rechazada (%s)" % reason)
@@ -421,12 +496,23 @@ func _reject(id: int, reason: String, is_failure: bool) -> void:
 
 
 func _note_failure(id: int) -> void:
+	_register_failure(_ip_of(id))
+
+
+func _register_failure(ip: String) -> void:
 	auth_failures += 1
-	var ip := _ip_of(id)
 	_ip_fails[ip] = int(_ip_fails.get(ip, 0)) + 1
+	_room_fails += 1
+	if _room_fails >= MAX_ROOM_FAILS:
+		# Fuerza bruta repartida entre IPs: el PIN cambia (los ya conectados no se ven afectados).
+		_room_fails = 0
+		pin = make_pin()
+		print("MP: demasiados intentos fallidos; PIN nuevo")
+		pin_changed.emit(pin)
 
 
 func _on_auth_failed(id: int) -> void:
+	_challenges.erase(id)
 	if is_host:
 		if not _rejected.has(id):
 			_rejected[id] = true
@@ -459,14 +545,33 @@ func _on_peer_connected(id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	if not is_host or not guests.has(id):
 		return
-	var t: int = guests[id].team
+	var g: GuestInfo = guests[id]
+	var t: int = g.team
 	guests.erase(id)
 	peer_left.emit(t)
 	if in_game:
+		# La partida sigue para los demás: su equipo lo toma la IA (main.gd) y se retira su niebla remota.
+		if world != null and is_instance_valid(world):
+			world.remote_teams.erase(t)
+			world.fogs.erase(t)
+		if g.fog != null and is_instance_valid(g.fog):
+			g.fog.queue_free()
+		guest_dropped.emit(t, g.pname)
 		if guests.is_empty():
-			_lost("Los invitados se han desconectado")
+			_alone.call_deferred()
 	elif peer != null:
 		peer.refuse_new_connections = false
+
+
+## Ya no queda ningún invitado con la partida en marcha. Si el anfitrión sigue jugando, continúa en local (contra la IA) y
+## se cierra el puerto; si también estaba eliminado, no queda nadie con quien jugar y la partida termina.
+func _alone() -> void:
+	if not is_host or not in_game or not guests.is_empty() or world == null or not is_instance_valid(world):
+		return
+	if world.is_eliminated(world.local_team) and not world.game_over:
+		_lost("Ya no queda nadie con quien jugar")
+	else:
+		close()
 
 
 func _on_connected_to_server() -> void:
@@ -497,6 +602,8 @@ func begin_game(params: Dictionary) -> void:
 	if not is_host or guests.is_empty():
 		return
 	peer.refuse_new_connections = true
+	compact_teams()
+	send_roster()
 	var full := normalize_params(params, guest_teams())
 	for id in guests:
 		var pg := full.duplicate()
@@ -505,6 +612,19 @@ func begin_game(params: Dictionary) -> void:
 	var ph := full.duplicate()
 	ph["team"] = 0
 	start_game.emit(ph)
+
+
+## Anfitrión (sala de espera): los equipos humanos pasan a ser consecutivos (anfitrión 0, invitados 1..n-1 por orden de
+## equipo), de modo que los huecos vacíos de la sala no dejan equipos sueltos entre los humanos.
+func compact_teams() -> void:
+	if not is_host or in_game:
+		return
+	var list: Array = guests.values()
+	list.sort_custom(func(a, b): return a.team < b.team)
+	var t := 1
+	for g in list:
+		g.team = t
+		t += 1
 
 
 ## Parámetros de partida completos y coherentes: team_count (2 a 4, al menos los equipos con humanos), ai_teams (todos los
@@ -534,12 +654,13 @@ func rpc_start(params: Dictionary) -> void:
 	if not is_guest or multiplayer.get_remote_sender_id() != 1:
 		return
 	# Solo claves conocidas y con rangos válidos
+	var tc: int = clampi(int(params["team_count"]) if params.get("team_count") is int else 2, 2, GameData.MAX_TEAMS)
 	var p := {
 		"era": clampi(int(params.get("era", 0)) if params.get("era") is int else 0, 0, GameData.EPOCHS.size() - 1),
 		"lock_era": params.get("lock_era", false) is bool and params["lock_era"],
 		"seed": int(params["seed"]) if params.get("seed") is int else 0,
-		"team": clampi(int(params["team"]) if params.get("team") is int else 1, 0, 3),
-		"team_count": clampi(int(params["team_count"]) if params.get("team_count") is int else 2, 2, GameData.MAX_TEAMS),
+		"team": clampi(int(params["team"]) if params.get("team") is int else 1, 0, tc - 1),
+		"team_count": tc,
 		"difficulty": clampi(int(params["difficulty"]) if params.get("difficulty") is int else 1, 0, 2),
 	}
 	var ai: Array = []
@@ -697,11 +818,14 @@ func send_command(cmd: Dictionary) -> void:
 	_outbox.append(cmd)
 
 
-func _strike(g: GuestInfo, why: String) -> void:
+## Anota una falta del invitado; a las MAX_STRIKES lo desconecta. Devuelve true si lo ha desconectado.
+func _strike(g: GuestInfo, why: String) -> bool:
 	g.strikes += 1
 	print("MP: paquete inválido de %s (%s) %d/%d" % [g.ip, why, g.strikes, MAX_STRIKES])
 	if g.strikes >= MAX_STRIKES and peer != null:
 		peer.disconnect_peer(g.id)
+		return true
+	return false
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -710,7 +834,8 @@ func rpc_commands(cmds: Array) -> void:
 		return
 	var g: GuestInfo = guests[multiplayer.get_remote_sender_id()]
 	if cmds.size() > MAX_CMDS_PER_PACKET:
-		_strike(g, "demasiadas órdenes")
+		if _strike(g, "demasiadas órdenes"):
+			return
 		return
 	_count_in(64 * cmds.size())
 	var now := Time.get_ticks_msec()
@@ -719,7 +844,8 @@ func rpc_commands(cmds: Array) -> void:
 	for c in cmds:
 		var cc := Commands.clean(c)
 		if cc.is_empty():
-			_strike(g, "orden mal formada")
+			if _strike(g, "orden mal formada"):
+				return
 			continue
 		if g.tokens < 1.0:
 			dropped_cmds += 1
@@ -745,7 +871,9 @@ func _on_entity_spawned(e) -> void:
 	if not (Entity.alive(e.source) and Entity.alive(e.target)) or e.source.net_id == 0 or e.target.net_id == 0:
 		return
 	for g in guests.values():
-		if g.known.has(e.source.net_id) and g.known.has(e.target.net_id):
+		# Solo si el invitado conoce a los dos y ve ahora el origen o el destino (sin ver combates «recordados»)
+		if g.known.has(e.source.net_id) and g.known.has(e.target.net_id) and g.fog != null \
+				and (g.fog.is_visible_at(e.source.position) or g.fog.is_visible_at(e.target.position)):
 			g.ev.put_u8(EV_PROJ)
 			g.ev.put_u16(e.source.net_id)
 			g.ev.put_u16(e.target.net_id)
@@ -796,7 +924,7 @@ func on_convert(u) -> void:
 	if not in_game:
 		return
 	for g in guests.values():
-		if g.known.has(u.net_id):
+		if g.known.has(u.net_id) and g.fog != null and g.fog.is_visible_at(u.position):
 			g.ev.put_u8(EV_CONVERT)
 			g.ev.put_u16(u.net_id)
 			g.ev.put_u8(u.team)
@@ -879,19 +1007,42 @@ func _unit_wanted(team: int, fg, u) -> bool:
 	return u.team == team or (fg != null and fg.is_visible_at(u.position) and world.is_detected(u, team))
 
 
-func _bld_wanted(team: int, fg, b) -> bool:
-	return b.team == team or (fg != null and fg.is_explored_at(b.position))
+## Nacimiento de un edificio ajeno: solo cuando el equipo lo ve ahora (no basta con haber explorado la zona).
+func _bld_spawn_ok(team: int, fg, b) -> bool:
+	return b.team == team or fg == null or fg.is_visible_at(b.position)
 
 
-func _res_wanted(team: int, fg, r) -> bool:
-	return not r.is_farm or r.team == team or (fg != null and fg.is_explored_at(r.position))
+## Nacimiento de un recurso: los del mapa (árboles, minas, peces) los conoce todo el mundo; las granjas, el dueño o quien las ve.
+func _res_spawn_ok(team: int, fg, r) -> bool:
+	return not r.is_farm or r.team == team or fg == null or fg.is_visible_at(r.position)
+
+
+## ¿Se sincroniza ahora el estado del recurso? Solo si el equipo lo ve (o es su propia granja); si no, queda «congelado».
+func _res_sync(team: int, fg, r) -> bool:
+	return (r.is_farm and r.team == team) or fg == null or fg.is_visible_at(r.position)
+
+
+## ¿Conoce el invitado del equipo `team` esa entidad (la tiene en su réplica)? Lo usa `Commands` para validar objetivos.
+func guest_knows(team: int, id: int) -> bool:
+	var g := _guest_of_team(team)
+	return g != null and g.known.has(id)
+
+
+## ¿Algún invitado recuerda ese net_id? (el World no lo reutiliza mientras alguien lo recuerde)
+func is_remembered(id: int) -> bool:
+	for g in guests.values():
+		if g.known.has(id):
+			return true
+	return false
 
 
 func _host_tick() -> void:
 	tick += 1
 	_enc_cache.clear()
 	for g in guests.values():
-		_tick_guest(g)
+		# El eliminado solo mira: instantáneas a 2 Hz (los eventos se acumulan hasta el siguiente envío).
+		if tick % SPECTATOR_EVERY == 0 or not world.is_eliminated(g.team):
+			_tick_guest(g)
 		g.snd_keys.clear()
 		g.snd_n = 0
 	_silent_ids.clear()
@@ -901,22 +1052,33 @@ func _tick_guest(g: GuestInfo) -> void:
 	var out := StreamPeerBuffer.new()
 	var want := {}
 	var fg = g.fog
-	# Nacimientos: entidades que el invitado ve y aún no conoce
+	if test_probe.is_valid():
+		test_probe.call(g)
+	# Nacimientos: entidades que el invitado puede ver y aún no conoce. Un edificio o recurso conocido se «recuerda»
+	# (sigue en la réplica tal como se vio) aunque deje de verse.
 	for r in world.resources:
-		if r.dead or r.net_id == 0 or not _res_wanted(g.team, fg, r):
+		if r.dead or r.net_id == 0:
 			continue
-		want[r.net_id] = 2
-		if not g.known.has(r.net_id):
+		if g.known.has(r.net_id):
+			want[r.net_id] = 2
+		elif _res_spawn_ok(g.team, fg, r):
+			want[r.net_id] = 2
 			g.known[r.net_id] = 2
 			g.forget(r.net_id)
+			g.kpos[r.net_id] = r.position
+			g.kown[r.net_id] = r.is_farm and r.team == g.team
 			_write_spawn_res(out, r)
 	for b in world.buildings:
-		if b.dead or b.net_id == 0 or not _bld_wanted(g.team, fg, b):
+		if b.dead or b.net_id == 0:
 			continue
-		want[b.net_id] = 1
-		if not g.known.has(b.net_id):
+		if g.known.has(b.net_id):
+			want[b.net_id] = 1
+		elif _bld_spawn_ok(g.team, fg, b):
+			want[b.net_id] = 1
 			g.known[b.net_id] = 1
 			g.forget(b.net_id)
+			g.kpos[b.net_id] = b.position
+			g.kown[b.net_id] = b.team == g.team
 			_write_spawn_building(out, b)
 	for u in world.units:
 		if u.dead or u.net_id == 0 or not _unit_wanted(g.team, fg, u):
@@ -931,16 +1093,29 @@ func _tick_guest(g: GuestInfo) -> void:
 	for id in g.known.keys():
 		if want.has(id):
 			continue
+		var kd: int = g.known[id]
 		var e = world.by_net_id.get(id)
 		var alive: bool = e != null and is_instance_valid(e) and not e.dead
-		if alive and g.known[id] == 0:
-			g.hidden[id] = int(g.hidden.get(id, 0)) + 1
-			if int(g.hidden[id]) < HIDE_TICKS:
+		var silent: bool = alive or _silent_ids.has(id)
+		if kd == 0:
+			if alive:
+				g.hidden[id] = int(g.hidden.get(id, 0)) + 1
+				if int(g.hidden[id]) < HIDE_TICKS:
+					continue
+		else:
+			# Edificio o recurso ajeno que ya no existe: solo se comunica cuando el invitado vuelve a ver ese sitio.
+			if not bool(g.kown.get(id, false)) and fg != null and not fg.is_visible_at(g.kpos.get(id, Vector2.ZERO)):
+				g.pend[id] = true
 				continue
+			if g.pend.has(id):
+				silent = true
 		out.put_u8(EV_DESPAWN)
 		out.put_u16(id)
-		out.put_u8(1 if (alive or _silent_ids.has(id)) else 0)
+		out.put_u8(1 if silent else 0)
 		g.known.erase(id)
+		g.kpos.erase(id)
+		g.kown.erase(id)
+		g.pend.erase(id)
 		g.hidden.erase(id)
 		g.forget(id)
 	out.put_data(g.ev.data_array)
@@ -963,7 +1138,10 @@ func _send_snapshots(g: GuestInfo, want: Dictionary) -> void:
 	for b in world.buildings:
 		if want.get(b.net_id, -1) != 1:
 			continue
-		var rb := _enc_building(b)
+		var own: bool = b.team == g.team
+		if not own and g.fog != null and not g.fog.is_visible_at(b.position):
+			continue   # edificio ajeno recordado: se queda como se vio
+		var rb := _enc_building(b, own)
 		if _changed(g.last_b, g.rep_b, b.net_id, rb, 20):
 			recs.append(rb)
 	var sb := StreamPeerBuffer.new()
@@ -1002,7 +1180,7 @@ func _send_snapshots(g: GuestInfo, want: Dictionary) -> void:
 		_send_snap(g, sb.data_array)
 	var rids: Array = []
 	for r in world.resources:
-		if want.get(r.net_id, -1) != 2:
+		if want.get(r.net_id, -1) != 2 or not _res_sync(g.team, g.fog, r):
 			continue
 		var amt := clampi(int(r.amount), 0, 65535)
 		if int(g.last_r.get(r.net_id, -1)) != amt or (tick + r.net_id) % 50 == 0:
@@ -1082,8 +1260,10 @@ func _enc_unit(u) -> PackedByteArray:
 	return out
 
 
-func _enc_building(b) -> PackedByteArray:
-	var cached = _enc_cache.get(b.net_id)
+## Registro de un edificio. De los ajenos nunca se envía la cola, el entrenamiento ni el punto de reunión.
+func _enc_building(b, own: bool) -> PackedByteArray:
+	var key: int = b.net_id if own else b.net_id + 65536
+	var cached = _enc_cache.get(key)
 	if cached != null:
 		return cached
 	var sb := _tmp
@@ -1091,18 +1271,22 @@ func _enc_building(b) -> PackedByteArray:
 	sb.put_u16(b.net_id)
 	sb.put_float(b.hp)
 	sb.put_float(b.progress)
-	sb.put_u8((1 if b.complete else 0) | (2 if b.has_rally else 0) | (4 if b.hit_flash > 0.0 else 0))
+	var rally: bool = own and b.has_rally
+	sb.put_u8((1 if b.complete else 0) | (2 if rally else 0) | (4 if b.hit_flash > 0.0 else 0))
 	var tp := 0
-	if not b.queue.is_empty():
+	if own and not b.queue.is_empty():
 		tp = clampi(roundi(b.train_timer / float(GameData.UNITS[b.queue[0]]["time"]) * 255.0), 0, 255)
 	sb.put_u8(tp)
-	sb.put_u8(mini(b.queue.size(), 255))
-	for k in b.queue:
-		sb.put_u8(int(_unit_index[k]))
-	if b.has_rally:
+	if own:
+		sb.put_u8(mini(b.queue.size(), 255))
+		for k in b.queue:
+			sb.put_u8(int(_unit_index[k]))
+	else:
+		sb.put_u8(0)
+	if rally:
 		_put_pos(sb, b.rally)
 	var out := sb.data_array
-	_enc_cache[b.net_id] = out
+	_enc_cache[key] = out
 	return out
 
 
@@ -1116,26 +1300,32 @@ func rpc_snapshot(data: PackedByteArray) -> void:
 
 # ---------------------------------------------------------------- Utilidades de prueba
 
-## Recuento de entidades vivas por equipo. Con for_team >= 0, solo lo que ese invitado debe conocer.
+## Recuento de entidades vivas por equipo. Con for_team >= 0, solo lo que ese invitado debe conocer con certeza: unidades
+## que ve (o propias), edificios propios, época y población. (Los edificios y recursos ajenos «recordados» se comprueban
+## por identificador en la prueba: ver `scripts/net/mp_test.gd`.)
 func world_counts(for_team: int = -1) -> Dictionary:
-	var c := {"res": 0}
+	var c := {}
+	if for_team < 0:
+		c["res"] = 0
 	if world == null:
 		return c
 	var n: int = world.teams.size()
 	for t in n:
 		c["u%d" % t] = 0
-		c["b%d" % t] = 0
+		if for_team < 0 or t == for_team:
+			c["b%d" % t] = 0
 		c["epoch%d" % t] = world.epoch(t)
 	var fg = world.fogs.get(for_team) if for_team >= 0 else null
 	for u in world.units:
 		if not u.dead and u.team < n and (for_team < 0 or _unit_wanted(for_team, fg, u)):
 			c["u%d" % u.team] += 1
 	for b in world.buildings:
-		if not b.dead and b.team < n and (for_team < 0 or _bld_wanted(for_team, fg, b)):
+		if not b.dead and b.team < n and (for_team < 0 or b.team == for_team):
 			c["b%d" % b.team] += 1
-	for r in world.resources:
-		if not r.dead and (for_team < 0 or _res_wanted(for_team, fg, r)):
-			c["res"] += 1
+	if for_team < 0:
+		for r in world.resources:
+			if not r.dead:
+				c["res"] += 1
 	if for_team >= 0:
 		c["pop"] = int(world.pop_count[for_team])
 	elif world.local_team >= 0:

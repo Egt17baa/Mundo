@@ -22,8 +22,11 @@ var tex: ImageTexture
 var timer := 0.0
 ## Solo cálculo (niebla de un equipo remoto en el anfitrión): sin textura ni cambios de visibilidad.
 var compute_only := false
-## Equipo eliminado que sigue mirando la partida: ve todo el mapa.
+## Equipo eliminado que sigue mirando la partida: la niebla queda congelada (lo explorado se ve en directo, lo no
+## explorado sigue oculto).
 var spectator := false
+## Solo capturas de prueba: con `spectator`, abre todo el mapa.
+var reveal_all := false
 
 
 func setup(wd, t: int) -> void:
@@ -52,8 +55,9 @@ func _process(delta: float) -> void:
 func update_now() -> void:
 	seen.fill(0)
 	if spectator:
-		seen.fill(1)
-		explored.fill(1)
+		if reveal_all:
+			explored.fill(1)
+		seen = explored.duplicate()
 	else:
 		for u in world.units:
 			if u.team == team:

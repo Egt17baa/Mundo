@@ -47,6 +47,7 @@ var autotest_ffa := 0
 var shot_teams := 2
 var mp_players := 2
 var net_port := NetSession.DEFAULT_PORT
+var net_difficulty := 1   ## dificultad de las IA de la partida en red (la usa la IA que releva a un invitado)
 var campaign_shot := ""
 var ac_start_ms := 0
 var ac_stage := "chapters"
@@ -130,6 +131,7 @@ func _ready() -> void:
 	add_child(net)
 	net.start_game.connect(_on_net_start_game)
 	net.disconnected.connect(_on_net_disconnected)
+	net.guest_dropped.connect(_on_guest_dropped)
 	net.initial_state_applied.connect(_on_net_initial)
 	lobby_ui = LobbyUi.new()
 	lobby_ui.name = "LobbyUI"
@@ -240,8 +242,8 @@ func _on_epoch_changed(t: int, e: int) -> void:
 		sfx.set_music_era(e)
 
 
-## Un equipo ha sido eliminado y la partida sigue: el jugador eliminado puede seguir mirando (con todo el mapa a la
-## vista) o salir.
+## Un equipo ha sido eliminado y la partida sigue: el jugador eliminado puede seguir mirando (solo lo que ya había
+## explorado) o salir.
 func _on_team_eliminated(t: int) -> void:
 	if autotest:
 		print("AUTOTEST t=%ds: equipo %d eliminado" % [int(test_time), t])
@@ -377,7 +379,7 @@ func _take_ffa_shots() -> void:
 	for a in ais:
 		if is_instance_valid(a):
 			a.set_process(false)
-	world.set_spectator(world.local_team)   # sin niebla, para ver todo el mapa
+	world.set_spectator(world.local_team, true)   # sin niebla, para ver todo el mapa
 	for t in world.teams.size():
 		var tc = world.get_tc(t)
 		if tc == null:
@@ -1122,7 +1124,13 @@ func _start_net_cli(join_ip: String) -> void:
 		# Intruso con PIN incorrecto (antes de que entre el invitado) e invitado legítimo
 		var bad := "%04d" % ((int(net.pin) + 1) % 10000)
 		MpTest.spawn_process(net_port, bad, "--autotest-mp-intruder")
-		await get_tree().create_timer(1.5, true, false, true).timeout
+		# Los invitados legítimos esperan a que el intruso haya sido rechazado (con una sola plaza libre, si el intruso
+		# llegara tarde, ENet lo descartaría en silencio); máximo 10 s.
+		var waited := 0.0
+		while net.auth_failures < 1 and waited < 10.0:
+			await get_tree().create_timer(0.25, true, false, true).timeout
+			waited += 0.25
+		await get_tree().create_timer(0.5, true, false, true).timeout
 		for k in mp_players - 1:
 			var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
 			print("AUTOTEST MP: invitado %d lanzado (pid %d)" % [k + 1, pid])
@@ -1142,6 +1150,7 @@ func _on_net_start_game(params: Dictionary) -> void:
 	var lock := bool(params.get("lock_era", false))
 	var n: int = clampi(int(params.get("team_count", 2)), 2, GameData.MAX_TEAMS)
 	var diff: int = clampi(int(params.get("difficulty", 1)), 0, 2)
+	net_difficulty = diff
 	var ai_list: Array = params.get("ai_teams", []) if params.get("ai_teams") is Array else []
 	world.local_team = team
 	if net.is_host:
@@ -1178,6 +1187,23 @@ func _focus_own_base() -> void:
 
 func _on_net_initial() -> void:
 	_focus_own_base()
+
+
+## Un invitado se ha ido con la partida en marcha: la IA toma su pueblo (si no estaba ya eliminado) y se avisa a todos.
+func _on_guest_dropped(team: int, pname: String) -> void:
+	if world == null or not net.is_host:
+		return
+	var nm := pname if pname != "" else "Un jugador"
+	var msg := "%s se ha desconectado" % nm
+	if not world.is_eliminated(team) and not world.game_over:
+		_add_ai(team, net_difficulty, "EnemyAI%d" % team)
+		msg += "; la IA toma su pueblo"
+	print("MP: ", msg)
+	hud.show_message(msg)
+	if sfx != null:
+		sfx.play("error")
+	for g in net.guests.values():
+		net.send_message(g.team, msg, Vector2.INF, false)
 
 
 ## Conexión perdida: aviso y vuelta al menú (o fin del proceso en las pruebas).

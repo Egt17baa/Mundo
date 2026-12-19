@@ -76,6 +76,9 @@ var ind_box: VBoxContainer
 var _ind_t := 0.0
 var _last_roster: Array = []
 var _seen_human := {}
+var _ind_rows: Array = []
+var _ind_dot: Label
+var _ind_conn: Label
 var test_mode := false
 var test_params := {}
 
@@ -112,6 +115,7 @@ func setup(n: NetSession, h, s) -> void:
 	net.connected.connect(_on_connected)
 	net.disconnected.connect(_on_disconnected)
 	net.roster_changed.connect(_on_roster_changed)
+	net.pin_changed.connect(_on_pin_changed)
 	net.start_game.connect(_on_start_game)
 
 
@@ -560,16 +564,26 @@ func _on_peer_joined(_id: int, _team: int) -> void:
 			sfx.play("click")
 
 
+## Demasiados intentos con códigos erróneos: el anfitrión recibe un PIN nuevo y se le avisa.
+func _on_pin_changed(new_pin: String) -> void:
+	var msg := "Alguien ha intentado entrar con códigos erróneos; código nuevo: %s" % new_pin
+	if screen == "host":
+		h_error.text = msg
+		_refresh_host_settings()
+	elif hud != null:
+		hud.show_message(msg)
+	if sfx != null:
+		sfx.play("error")
+
+
 func _on_peer_left(team: int) -> void:
 	if not net.is_host:
 		return
 	net.send_roster()
 	if net.in_game:
-		var nm := String(_last_roster[team]) if team < _last_roster.size() else ""
-		if hud != null:
-			hud.show_message("%s se ha desconectado" % (nm if nm != "" else "Un jugador"))
-		if sfx != null:
-			sfx.play("error")
+		# El aviso («X se ha desconectado; la IA toma su pueblo») lo da main.gd; aquí solo se actualiza el indicador.
+		if not (net.world != null and is_instance_valid(net.world) and net.world.is_eliminated(team)):
+			_seen_human.erase(team)   # ahora lo lleva la IA
 		_last_roster = net.get_roster()
 	elif screen == "host":
 		_refresh_host_settings()
@@ -578,6 +592,7 @@ func _on_peer_left(team: int) -> void:
 func _on_start() -> void:
 	if net == null or not net.is_host or net.guests.is_empty():
 		return
+	net.compact_teams()   # equipos humanos consecutivos: los huecos vacíos se quedan al final
 	var occupied: Array = [0]
 	occupied.append_array(net.guest_teams())
 	var top := 1
@@ -669,7 +684,7 @@ func _rebuild_games() -> void:
 		var gg: Dictionary = g
 		var ok_ver: bool = gg["version"] == ver
 		var full: bool = gg["count"] >= gg["max"]
-		var t := "%s  ·  %d/%d jugadores" % [gg["name"], gg["count"], gg["max"]]
+		var t := "%s  ·  %s  ·  %d/%d jugadores" % [gg["name"], gg["ip"], gg["count"], gg["max"]]
 		if not ok_ver:
 			t += "  (versión distinta)"
 		elif full:
@@ -742,6 +757,8 @@ static func friendly_reason(reason: String) -> String:
 		return "La partida ya ha empezado."
 	if reason.contains("Versiones"):
 		return "Tu juego y el del anfitrión son de versiones distintas. Los dos debéis tener la misma versión."
+	if reason.contains("Red no permitida"):
+		return "El anfitrión solo acepta jugadores de su WiFi o su VPN."
 	if reason.contains("bloqueada"):
 		return "Demasiados intentos fallidos. Espera a que el anfitrión cree otra sala."
 	if reason.contains("No se ha podido conectar"):
@@ -805,12 +822,11 @@ func _on_roster_changed() -> void:
 		if r.size() > 0 and String(r[0]) != "":
 			w_title.text = "Sala de %s" % String(r[0])
 	elif net.in_game and net.is_guest:
-		# Aviso si alguien se ha ido durante la partida
+		# Alguien se ha ido durante la partida (el aviso llega del anfitrión): su pueblo pasa a la IA
 		for i in r.size():
-			if String(r[i]) == "" and i < _last_roster.size() and String(_last_roster[i]) != "" and hud != null:
-				hud.show_message("%s se ha desconectado" % String(_last_roster[i]))
-				if sfx != null:
-					sfx.play("error")
+			if String(r[i]) == "" and i < _last_roster.size() and String(_last_roster[i]) != "" \
+					and not (net.world != null and is_instance_valid(net.world) and net.world.is_eliminated(i)):
+				_seen_human.erase(i)
 	_last_roster = r.duplicate()
 
 
@@ -832,6 +848,7 @@ func _build_indicator() -> void:
 	ind_panel.offset_left = 8
 	ind_panel.offset_top = 60
 	ind_box = VBoxContainer.new()
+	ind_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ind_box.add_theme_constant_override("separation", 2)
 	ind_panel.add_child(ind_box)
 	ind_panel.visible = false
@@ -847,6 +864,43 @@ static func rtt_color(ms: float, known: bool) -> Color:
 	return Color(0.95, 0.3, 0.25)
 
 
+func _ind_label(text: String, fs: int, col: Color) -> Label:
+	var l := _lbl(text, fs, col, HORIZONTAL_ALIGNMENT_LEFT)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+
+
+## Crea una sola vez las filas del indicador (conexión + un renglón por equipo); después solo se cambia texto y color.
+func _build_ind_rows(teams: int) -> void:
+	for c in ind_box.get_children():
+		ind_box.remove_child(c)
+		c.queue_free()
+	_ind_rows.clear()
+	var conn := HBoxContainer.new()
+	conn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	conn.add_theme_constant_override("separation", 6)
+	_ind_dot = _ind_label("●", 18, Color(0.6, 0.6, 0.6))
+	_ind_conn = _ind_label("Conectando…", 15, Color(0.9, 0.9, 0.85))
+	conn.add_child(_ind_dot)
+	conn.add_child(_ind_conn)
+	ind_box.add_child(conn)
+	for t in teams:
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_theme_constant_override("separation", 8)
+		var sw := ColorRect.new()
+		sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sw.custom_minimum_size = Vector2(14, 14)
+		var sc := CenterContainer.new()
+		sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sc.add_child(sw)
+		hb.add_child(sc)
+		var lb := _ind_label("", 15, Color(1, 0.96, 0.88))
+		hb.add_child(lb)
+		ind_box.add_child(hb)
+		_ind_rows.append({"sw": sw, "lbl": lb})
+
+
 func _update_indicator() -> void:
 	var show := net != null and net.in_game and net.active and net.world != null and is_instance_valid(net.world)
 	ind_panel.visible = show and not (hud != null and hud.menu_panel.visible)
@@ -855,15 +909,11 @@ func _update_indicator() -> void:
 	root.visible = true
 	var roster: Array = net.get_roster()
 	var teams: int = net.world.teams.size()
-	for c in ind_box.get_children():
-		ind_box.remove_child(c)
-		c.queue_free()
+	if _ind_rows.size() != teams:
+		_build_ind_rows(teams)
 	var me: int = net.world.local_team
-	var conn := HBoxContainer.new()
-	conn.add_theme_constant_override("separation", 6)
-	conn.add_child(_lbl("●", 18, rtt_color(net.rtt_ms, net.rtt_n > 0)))
-	conn.add_child(_lbl(("Conexión %d ms" % int(net.rtt_ms)) if net.rtt_n > 0 else "Conectando…", 15, Color(0.9, 0.9, 0.85), HORIZONTAL_ALIGNMENT_LEFT))
-	ind_box.add_child(conn)
+	_ind_dot.add_theme_color_override("font_color", rtt_color(net.rtt_ms, net.rtt_n > 0))
+	_ind_conn.text = ("Conexión %d ms" % int(net.rtt_ms)) if net.rtt_n > 0 else "Conectando…"
 	for t in teams:
 		var nm := String(roster[t]) if t < roster.size() else ""
 		var col: Color = TEAM_COLORS[mini(t, 3)]
@@ -875,16 +925,11 @@ func _update_indicator() -> void:
 			_seen_human[t] = true
 		if t == me:
 			txt += " (tú)"
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 8)
-		var sw := ColorRect.new()
-		sw.custom_minimum_size = Vector2(14, 14)
-		sw.color = col
-		var sc := CenterContainer.new()
-		sc.add_child(sw)
-		hb.add_child(sc)
-		hb.add_child(_lbl(txt, 15, Color(1, 0.96, 0.88) if nm != "" else Color(0.7, 0.68, 0.62), HORIZONTAL_ALIGNMENT_LEFT))
-		ind_box.add_child(hb)
+		var row: Dictionary = _ind_rows[t]
+		(row["sw"] as ColorRect).color = col
+		var lb: Label = row["lbl"]
+		lb.text = txt
+		lb.add_theme_color_override("font_color", Color(1, 0.96, 0.88) if nm != "" else Color(0.7, 0.68, 0.62))
 
 
 func _process(delta: float) -> void:

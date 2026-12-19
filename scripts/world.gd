@@ -937,7 +937,7 @@ func _register(e) -> void:
 		return
 	for i in 65535:
 		next_net_id = next_net_id % 65535 + 1
-		if not by_net_id.has(next_net_id):
+		if not by_net_id.has(next_net_id) and not (net != null and net.is_remembered(next_net_id)):
 			break
 	e.net_id = next_net_id
 	by_net_id[next_net_id] = e
@@ -1046,6 +1046,8 @@ func _eliminate(t: int) -> void:
 	if t < 0 or t >= teams.size() or bool(eliminated[t]) or game_over or replica:
 		return
 	eliminated[t] = true
+	for r in GameData.RES_TYPES:
+		teams[t][r] = 0.0   # un equipo eliminado ya no tiene recursos con los que actuar
 	var alive := alive_teams()
 	var finish := alive.size() <= 1
 	var winner: int = alive[0] if alive.size() == 1 else -1
@@ -1102,11 +1104,13 @@ func mark_eliminated(t: int) -> void:
 	team_eliminated.emit(t)
 
 
-## El equipo eliminado ve todo el mapa (la niebla de su equipo se abre).
-func set_spectator(t: int) -> void:
+## El equipo eliminado ve solo lo que ya tenía explorado (niebla congelada: no se abre el mapa; lo explorado se ve en
+## directo). reveal_all (solo capturas de prueba) abre todo el mapa.
+func set_spectator(t: int, reveal_all: bool = false) -> void:
 	var f = fog if t == local_team else fogs.get(t)
 	if f != null:
 		f.spectator = true
+		f.reveal_all = reveal_all
 		f.update_now()
 
 

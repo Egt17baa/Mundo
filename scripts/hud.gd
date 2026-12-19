@@ -536,7 +536,7 @@ func show_eliminated() -> void:
 		t.add_theme_color_override("font_color", Color(1, 0.4, 0.35))
 		vb.add_child(t)
 		var sub := Label.new()
-		sub.text = "Puedes seguir mirando la partida con todo el mapa a la vista."
+		sub.text = "Puedes seguir mirando la partida (solo ves lo que ya habías explorado)."
 		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		vb.add_child(sub)
 		var hb := HBoxContainer.new()
@@ -544,7 +544,16 @@ func show_eliminated() -> void:
 		hb.add_theme_constant_override("separation", 14)
 		vb.add_child(hb)
 		hb.add_child(_button("Seguir mirando", func(): elim_panel.visible = false, Vector2(240, 64), 22))
-		hb.add_child(_button("Salir", func(): _restart(), Vector2(200, 64), 22))
+		# El anfitrión lleva la simulación: si se va con otros jugadores en la sala, la partida termina para todos.
+		var ends_all: bool = world != null and world.net != null and world.net.is_host and not world.remote_teams.is_empty()
+		var exit_btn: Button = _button("Salir (la partida terminará para todos)" if ends_all else "Salir", func(): pass, Vector2(200, 64), 22)
+		exit_btn.pressed.connect(func():
+			if ends_all and not exit_btn.has_meta("confirm"):
+				exit_btn.set_meta("confirm", true)
+				exit_btn.text = "¿Seguro? Pulsa otra vez para salir"
+			else:
+				_restart())
+		hb.add_child(exit_btn)
 	elim_panel.visible = true
 	if pause_panel != null:
 		pause_panel.visible = false

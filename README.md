@@ -43,8 +43,8 @@ desbloqueado aparecen con candado). **Partida libre** es el modo de siempre, con
 **Partida libre y multijugador con 2 a 4 equipos** (todos contra todos; la campaña sigue siendo Aldaros contra Kharos).
 Colores: azul, rojo, verde y amarillo. Con 3 o 4 equipos las bases se reparten en círculo alrededor de la isla central,
 con un brazo del río Aldar entre cada par de bases vecinas (con vado), una bahía por base y los mismos recursos en cada una.
-Un equipo queda eliminado al perder su Centro Urbano: se avisa a todos, el eliminado puede seguir mirando (con todo el mapa a
-la vista) o salir, y gana el último en pie. La IA elige como rival al equipo más cercano o más débil y puede cambiar de objetivo.
+Un equipo queda eliminado al perder su Centro Urbano: se avisa a todos, el eliminado puede seguir mirando (solo lo que ya había
+explorado) o salir, y gana el último en pie. La IA elige como rival al equipo más cercano o más débil y puede cambiar de objetivo.
 
 La narra **Ilen, la Cronista**. Hace milenios una gran crecida arrasó el valle de Aldar y solo dos hermanos,
 Aren y Kael, se salvaron abrazados a las raíces de un árbol inmenso. Discutieron al bajar las aguas y se
@@ -72,10 +72,12 @@ Hasta 4 jugadores, en la misma WiFi o conectados por una VPN (por ejemplo OpenVP
   la dirección que te diga el anfitrión (se recuerda la última).
 - Tu nombre es opcional (se guarda). Cada jugador tiene un color: azul, rojo, verde o amarillo.
 - En la partida, arriba a la izquierda, ves los jugadores y un punto de conexión (verde bien, amarillo regular, rojo mal).
-  No hay pausa en red. Si alguien se desconecta, aparece un aviso.
+  No hay pausa en red. Si un invitado se desconecta, aparece un aviso y la IA toma su pueblo (la partida
+  sigue para los demás; si se va el anfitrión, termina para todos).
 - Si no entras: «código incorrecto» (pídelo otra vez), «partida llena», «versión distinta» (los dos con la misma versión) o
   «no se encuentra la partida» (comprueba que estáis en la misma WiFi o VPN y que la dirección es correcta).
-- Seguridad: sin el código nadie puede entrar; la partida solo abre el puerto mientras dura. «Opciones avanzadas» permite
+- Seguridad: sin el código nadie puede entrar (el código no viaja por la red) y solo se admiten jugadores de tu WiFi o VPN; tras
+  20 intentos fallidos el código cambia solo. La partida solo abre el puerto mientras dura. «Opciones avanzadas» permite
   cambiar el puerto (UDP 7777; el descubrimiento usa el 7778). El detalle técnico está en `docs/ARQUITECTURA.md` §8b.
 
 ## Contenido del prototipo (v0.1)

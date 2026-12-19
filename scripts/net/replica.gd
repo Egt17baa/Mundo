@@ -80,7 +80,7 @@ func apply_events(data: PackedByteArray) -> void:
 				var cid := sb.get_u16()
 				var nt := sb.get_u8()
 				var cu = world.by_net_id.get(cid)
-				if cu is Unit and is_instance_valid(cu):
+				if cu is Unit and is_instance_valid(cu) and nt < world.teams.size():
 					cu.team = nt
 					cu.set_selected(false)
 					world.spawn_marker(cu.position, Color(1, 0.95, 0.6), 26.0, 0.9)
@@ -88,7 +88,7 @@ func apply_events(data: PackedByteArray) -> void:
 				world.mark_eliminated(sb.get_u8())
 			NetSession.EV_END:
 				var winner := sb.get_u8()
-				if winner == 255:
+				if winner == 255 or winner >= world.teams.size():
 					winner = -1
 				world.elapsed = sb.get_float()
 				var nst := sb.get_u8()
@@ -116,7 +116,7 @@ func _pos(sb: StreamPeerBuffer) -> Vector2:
 
 
 func _spawn_unit(id: int, k: int, t: int, p: Vector2) -> void:
-	if world.by_net_id.has(id) or k >= NetSession.unit_kinds().size():
+	if world.by_net_id.has(id) or k >= NetSession.unit_kinds().size() or t >= world.teams.size():
 		return
 	var u := Unit.new()
 	u.setup(world, t, NetSession.unit_kinds()[k])
@@ -134,7 +134,7 @@ func _spawn_unit(id: int, k: int, t: int, p: Vector2) -> void:
 
 
 func _spawn_building(id: int, k: int, t: int, p: Vector2, built: bool) -> void:
-	if world.by_net_id.has(id) or k >= NetSession.building_kinds().size():
+	if world.by_net_id.has(id) or k >= NetSession.building_kinds().size() or t >= world.teams.size():
 		return
 	var b := Building.new()
 	b.setup(world, t, NetSession.building_kinds()[k], built)
@@ -149,7 +149,7 @@ func _spawn_building(id: int, k: int, t: int, p: Vector2, built: bool) -> void:
 
 
 func _spawn_resource(id: int, ty: int, fl: int, owner: int, variant: int, p: Vector2, amount: float, max_amount: float) -> void:
-	if world.by_net_id.has(id) or ty >= GameData.RES_TYPES.size():
+	if world.by_net_id.has(id) or ty >= GameData.RES_TYPES.size() or owner >= world.teams.size():
 		return
 	var r := ResourceNode.new()
 	r.setup(world, GameData.RES_TYPES[ty], amount, (fl & 1) != 0, owner)
@@ -217,7 +217,7 @@ func apply_snapshot(data: PackedByteArray) -> void:
 		NetSession.PK_UNITS:
 			var now := Time.get_ticks_msec()
 			if _last_units_ms > 0:
-				interval = clampf(lerpf(interval, float(now - _last_units_ms) / 1000.0, 0.2), 0.05, 0.3)
+				interval = clampf(lerpf(interval, float(now - _last_units_ms) / 1000.0, 0.2), 0.05, 0.6)
 			_last_units_ms = now
 			_apply_units(sb)
 		NetSession.PK_RES:
@@ -309,7 +309,7 @@ func _apply_units(sb: StreamPeerBuffer) -> void:
 		var p := Vector2(float(x), float(y)) / NetSession.POS_SCALE
 		u.hp = float(hp)
 		u.state = mini(b0 & 7, 5)
-		if team != u.team:
+		if team != u.team and team < world.teams.size():
 			u.team = team
 		u.is_walking = (b0 & 8) != 0
 		if b0 & 16:

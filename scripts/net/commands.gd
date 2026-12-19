@@ -78,6 +78,8 @@ static func execute(w, t: int, raw: Dictionary) -> String:
 	var cmd := clean(raw)
 	if cmd.is_empty():
 		return "Orden no válida"
+	if w.is_eliminated(t):
+		return "Tu equipo ha sido eliminado"
 	var kind := String(cmd["t"])
 	match kind:
 		"order":
@@ -91,12 +93,12 @@ static func execute(w, t: int, raw: Dictionary) -> String:
 				u.order_move(p, aggr)
 		"attack":
 			var e = w.entity_by_id(int(cmd.get("target", 0)))
-			if e != null and not (e is ResourceNode):
+			if e != null and not (e is ResourceNode) and (e.team == t or _knows(w, t, e)):
 				for u in _units(w, t, cmd):
 					u.order_attack(e)
 		"gather":
 			var r = w.entity_by_id(int(cmd.get("target", 0)))
-			if r is ResourceNode:
+			if r is ResourceNode and (not r.is_farm or r.team == t) and _knows(w, t, r):
 				for u in _units(w, t, cmd):
 					u.order_gather(r)
 		"build":
@@ -201,6 +203,16 @@ static func _units(w, t: int, cmd: Dictionary) -> Array:
 	return out
 
 
+## En el anfitrión, ¿conoce el equipo remoto t la entidad e (unidad vista, edificio o recurso recordado)? Evita que un
+## invitado ordene sobre ids que su niebla no le ha mostrado. Para el jugador local, la IA y las entidades propias, siempre sí.
+static func _knows(w, t: int, e) -> bool:
+	if w.net == null or not (t in w.remote_teams):
+		return true
+	if e is Entity and e.team == t:
+		return true
+	return w.net.guest_knows(t, e.net_id)
+
+
 static func _own_building(w, t: int, cmd: Dictionary):
 	var b = w.entity_by_id(int(cmd.get("id", 0)))
 	if b is Building and b.team == t:
@@ -225,6 +237,8 @@ static func _order(w, t: int, cmd: Dictionary) -> String:
 	if us.is_empty() or wp.x < 0.0:
 		return ""
 	var e = w.entity_by_id(int(cmd.get("target", 0)))
+	if e != null and not _knows(w, t, e):
+		return ""   # objetivo que el equipo no conoce (en red): se ignora
 	if e is Entity and e.team != t:
 		for u in us:
 			u.order_attack(e)
