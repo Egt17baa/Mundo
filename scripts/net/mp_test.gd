@@ -31,6 +31,7 @@ var probe_pos := Vector2.ZERO
 var probe_check_at := -1.0
 var ever_seen := {}   # equipo -> {net_id: true}: edificios y granjas ajenos que su niebla ha visto alguna vez (medido por separado)
 var leak_candidates := 0
+var house_at := -1.0
 var extra_fails: Array = []
 var scouts: Array = []
 var scouts_done := false
@@ -126,6 +127,8 @@ func _process(delta: float) -> void:
 				_spawn_scouts()
 			if not scouts.is_empty() and world.elapsed >= 130.0:
 				_remove_scouts()
+			if house_at > 0.0 and world.elapsed >= house_at:
+				_place_probe_house()
 			if probe_id == 0 and world.elapsed >= 60.0:
 				_start_probe()
 			if probe_check_at > 0.0 and world.elapsed >= probe_check_at:
@@ -172,7 +175,9 @@ func _check_probe() -> void:
 		probe_ok = false
 		probe_detail = "el aldeano de prueba ya no existe"
 		return
-	if u.position.distance_to(probe_pos) > 12.0 or u.state != Unit.State.IDLE:
+	# Los aldeanos que pasan al lado lo empujan unos píxeles (separación); una orden hostil (ir a (100, 100)) lo
+	# habría llevado cientos de píxeles en 12 s o lo tendría aún en marcha.
+	if u.position.distance_to(probe_pos) > 48.0 or u.state != Unit.State.IDLE:
 		probe_ok = false
 		probe_detail = "el invitado movió una unidad del anfitrión (pos %s, estado %d)" % [str(u.position), u.state]
 	else:
@@ -202,32 +207,42 @@ func _remove_scouts() -> void:
 			u.killer_team = -2
 			u.die()
 	scouts.clear()
+	# La niebla de los invitados se recalcula por intervalos: si la casa se pusiera ya, su niebla aún «vería» la zona
+	# de los exploradores muertos y la contaría como vista. Se coloca unos segundos después.
+	house_at = world.elapsed + 3.0
+	print("AUTOTEST MP: exploradores retirados")
+
+
+## Coloca la casa de control en zona explorada y no vista por ningún invitado (tras recalcularse su niebla).
+func _place_probe_house() -> void:
+	house_at = -1.0
 	var tc = world.get_tc(0)
 	if tc == null:
 		return
-	# Busca un sitio que todos los invitados tengan explorado pero que ninguno vea ahora (sin los exploradores, otras
-	# unidades suyas pueden seguir mirando parte de la base); si no hay, cae al primero libre como antes.
-	var fallback := Vector2.INF
+	# Busca el sitio que más invitados tengan explorado sin verlo ahora (sin los exploradores, otras unidades suyas
+	# pueden seguir mirando parte de la base). Basta con uno: la filtración se comprueba por invitado. Si no hay
+	# ninguno, cae al primer sitio libre.
 	var chosen := Vector2.INF
+	var best := 0
 	for i in 72:
 		var p: Vector2 = tc.position + Vector2.from_angle(float(i) * 0.61) * (150.0 + float(i) * 6.0)
 		if not world.can_place("casa", p):
 			continue
-		if fallback == Vector2.INF:
-			fallback = p
-		var ok := true
-		for g in net.guests.values():
-			if g.fog == null or not g.fog.is_explored_at(p) or g.fog.is_visible_at(p):
-				ok = false
-				break
-		if ok:
+		if chosen == Vector2.INF:
 			chosen = p
-			break
-	if chosen == Vector2.INF:
-		chosen = fallback
+		var score := 0
+		for g in net.guests.values():
+			if g.fog != null and g.fog.is_explored_at(p) and not g.fog.is_visible_at(p):
+				score += 1
+		if score > best:
+			best = score
+			chosen = p
+			if best == net.guests.size():
+				break
+	var found := best > 0
 	if chosen != Vector2.INF:
 		world.spawn_building(0, "casa", chosen, true)
-	print("AUTOTEST MP: exploradores retirados; casa nueva en zona explorada")
+	print("AUTOTEST MP: casa nueva en zona explorada%s" % ("" if found else " (sitio de reserva: ninguno sin ver)"))
 
 
 ## Órdenes de un invitado sobre un objetivo que su equipo no conoce o sobre una granja ajena: `Commands` debe ignorarlas.

@@ -1102,7 +1102,7 @@ func _start_net_cli(join_ip: String) -> void:
 		if autotest_mp_intruder:
 			net.connected.connect(func():
 				print("MP INTRUSO: ENTRÓ (fallo de seguridad)")
-				_quit(1))
+				_quit.call_deferred(1))
 			get_tree().create_timer(12.0, true, false, true).timeout.connect(func():
 				print("MP INTRUSO: sin respuesta")
 				_quit(0))
@@ -1214,11 +1214,11 @@ func _on_net_disconnected(reason: String) -> void:
 		return   # la sala (lobby_ui.gd) muestra el motivo y deja volver a intentarlo
 	if autotest_mp_intruder:
 		print("MP INTRUSO: rechazado (%s)" % reason)
-		_quit(0)
+		_quit.call_deferred(0)   # no liberar la vista dentro de la señal de la red (cierre brusco al salir)
 		return
 	if autotest_mp or autotest_mp_client:
 		print("AUTOTEST MP FALLO: desconexión (%s)" % reason)
-		_quit(1)
+		_quit.call_deferred(1)
 		return
 	hud.show_message(reason)
 	await get_tree().create_timer(2.5, true, false, true).timeout
