@@ -5,6 +5,8 @@ extends Node2D
 signal message(text: String)
 signal game_finished(victory: bool)
 signal epoch_changed(team: int, epoch: int)
+## Un equipo ha sido eliminado (partida libre y multijugador: se queda sin Centro Urbano).
+signal team_eliminated(team: int)
 ## Campaña: un edificio ha sido destruido / completado.
 signal building_destroyed(kind: String, team: int, b)
 signal building_completed(b)
@@ -69,6 +71,17 @@ var stats := [
 	{"trained": 0, "lost": 0, "kills": 0, "gathered": 0.0},
 	{"trained": 0, "lost": 0, "kills": 0, "gathered": 0.0},
 ]
+## Partida libre y multijugador: número de equipos (2 a 4, todos contra todos). La campaña siempre usa 2.
+var team_count := 2
+## Equipos que lleva la IA (la creación de los nodos `EnemyAI` es cosa de main.gd; aquí solo sirve para el balance).
+var ai_teams: Array = []
+## Equipos eliminados (sin Centro Urbano). Un equipo eliminado puede seguir mirando la partida (niebla abierta).
+var eliminated: Array = [false, false]
+## Equipo ganador al terminar la partida (-1 = nadie / la partida sigue).
+var winner_team := -1
+## Modo observador (pruebas con todo IA): el equipo local no cuenta como humano para terminar la partida.
+var watch_mode := false
+var _wipe_pending: Array = []
 ## Multijugador (ver scripts/net/ y docs/ARQUITECTURA.md §8b).
 ## Modo réplica (invitado): el mundo no ejecuta lógica; solo aplica lo que llega por la red.
 var replica := false
@@ -85,7 +98,11 @@ var by_net_id := {}
 var next_net_id := 0
 
 
-func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false) -> void:
+## p_team_count: 2 a 4 equipos (todos contra todos); p_ai_teams: los equipos que lleva la IA.
+func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false, p_team_count: int = 2, p_ai_teams: Array = []) -> void:
+	team_count = clampi(p_team_count, 2, GameData.MAX_TEAMS)
+	ai_teams = p_ai_teams.duplicate()
+	_init_team_arrays()
 	difficulty = diff
 	start_epoch = clampi(era, 0, GameData.EPOCHS.size() - 1)
 	epoch_locked = lock_era
@@ -99,9 +116,8 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 	fx = Node2D.new()
 	fx.name = "FX"
 	add_child(fx)
-	gathered_res = [{}, {}]
 	teams = []
-	for i in 2:
+	for i in team_count:
 		var t := {"epoch": start_epoch, "advancing": false, "advance_timer": 0.0}
 		for r in GameData.RES_TYPES:
 			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
@@ -126,8 +142,10 @@ func start(diff: int, seed_value: int = 0, era: int = 0, lock_era: bool = false)
 
 ## Invitado: mundo réplica. Genera solo el agua (determinista) y la niebla del equipo local; las entidades
 ## llegan por la red (ver scripts/net/replica.gd).
-func start_replica(era: int, lock_era: bool) -> void:
+func start_replica(era: int, lock_era: bool, p_team_count: int = 2) -> void:
 	replica = true
+	team_count = clampi(p_team_count, 2, GameData.MAX_TEAMS)
+	_init_team_arrays()
 	difficulty = 1
 	start_epoch = clampi(era, 0, GameData.EPOCHS.size() - 1)
 	epoch_locked = lock_era
@@ -137,9 +155,8 @@ func start_replica(era: int, lock_era: bool) -> void:
 	fx = Node2D.new()
 	fx.name = "FX"
 	add_child(fx)
-	gathered_res = [{}, {}]
 	teams = []
-	for i in 2:
+	for i in team_count:
 		var t := {"epoch": start_epoch, "advancing": false, "advance_timer": 0.0}
 		for r in GameData.RES_TYPES:
 			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
@@ -152,6 +169,30 @@ func start_replica(era: int, lock_era: bool) -> void:
 	started = true
 
 
+## Arrays por equipo del tamaño de la partida (tower_mult solo crece: la campaña lo fija antes de `start`).
+func _init_team_arrays() -> void:
+	var n := team_count
+	gathered_res = []
+	pop_count = []
+	cap_cache = []
+	stats = []
+	eliminated = []
+	warships_built = []
+	ships_lost = []
+	warships_lost = []
+	for i in n:
+		gathered_res.append({})
+		pop_count.append(0)
+		cap_cache.append(0)
+		stats.append({"trained": 0, "lost": 0, "kills": 0, "gathered": 0.0})
+		eliminated.append(false)
+		warships_built.append(0)
+		ships_lost.append(0)
+		warships_lost.append(0)
+	while tower_mult.size() < n:
+		tower_mult.append(1.0)
+
+
 func _process(delta: float) -> void:
 	if not started or game_over:
 		return
@@ -162,7 +203,9 @@ func _process(delta: float) -> void:
 	nav.process(delta)
 	nav_big.process(delta)
 	nav_sea.process(delta)
-	for t in 2:
+	if not _wipe_pending.is_empty():
+		_wipe_eliminated()
+	for t in teams.size():
 		var td: Dictionary = teams[t]
 		if td["advancing"]:
 			td["advance_timer"] = float(td["advance_timer"]) + delta * train_mult(t)
@@ -173,8 +216,10 @@ func _process(delta: float) -> void:
 				var ename := GameData.epoch_name(int(td["epoch"]))
 				notify_team(t, "¡Has entrado en la %s!" % ename)
 				sound_team(t, "fanfare%d" % int(td["epoch"]))
-				if t < 2:
-					notify_team(1 - t, "El enemigo ha avanzado a la %s" % ename)
+				for o in teams.size():
+					if o != t:
+						notify_team(o, ("El enemigo ha avanzado a la %s" % ename) if teams.size() == 2 \
+							else ("El equipo %s ha avanzado a la %s" % [GameData.team_color_name(t), ename]))
 				epoch_changed.emit(t, int(td["epoch"]))
 				for tb in team_buildings(t, "arbol_madre"):
 					tb.refresh_tree_stats()
@@ -187,6 +232,9 @@ func _generate_map() -> void:
 	nav.set_terrain(self, 1)
 	nav_big.set_terrain(self, 1)
 	nav_sea.set_terrain(self, 2)
+	if team_count > 2:
+		_generate_map_ffa()
+		return
 	var bases := [Vector2(520, MAP_SIZE.y - 520), Vector2(MAP_SIZE.x - 520, 520)]
 	for t in 2:
 		_spawn_base(t, bases[t])
@@ -250,6 +298,183 @@ func _spawn_fish() -> void:
 			spawn_resource("food", q, 300.0, false, -1, true)
 
 
+# ---------------------------------------------------------------- Mapa de 3 y 4 equipos (todos contra todos)
+# Bases en un círculo alrededor del centro (equipo 0 al sudoeste, como en el mapa de 2 equipos; los demás siguen en el sentido
+# de las agujas del reloj de la pantalla). El río Aldar sale de la isla central en un brazo por cada par de bases vecinas
+# (hacia el mar exterior) y una bahía llega desde el centro hasta cada base. Todo es simétrico por giro de orden N.
+
+## Vado en cada brazo del río (distancia al centro, px, y semianchura a cada lado).
+const FFA_FORD := 900.0
+const FFA_FORD_HALF := 150.0
+
+
+## Radio (px) del círculo de bases.
+func ffa_ring() -> float:
+	return 1130.0 if team_count == 3 else 1400.0
+
+
+func ffa_base_angle(i: int) -> float:
+	return 0.75 * PI + float(i) * TAU / float(team_count)
+
+
+## Posición del Centro Urbano de la base i en el mapa de 3 y 4 equipos.
+func ffa_base(i: int) -> Vector2:
+	return MAP_SIZE * 0.5 + Vector2.from_angle(ffa_base_angle(i)) * ffa_ring()
+
+
+## Dirección del brazo del río entre la base k y la k + 1.
+func _ffa_arm_dir(k: int) -> Vector2:
+	return Vector2.from_angle(ffa_base_angle(k) + PI / float(team_count))
+
+
+## Meandros del eje del brazo (px, perpendicular) a la distancia sd del centro. Vale 0 en el centro.
+func _arm_off(sd: float) -> float:
+	return 80.0 * sin(sd / 1700.0 * TAU * 0.75) + 30.0 * sin(sd / 1700.0 * TAU * 1.5)
+
+
+## Semianchura (px) del brazo a la distancia sd del centro: se ensancha en la isla.
+func _arm_half(sd: float) -> float:
+	return 140.0 + 20.0 * cos(sd * 0.0045) + 130.0 * smoothstep(420.0, 0.0, sd)
+
+
+## Punto p girado k sectores alrededor del centro del mapa.
+func _ffa_rot(p: Vector2, k: int) -> Vector2:
+	var c := MAP_SIZE * 0.5
+	return c + (p - c).rotated(float(k) * TAU / float(team_count))
+
+
+func _generate_water_ffa() -> void:
+	var n := WATER_N
+	water.resize(n * n)
+	water.fill(0)
+	var center := MAP_SIZE * 0.5
+	var tips: Array = []
+	var arms: Array = []
+	for i in team_count:
+		var b := ffa_base(i)
+		tips.append(b + (center - b).normalized() * 540.0)
+		arms.append(_ffa_arm_dir(i))
+	for cy in n:
+		for cx in n:
+			var p := Vector2((float(cx) + 0.5) * WATER_CELL, (float(cy) + 0.5) * WATER_CELL)
+			var rel := p - center
+			var dc := rel.length()
+			var w := 0
+			for u in arms:
+				var sd: float = rel.dot(u)
+				if sd < -40.0:
+					continue
+				var perp: float = rel.dot(Vector2(-u.y, u.x))
+				var dd := absf(perp - _arm_off(sd))
+				var half := _arm_half(sd)
+				if dd < half:
+					var ww := 2 if dd < half - 45.0 else 1
+					# Vado a un tercio del recorrido de cada brazo
+					if ww == 2 and absf(sd - FFA_FORD) < FFA_FORD_HALF:
+						ww = 1
+					w = maxi(w, ww)
+			if w == 0:
+				# Bahías: desde el centro hacia cada base
+				for tip in tips:
+					var q := Geometry2D.get_closest_point_to_segment(p, center, tip)
+					var bd := p.distance_to(q)
+					if bd < 105.0:
+						w = maxi(w, 2 if bd < 70.0 else 1)
+			# Isla central rodeada de vado
+			if dc < 130.0:
+				w = 0
+			elif dc < 260.0 and w == 2:
+				w = 1
+			water[cy * n + cx] = w
+	_build_water_derived()
+	Coords.set_water(water, WATER_CELL, n)
+
+
+## Punto del sector de la base 0 (radio r0..r1 desde el centro, ±ang_span rad respecto a la base) cuyas N copias giradas
+## caen en tierra firme con `clear` px de margen y que está a más de min_base px de la base 0.
+func _ffa_pick(r0: float, r1: float, ang_span: float, clear: float, min_base: float) -> Vector2:
+	var center := MAP_SIZE * 0.5
+	var a0 := ffa_base_angle(0)
+	var p := center + Vector2.from_angle(a0) * (r0 + r1) * 0.5
+	for i in 80:
+		var q := center + Vector2.from_angle(a0 + randf_range(-ang_span, ang_span)) * randf_range(r0, r1)
+		if q.distance_to(ffa_base(0)) < min_base:
+			continue
+		var ok := true
+		for k in team_count:
+			if not _land_clear(_ffa_rot(q, k), clear):
+				ok = false
+				break
+		if ok:
+			return q
+		p = q
+	return p
+
+
+## Reparte la misma disposición (misma semilla y giro de los desplazamientos) en los N sectores.
+func _ffa_spread(kind: String, p0: Vector2, n: int, spread: float, amount: float) -> void:
+	var sd := randi()
+	for k in team_count:
+		seed(sd)
+		_gen_rot = float(k) * TAU / float(team_count)
+		if kind == "forest":
+			_forest(_ffa_rot(p0, k), n, spread)
+		else:
+			_cluster(kind, _ffa_rot(p0, k), n, spread, amount)
+	_gen_rot = 0.0
+
+
+func _generate_map_ffa() -> void:
+	var center := MAP_SIZE * 0.5
+	var sector := PI / float(team_count)
+	# Bases: la misma disposición de recursos en cada una (mismas semillas, desplazamientos girados)
+	var base_seed := randi()
+	for i in team_count:
+		seed(base_seed)
+		_gen_rot = float(i) * TAU / float(team_count)
+		_spawn_base(i, ffa_base(i))
+	_gen_rot = 0.0
+	seed(base_seed + 7919)
+	# Oro y piedra en la isla central
+	_cluster("gold", center + Vector2(-55, -55), 4, 26.0, 500.0)
+	_cluster("stone", center + Vector2(55, 55), 4, 26.0, 450.0)
+	# Bosques entre las bases (los de la base 0, girados a cada sector)
+	var per_sector := 5 if team_count == 3 else 4
+	for k in per_sector:
+		var f0 := _ffa_pick(450.0, 1500.0, sector * 0.85, 90.0, 520.0)
+		_ffa_spread("forest", f0, randi_range(10, 24), randf_range(70.0, 150.0), 0.0)
+	# Zonas intermedias simétricas
+	for k in 3:
+		var p := _ffa_pick(520.0, 950.0, sector * 0.6, 70.0, 480.0)
+		_ffa_spread("gold" if k % 2 == 0 else "stone", p, 3, 26.0, 400.0)
+	for k in 4:
+		var p3 := _ffa_pick(650.0, 1300.0, sector * 0.8, 70.0, 420.0)
+		_ffa_spread("food", p3, 5, 45.0, 150.0)
+	_spawn_fish_ffa()
+
+
+## Bancos de peces simétricos: tres en la bahía de cada base y dos en cada brazo del río.
+func _spawn_fish_ffa() -> void:
+	var center := MAP_SIZE * 0.5
+	var base0 := ffa_base(0)
+	var dir0 := (center - base0).normalized()
+	var spots: Array = []
+	for d in [560.0, 760.0, 980.0]:
+		spots.append(base0 + dir0 * d)
+	var u := _ffa_arm_dir(0)
+	for sd in [480.0, 1250.0]:
+		spots.append(center + u * sd + Vector2(-u.y, u.x) * _arm_off(sd))
+	for p in spots:
+		var ok := true
+		for k in team_count:
+			if not is_deep(_ffa_rot(p, k)):
+				ok = false
+				break
+		if ok:
+			for k in team_count:
+				spawn_resource("food", _ffa_rot(p, k), 300.0, false, -1, true)
+
+
 # ---------------------------------------------------------------- Agua
 
 ## Desplazamiento (px) del eje del río respecto a la diagonal, en función de s = t - 0,5 (impar en s: simetría central).
@@ -264,6 +489,11 @@ func _river_half(s: float) -> float:
 
 ## Punto del eje del río; t = 0 es la esquina noroeste y t = 1 la sudeste.
 func river_center(t: float) -> Vector2:
+	if team_count > 2:
+		# 3 y 4 equipos: un punto del eje del brazo del río entre la base 0 y la 1 (t = 0 junto a la isla, t = 1 en el borde).
+		var sd := lerpf(300.0, 1500.0, t)
+		var u := _ffa_arm_dir(0)
+		return clamp_pos(MAP_SIZE * 0.5 + u * sd + Vector2(-u.y, u.x) * _arm_off(sd))
 	var v := _river_off(t - 0.5)
 	return Vector2(MAP_SIZE.x * t + v * 0.70710678, MAP_SIZE.y * t - v * 0.70710678)
 
@@ -271,6 +501,9 @@ func river_center(t: float) -> Vector2:
 ## Genera la máscara de agua: el río Aldar en diagonal con meandros, una isla central rodeada de vado,
 ## dos vados que cruzan el río y una bahía por base. Simétrica respecto al centro del mapa.
 func _generate_water() -> void:
+	if team_count > 2:
+		_generate_water_ffa()
+		return
 	var n := WATER_N
 	water.resize(n * n)
 	water.fill(0)
@@ -580,12 +813,17 @@ func _land_center(c: Vector2, spread: float) -> Vector2:
 	return c
 
 
+## Giro (rad) que se aplica a los desplazamientos aleatorios al repartir recursos en el mapa de 3 y 4 equipos:
+## con la misma semilla y este giro, cada base recibe la disposición de la base 0 girada.
+var _gen_rot := 0.0
+
+
 func _cluster(type: String, center: Vector2, n: int, spread: float, amount: float) -> void:
 	if type != "fish":
 		center = _land_center(center, spread)
 	for i in n:
 		for attempt in 6:
-			var p := clamp_pos(center + Vector2(randf_range(-spread, spread), randf_range(-spread, spread)))
+			var p := clamp_pos(center + Vector2(randf_range(-spread, spread), randf_range(-spread, spread)).rotated(_gen_rot))
 			if _free_spot(p, 26.0):
 				spawn_resource(type, p, amount)
 				break
@@ -595,7 +833,7 @@ func _forest(center: Vector2, n: int, spread: float) -> void:
 	center = _land_center(center, spread * 0.6)
 	for i in n:
 		for attempt in 6:
-			var p := clamp_pos(center + Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread)
+			var p := clamp_pos(center + Vector2.from_angle(randf() * TAU + _gen_rot) * sqrt(randf()) * spread)
 			if _free_spot(p, 20.0):
 				spawn_resource("wood", p, 100.0)
 				break
@@ -756,8 +994,14 @@ func on_entity_died(e) -> void:
 	sound_at("collapse" if e is Building else "death", e.position)
 	var t: int = e.team
 	_unregister(e)
-	stats[t]["lost"] += 1
-	stats[1 - t]["kills"] += 1
+	if t < stats.size():
+		stats[t]["lost"] += 1
+	# Quien lo mató (último atacante); sin atacante conocido, en la partida de 2 equipos, el rival.
+	var kt: int = e.killer_team
+	if kt == -1 and teams.size() == 2 and t < 2:
+		kt = 1 - t
+	if kt >= 0 and kt != t and kt < stats.size():
+		stats[kt]["kills"] += 1
 	if e is Unit:
 		units.erase(e)
 		pop_count[t] -= 1
@@ -772,12 +1016,113 @@ func on_entity_died(e) -> void:
 		_recompute_caps()
 		building_destroyed.emit(e.kind, t, e)
 		if e.kind == "centro" and get_tc(t) == null and not game_over:
-			# En campaña solo la caída del CU del jugador termina la partida: el enemigo lo gestionan los objetivos.
-			if not campaign_mode or t == GameData.PLAYER:
-				game_over = true
-				if net != null:
-					net.send_game_end(1 - t)
-				game_finished.emit(t != local_team)
+			if campaign_mode:
+				# En campaña solo la caída del CU del jugador termina la partida: el enemigo lo gestionan los objetivos.
+				if t == GameData.PLAYER:
+					game_over = true
+					winner_team = -1
+					game_finished.emit(t != local_team)
+			else:
+				_eliminate(t)
+
+
+## Equipos que siguen en juego (no eliminados).
+func alive_teams() -> Array:
+	var out: Array = []
+	for t in teams.size():
+		if not bool(eliminated[t]):
+			out.append(t)
+	return out
+
+
+func is_eliminated(t: int) -> bool:
+	return t >= 0 and t < eliminated.size() and bool(eliminated[t])
+
+
+## Partida libre y multijugador: el equipo t se ha quedado sin Centro Urbano. Gana el último en pie. En solitario, si cae
+## el jugador la partida termina en derrota; en red (o en modo observador) sigue mientras queden dos equipos, y el
+## eliminado puede seguir mirando o salir. Con 2 equipos equivale a la regla de siempre (cae un CU, la partida termina).
+func _eliminate(t: int) -> void:
+	if t < 0 or t >= teams.size() or bool(eliminated[t]) or game_over or replica:
+		return
+	eliminated[t] = true
+	var alive := alive_teams()
+	var finish := alive.size() <= 1
+	var winner: int = alive[0] if alive.size() == 1 else -1
+	if not finish and not watch_mode:
+		if net == null:
+			finish = t == local_team
+		else:
+			var human_left := false
+			for a in alive:
+				if is_human(a):
+					human_left = true
+			finish = not human_left
+		if finish:
+			winner = -1
+	if finish:
+		winner_team = winner
+		game_over = true
+		_wipe_pending.clear()
+		team_eliminated.emit(t)
+		if net != null:
+			net.send_game_end(winner)
+		game_finished.emit(winner == local_team and winner >= 0)
+		return
+	# La partida sigue: se avisa a todos, el eliminado queda como espectador y se retiran sus restos.
+	var cname := GameData.team_color_name(t)
+	for h in _human_teams():
+		if h == t:
+			notify_team(h, "¡Tu equipo ha sido eliminado! Puedes seguir mirando la partida o salir")
+		else:
+			notify_team(h, "El equipo %s ha sido eliminado" % cname)
+		sound_team(h, "alert" if h == t else "defeat")
+	set_spectator(t)
+	if net != null:
+		net.send_eliminated(t)
+	_wipe_pending.append(t)
+	team_eliminated.emit(t)
+
+
+## Equipos llevados por una persona (local y remotos).
+func _human_teams() -> Array:
+	var out: Array = [local_team]
+	for t in remote_teams:
+		if not (t in out):
+			out.append(t)
+	return out
+
+
+## Réplica: el anfitrión avisa de que el equipo t ha sido eliminado.
+func mark_eliminated(t: int) -> void:
+	if t < 0 or t >= teams.size() or bool(eliminated[t]):
+		return
+	eliminated[t] = true
+	set_spectator(t)
+	team_eliminated.emit(t)
+
+
+## El equipo eliminado ve todo el mapa (la niebla de su equipo se abre).
+func set_spectator(t: int) -> void:
+	var f = fog if t == local_team else fogs.get(t)
+	if f != null:
+		f.spectator = true
+		f.update_now()
+
+
+## Retira las unidades y edificios que quedan de los equipos eliminados (sin atribuir bajas a nadie).
+func _wipe_eliminated() -> void:
+	var pend := _wipe_pending.duplicate()
+	_wipe_pending.clear()
+	for t in pend:
+		for u in units.duplicate():
+			if u.team == t and not u.dead:
+				u.killer_team = -2
+				u.die()
+		for b in buildings.duplicate():
+			if b.team == t and not b.dead:
+				b.killer_team = -2
+				b.die()
 
 
 ## Un religioso ha convertido a la unidad u: pasa al equipo new_team.
@@ -842,11 +1187,13 @@ func on_building_completed(b) -> void:
 
 
 func _recompute_caps() -> void:
-	cap_cache = [0, 0]
+	cap_cache = []
+	for t in team_count:
+		cap_cache.append(0)
 	for b in buildings:
-		if b.team < 2:
+		if b.team < team_count:
 			cap_cache[b.team] += b.pop_provided()
-	for t in 2:
+	for t in team_count:
 		cap_cache[t] = mini(cap_cache[t], GameData.MAX_POP)
 
 
@@ -933,7 +1280,7 @@ func pop_cap(t: int) -> int:
 
 
 func _ai_bonus(t: int) -> float:
-	return float(GameData.AI_ECO_BONUS[difficulty]) if t == GameData.ENEMY and not is_human(t) else 1.0
+	return float(GameData.AI_ECO_BONUS[difficulty]) if t < teams.size() and (watch_mode or not is_human(t)) else 1.0
 
 
 func gather_mult(t: int) -> float:

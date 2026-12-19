@@ -12,6 +12,8 @@ var cam: RtsCamera
 var overlay: Overlay
 var ai: EnemyAI
 var ai_player: EnemyAI
+## Todas las IA de la partida libre o en red (el equipo propio en las pruebas incluido en `ai_player`).
+var ais: Array = []
 var controller: PlayerController
 var hud: Hud
 var sfx: Sfx
@@ -34,10 +36,16 @@ var finale_mode := false
 var autotest_campaign := false
 # Multijugador (scripts/net/)
 var net: NetSession
+var lobby_ui: LobbyUi
 var mp_test: MpTest
 var autotest_mp := false
 var autotest_mp_client := false
 var autotest_mp_intruder := false
+## `--autotest-ffa=N`: partida de 3 o 4 equipos, todo IA (0 = no). `--teams=N`: equipos del modo captura.
+## `--autotest-mp=N`: jugadores de la prueba de red (anfitrión + N - 1 invitados).
+var autotest_ffa := 0
+var shot_teams := 2
+var mp_players := 2
 var net_port := NetSession.DEFAULT_PORT
 var campaign_shot := ""
 var ac_start_ms := 0
@@ -54,7 +62,15 @@ func _ready() -> void:
 	autotest_mp_client = args.has("--autotest-mp-client")
 	autotest_mp_intruder = args.has("--autotest-mp-intruder")
 	for a in args:
-		if a.begins_with("--screenshot="):
+		if a.begins_with("--autotest-ffa="):
+			autotest_ffa = clampi(int(a.substr(15)), 3, GameData.MAX_TEAMS)
+			autotest = true
+		elif a.begins_with("--autotest-mp="):
+			mp_players = clampi(int(a.substr(14)), 2, GameData.MAX_TEAMS)
+			autotest_mp = true
+		elif a.begins_with("--teams="):
+			shot_teams = clampi(int(a.substr(8)), 2, GameData.MAX_TEAMS)
+		elif a.begins_with("--screenshot="):
 			shot_path = a.substr(13)
 		elif a == "--battle-shot":
 			battle_shot = true
@@ -95,6 +111,9 @@ func _ready() -> void:
 	controller.setup(world, cam, hud, view)
 	hud.setup(world, controller, cam)
 	hud.start_requested.connect(_start_game)
+	if hud.has_method("set_rivals_available"):
+		hud.call("set_rivals_available", true)   # el mundo ya admite de 2 a 4 equipos
+	world.team_eliminated.connect(_on_team_eliminated)
 	world.game_finished.connect(_on_game_finished)
 	world.epoch_changed.connect(_on_epoch_changed)
 	campaign_ui = load("res://scripts/campaign/campaign_ui.gd").new()
@@ -112,6 +131,12 @@ func _ready() -> void:
 	net.start_game.connect(_on_net_start_game)
 	net.disconnected.connect(_on_net_disconnected)
 	net.initial_state_applied.connect(_on_net_initial)
+	lobby_ui = LobbyUi.new()
+	lobby_ui.name = "LobbyUI"
+	add_child(lobby_ui)
+	lobby_ui.setup(net, hud, sfx)
+	lobby_ui.back_to_menu.connect(func(): hud.show_menu())
+	hud.multiplayer_requested.connect(_open_lobby)
 	Commands.bind(world, 0)
 	var join_ip := ""
 	for a in args:
@@ -131,6 +156,9 @@ func _ready() -> void:
 	elif Engine.has_meta("open_campaign_menu"):
 		Engine.remove_meta("open_campaign_menu")
 		_open_campaign_menu()
+	elif args.has("--lobby-test") or args.has("--lobby-test-guest"):
+		hud.menu_panel.visible = false
+		lobby_ui.run_test(args.has("--lobby-test-guest"), join_ip, net_port, args, shot_path)
 	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "":
 		_start_net_cli(join_ip)
 	elif autotest or shot_path != "":
@@ -140,19 +168,39 @@ func _ready() -> void:
 
 
 func _start_game(diff: int) -> void:
+	var rivals: int = clampi(int(hud.get("rivals")) if hud.get("rivals") != null else 1, 1, GameData.MAX_TEAMS - 1)
+	var ai_list: Array = []
+	for t in rivals:
+		ai_list.append(t + 1)
+	start_free_game({"difficulty": diff, "era": hud.selected_era, "lock_era": hud.lock_era,
+		"team_count": rivals + 1, "ai_teams": ai_list})
+
+
+## Partida libre en solitario (la llama el menú). params: {era, lock_era, seed, team_count (2 a 4), ai_teams, difficulty}.
+## El jugador lleva el equipo 0 y la IA, el resto (todos contra todos). Sin `seed` (0) el mapa es aleatorio.
+func start_free_game(params: Dictionary) -> void:
 	if started:
 		return
 	started = true
-	var era: int = hud.selected_era
+	var diff: int = clampi(int(params.get("difficulty", 1)), 0, 2)
+	var era: int = int(params.get("era", 0))
+	var n: int = clampi(autotest_ffa if autotest_ffa > 0 else int(params.get("team_count", 2)), 2, GameData.MAX_TEAMS)
 	if shot_path != "":
 		era = 6
-	world.start(diff, 12345 if (autotest or shot_path != "") else 0, era, hud.lock_era)
+		n = shot_teams
+	var ai_list: Array = []
+	for t in range(1, n):
+		ai_list.append(t)
+	var seed_value: int = int(params.get("seed", 0))
+	if autotest or shot_path != "":
+		seed_value = 12345
+	world.watch_mode = autotest_ffa > 0
+	world.start(diff, seed_value, era, bool(params.get("lock_era", false)), n, ai_list)
 	sfx.set_music_era(era)
-	ai = EnemyAI.new()
-	ai.name = "EnemyAI"
-	ai.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(ai)
-	ai.setup(world, GameData.ENEMY, diff)
+	for t in ai_list:
+		var a := _add_ai(t, diff, "EnemyAI" if t == GameData.ENEMY else "EnemyAI%d" % t)
+		if ai == null:
+			ai = a
 	view.on_game_started()
 	var tc = world.get_tc(GameData.PLAYER)
 	if tc != null:
@@ -163,13 +211,9 @@ func _start_game(diff: int) -> void:
 	controller.active = true
 	hud.on_game_started()
 	if autotest or shot_path != "":
-		ai_player = EnemyAI.new()
-		ai_player.name = "PlayerAI"
-		ai_player.process_mode = Node.PROCESS_MODE_PAUSABLE
-		add_child(ai_player)
-		ai_player.setup(world, GameData.PLAYER, 1)
+		ai_player = _add_ai(GameData.PLAYER, 1, "PlayerAI")
 		Engine.time_scale = 6.0 if autotest else 3.0
-		print("AUTOTEST: partida iniciada")
+		print("AUTOTEST: partida iniciada (%d equipos)" % n)
 		if autotest:
 			_print_base_resources()
 		if autotest and not OS.get_cmdline_user_args().has("--no-nav-test"):
@@ -180,9 +224,33 @@ func _start_game(diff: int) -> void:
 				_naval_test_setup()
 
 
+## Crea la IA de un equipo (nodo hijo; se detiene sola al acabar la partida o ser eliminado su equipo).
+func _add_ai(team: int, diff: int, node_name: String) -> EnemyAI:
+	var a := EnemyAI.new()
+	a.name = node_name
+	a.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(a)
+	a.setup(world, team, diff)
+	ais.append(a)
+	return a
+
+
 func _on_epoch_changed(t: int, e: int) -> void:
 	if t == world.local_team:
 		sfx.set_music_era(e)
+
+
+## Un equipo ha sido eliminado y la partida sigue: el jugador eliminado puede seguir mirando (con todo el mapa a la
+## vista) o salir.
+func _on_team_eliminated(t: int) -> void:
+	if autotest:
+		print("AUTOTEST t=%ds: equipo %d eliminado" % [int(test_time), t])
+	if in_campaign or t != world.local_team or world.game_over or autotest:
+		return
+	controller.cancel_place()
+	controller.clear_selection()
+	if hud.has_method("show_eliminated"):
+		hud.call("show_eliminated")
 
 
 func _on_game_finished(victory: bool) -> void:
@@ -194,7 +262,10 @@ func _on_game_finished(victory: bool) -> void:
 	sfx.play("victory" if victory else "defeat")
 	hud.show_end(victory)
 	if autotest:
-		_finish_autotest("terminada (%s)" % ("gana jugador" if victory else "gana enemigo"))
+		var who := "gana jugador" if victory else "gana enemigo"
+		if world.team_count > 2:
+			who = "gana el equipo %s" % GameData.team_color_name(world.winner_team) if world.winner_team >= 0 else "sin ganador"
+		_finish_autotest("terminada (%s)" % who)
 
 
 func _process(delta: float) -> void:
@@ -239,6 +310,9 @@ func _take_screenshots() -> void:
 		ai_player.queue_free()
 		ai_player = null
 	ai.set_process(false)
+	if shot_teams > 2:
+		await _take_ffa_shots()
+		return
 	var tc = world.get_tc(GameData.PLAYER)
 	var base: Vector2 = tc.position if tc != null else World.MAP_SIZE * 0.5
 	var show_at := base + Vector2(170, -210)
@@ -294,6 +368,64 @@ func _take_screenshots() -> void:
 	var p3 := shot_path.replace(".png", "_pausa.png")
 	get_viewport().get_texture().get_image().save_png(p3)
 	print("CAPTURA guardada: ", p3)
+	_quit()
+
+
+## Partida de 3 o 4 equipos (`--teams=N`): `_ffa_mapa.png` (todo el mapa desde arriba y lejos) y `_ffa_base0.png`,
+## `_ffa_base1.png`... (cada base con tropas de su color).
+func _take_ffa_shots() -> void:
+	for a in ais:
+		if is_instance_valid(a):
+			a.set_process(false)
+	world.set_spectator(world.local_team)   # sin niebla, para ver todo el mapa
+	for t in world.teams.size():
+		var tc = world.get_tc(t)
+		if tc == null:
+			continue
+		var dir: Vector2 = (World.MAP_SIZE * 0.5 - tc.position).normalized()
+		var side := Vector2(-dir.y, dir.x)
+		for i in 8:
+			var kind := "soldado" if i % 4 != 3 else "ametrallador"
+			var u = world.spawn_unit(t, kind, tc.position + dir * 120.0 + side * (float(i % 4) * 34.0 - 51.0) + dir * float(i / 4) * 34.0)
+			u.scan_timer = 999.0
+		var q = world.spawn_building(t, "cuartel", tc.position + side * 190.0 + dir * 30.0, true)
+		q.hp = q.max_hp
+	cam.yaw = 0.0
+	cam.zoom = 0.35
+	cam.focus = World.MAP_SIZE * 0.5
+	cam.snap()
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pm := shot_path.replace(".png", "_ffa_mapa.png")
+	get_viewport().get_texture().get_image().save_png(pm)
+	print("CAPTURA guardada: ", pm)
+	cam.zoom = 1.0
+	cam.focus = World.MAP_SIZE * 0.5
+	cam.snap()
+	await get_tree().create_timer(0.6, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pc := shot_path.replace(".png", "_ffa_centro.png")
+	get_viewport().get_texture().get_image().save_png(pc)
+	print("CAPTURA guardada: ", pc)
+	for t in world.teams.size():
+		var tc2 = world.get_tc(t)
+		if tc2 == null:
+			continue
+		cam.zoom = 1.5
+		cam.focus = tc2.position + Vector2(0, -40)
+		cam.snap()
+		await get_tree().create_timer(0.6, true, false, true).timeout
+		await RenderingServer.frame_post_draw
+		var pb := shot_path.replace(".png", "_ffa_base%d.png" % t)
+		get_viewport().get_texture().get_image().save_png(pb)
+		print("CAPTURA guardada: ", pb)
+	# Aviso al jugador eliminado (seguir mirando o salir)
+	hud.show_eliminated()
+	await get_tree().create_timer(0.3, true, false, true).timeout
+	await RenderingServer.frame_post_draw
+	var pe := shot_path.replace(".png", "_ffa_eliminado.png")
+	get_viewport().get_texture().get_image().save_png(pe)
+	print("CAPTURA guardada: ", pe)
 	_quit()
 
 
@@ -655,25 +787,40 @@ func _water_tick(delta: float) -> void:
 			water_viol += 1
 
 
-## Rutas entre bases: por tierra entre los dos Centros Urbanos (nav) y por agua entre los dos puertos posibles (nav_sea).
+## Rutas entre bases: por tierra entre todos los Centros Urbanos (nav) y por agua entre todos los puertos posibles (nav_sea).
 func _water_routes() -> void:
-	var a = world.get_tc(GameData.PLAYER)
-	var b = world.get_tc(GameData.ENEMY)
-	if a == null or b == null:
-		return
+	var tcs: Array = []
+	for t in world.teams.size():
+		var c = world.get_tc(t)
+		if c == null:
+			return
+		tcs.append(c)
 	var nv: Pathfinder = world.nav
-	var ca := nv.nearest_free(nv.to_cell(a.position), Vector2i(-1, -1), -1, 40)
-	var cb := nv.nearest_free(nv.to_cell(b.position), Vector2i(-1, -1), -1, 40)
-	water_land_route = ca.x >= 0 and cb.x >= 0 and nv.comp[ca.y * nv.cols + ca.x] == nv.comp[cb.y * nv.cols + cb.x]
-	var da := world.find_dock_spot(GameData.PLAYER, a.position)
-	var db := world.find_dock_spot(GameData.ENEMY, b.position)
-	if da != Vector2.INF and db != Vector2.INF:
-		var ns: Pathfinder = world.nav_sea
-		var sa := ns.nearest_free(ns.to_cell(world.nearest_water(da, true)), Vector2i(-1, -1), -1, 40)
-		var sb := ns.nearest_free(ns.to_cell(world.nearest_water(db, true)), Vector2i(-1, -1), -1, 40)
-		water_sea_route = sa.x >= 0 and sb.x >= 0 and ns.comp[sa.y * ns.cols + sa.x] == ns.comp[sb.y * ns.cols + sb.x]
-	print("AUTOTEST agua: celdas de agua=%d, ruta por tierra entre Centros Urbanos=%s, ruta por agua entre puertos=%s (puertos %s y %s)" % [
-		world.water_cells, str(water_land_route), str(water_sea_route), str(da), str(db)])
+	var cells: Array = []
+	for c in tcs:
+		cells.append(nv.nearest_free(nv.to_cell(c.position), Vector2i(-1, -1), -1, 40))
+	water_land_route = true
+	for k in cells.size():
+		var ck: Vector2i = cells[k]
+		if ck.x < 0 or nv.comp[ck.y * nv.cols + ck.x] != nv.comp[cells[0].y * nv.cols + cells[0].x]:
+			water_land_route = false
+	var docks: Array = []
+	for k in tcs.size():
+		docks.append(world.find_dock_spot(k, tcs[k].position))
+	water_sea_route = true
+	var ns: Pathfinder = world.nav_sea
+	var sc0 := Vector2i(-1, -1)
+	for k in docks.size():
+		if docks[k] == Vector2.INF:
+			water_sea_route = false
+			continue
+		var sk := ns.nearest_free(ns.to_cell(world.nearest_water(docks[k], true)), Vector2i(-1, -1), -1, 40)
+		if k == 0:
+			sc0 = sk
+		if sk.x < 0 or sc0.x < 0 or ns.comp[sk.y * ns.cols + sk.x] != ns.comp[sc0.y * ns.cols + sc0.x]:
+			water_sea_route = false
+	print("AUTOTEST agua: celdas de agua=%d, ruta por tierra entre Centros Urbanos=%s, ruta por agua entre puertos=%s (puertos %s)" % [
+		world.water_cells, str(water_land_route), str(water_sea_route), str(docks)])
 
 
 func _nv_spawn(t: int, k: String, p: Vector2) -> Unit:
@@ -830,14 +977,16 @@ func _naval_test_report() -> void:
 ## Informe de la IA naval de los dos equipos; devuelve los fallos (sin puerto al final de la partida).
 func _naval_ia_report(game_ended: bool) -> Array:
 	var out: Array = []
-	for t in [0, 1]:
+	for t in world.teams.size():
 		var fishers := 0
 		for u in world.team_units(t):
 			if u.is_fishing():
 				fishers += 1
 		var ports := world.team_buildings(t, "puerto").size()
-		print("AUTOTEST naval-ia: equipo %d puertos=%d pesqueros=%d barcos_guerra_entrenados=%d barcos_hundidos=%d" % [
-			t, ports, fishers, world.warships_built[t], world.warships_lost[1 - t]])
+		print("AUTOTEST naval-ia: equipo %d puertos=%d pesqueros=%d barcos_guerra_entrenados=%d barcos_perdidos=%d" % [
+			t, ports, fishers, world.warships_built[t], world.warships_lost[t]])
+		if world.is_eliminated(t):
+			continue
 		if ports == 0 and not game_ended:
 			out.append("la IA del equipo %d no tiene puerto" % t)
 		elif int(world.warships_built[t]) == 0 and not game_ended:
@@ -854,7 +1003,9 @@ func _water_failures() -> Array:
 		out.append("no hay ruta por tierra entre los Centros Urbanos")
 	if not water_sea_route:
 		out.append("no hay ruta por agua entre los puertos")
-	if nv_res.is_empty():
+	if OS.get_cmdline_user_args().has("--no-nav-test"):
+		pass   # pruebas de rutas y naval desactivadas a propósito
+	elif nv_res.is_empty():
 		out.append("la prueba naval no se completó")
 	else:
 		for k in ["sigilo", "pesca", "combate", "orden_barco_a_tierra", "orden_tierra_a_agua"]:
@@ -865,7 +1016,7 @@ func _water_failures() -> Array:
 
 ## Recursos a menos de 800 px de cada Centro Urbano al empezar: comprueba que el río no deja a una base sin ellos.
 func _print_base_resources() -> void:
-	for t in 2:
+	for t in world.teams.size():
 		var tc = world.get_tc(t)
 		if tc == null:
 			continue
@@ -878,10 +1029,11 @@ func _print_base_resources() -> void:
 
 
 func _print_status() -> void:
-	for t in 2:
-		print("AUTOTEST t=%ds equipo=%d epoca=%d pob=%d/%d edificios=%d comida=%d madera=%d oro=%d piedra=%d" % [
+	for t in world.teams.size():
+		print("AUTOTEST t=%ds equipo=%d epoca=%d pob=%d/%d edificios=%d comida=%d madera=%d oro=%d piedra=%d%s" % [
 			int(test_time), t, world.epoch(t), world.pop(t), world.pop_cap(t), world.team_buildings(t).size(),
-			int(world.res(t, "food")), int(world.res(t, "wood")), int(world.res(t, "gold")), int(world.res(t, "stone"))])
+			int(world.res(t, "food")), int(world.res(t, "wood")), int(world.res(t, "gold")), int(world.res(t, "stone")),
+			" ELIMINADO" if world.is_eliminated(t) else ""])
 
 
 func _finish_autotest(reason: String) -> void:
@@ -903,7 +1055,9 @@ func _finish_autotest(reason: String) -> void:
 					and (sk.z <= 0.0 or tr.position.distance_to(Vector2(sk.x, sk.y)) >= sk.z):
 				viol += 1
 	print("AUTOTEST arboles: unidades solapando troncos=%d de %d unidades" % [viol, world.units.size()])
-	var max_epoch := maxi(world.epoch(0), world.epoch(1))
+	var max_epoch := 0
+	for t in world.teams.size():
+		max_epoch = maxi(max_epoch, world.epoch(t))
 	print("AUTOTEST agua: violaciones=%d celdas_agua=%d ruta_tierra_centros=%s ruta_agua_puertos=%s" % [
 		water_viol, world.water_cells, str(water_land_route), str(water_sea_route)])
 	if nv_phase >= 0 and nv_phase < 4:
@@ -927,7 +1081,7 @@ func _start_net_cli(join_ip: String) -> void:
 	var args := OS.get_cmdline_user_args()
 	hud.menu_panel.visible = false
 	var pin := ""
-	var players := 2
+	var players := mp_players if autotest_mp else 2
 	var era := 0
 	for a in args:
 		if a.begins_with("--pin="):
@@ -936,6 +1090,8 @@ func _start_net_cli(join_ip: String) -> void:
 			players = int(a.substr(10))
 		elif a.begins_with("--era="):
 			era = int(a.substr(6))
+		elif a.begins_with("--name="):
+			net.player_name = a.substr(7)
 	if join_ip != "" or autotest_mp_client or autotest_mp_intruder:
 		var ip := join_ip if join_ip != "" else "127.0.0.1"
 		var err := net.join(ip, pin, net_port)
@@ -959,7 +1115,7 @@ func _start_net_cli(join_ip: String) -> void:
 		return
 	var params := {"era": era, "lock_era": false, "seed": randi()}
 	if autotest_mp:
-		params = {"era": 0, "lock_era": false, "seed": 12345, "time_scale": 4.0}
+		params = {"era": 0, "lock_era": false, "seed": 12345, "time_scale": 4.0, "team_count": mp_players, "ai_teams": [], "difficulty": 1}
 		mp_test = MpTest.new()
 		add_child(mp_test)
 		mp_test.setup(self, false)
@@ -967,8 +1123,10 @@ func _start_net_cli(join_ip: String) -> void:
 		var bad := "%04d" % ((int(net.pin) + 1) % 10000)
 		MpTest.spawn_process(net_port, bad, "--autotest-mp-intruder")
 		await get_tree().create_timer(1.5, true, false, true).timeout
-		var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
-		print("AUTOTEST MP: invitado lanzado (pid %d)" % pid)
+		for k in mp_players - 1:
+			var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
+			print("AUTOTEST MP: invitado %d lanzado (pid %d)" % [k + 1, pid])
+			await get_tree().create_timer(1.0, true, false, true).timeout
 	net.peer_joined.connect(func(_id, _team):
 		if net.all_joined():
 			net.begin_game(params))
@@ -982,13 +1140,18 @@ func _on_net_start_game(params: Dictionary) -> void:
 	var team := int(params.get("team", 0))
 	var era := int(params.get("era", 0))
 	var lock := bool(params.get("lock_era", false))
+	var n: int = clampi(int(params.get("team_count", 2)), 2, GameData.MAX_TEAMS)
+	var diff: int = clampi(int(params.get("difficulty", 1)), 0, 2)
+	var ai_list: Array = params.get("ai_teams", []) if params.get("ai_teams") is Array else []
 	world.local_team = team
 	if net.is_host:
 		world.remote_teams = net.guest_teams()
-		world.start(1, int(params.get("seed", 0)), era, lock)
+		world.start(diff, int(params.get("seed", 0)), era, lock, n, ai_list)
 		net.host_world_ready(world)
+		for t in ai_list:
+			_add_ai(int(t), diff, "EnemyAI%d" % int(t))
 	else:
-		world.start_replica(era, lock)
+		world.start_replica(era, lock, n)
 		net.guest_world_ready(world)
 	Commands.bind(world, team, null if net.is_host else net)
 	sfx.set_music_era(era)
@@ -1002,11 +1165,7 @@ func _on_net_start_game(params: Dictionary) -> void:
 	if params.has("time_scale"):
 		Engine.time_scale = float(params["time_scale"])
 	if autotest_mp or autotest_mp_client:
-		ai_player = EnemyAI.new()
-		ai_player.name = "PlayerAI"
-		ai_player.process_mode = Node.PROCESS_MODE_PAUSABLE
-		add_child(ai_player)
-		ai_player.setup(world, team, 2)
+		ai_player = _add_ai(team, 2, "PlayerAI")
 		print("AUTOTEST MP: partida iniciada (equipo %d, %s)" % [team, "anfitrión" if net.is_host else "invitado"])
 
 
@@ -1024,6 +1183,8 @@ func _on_net_initial() -> void:
 ## Conexión perdida: aviso y vuelta al menú (o fin del proceso en las pruebas).
 func _on_net_disconnected(reason: String) -> void:
 	print("MP: desconectado: ", reason)
+	if lobby_ui != null and lobby_ui.is_open():
+		return   # la sala (lobby_ui.gd) muestra el motivo y deja volver a intentarlo
 	if autotest_mp_intruder:
 		print("MP INTRUSO: rechazado (%s)" % reason)
 		_quit(0)
@@ -1044,6 +1205,11 @@ func _on_net_disconnected(reason: String) -> void:
 func _open_campaign_menu() -> void:
 	hud.menu_panel.visible = false
 	campaign_ui.show_campaign_menu(campaign_script.read_progress())
+
+
+func _open_lobby() -> void:
+	hud.menu_panel.visible = false
+	lobby_ui.open()
 
 
 func _on_campaign_menu_back() -> void:

@@ -13,7 +13,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -70,12 +70,39 @@ jobs:
           fi
           grep -q "AUTOTEST MP OK" mp.log || { echo "::error::La prueba del multijugador falló"; grep "AUTOTEST MP" mp.log; exit 1; }
 
+      - name: Prueba automática del multijugador con 3 jugadores (anfitrión y 2 invitados)
+        run: |
+          timeout 800 godot --headless -- --autotest-mp=3 2>&1 | tee mp3.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" mp3.log; then
+            echo "::error::Hay errores de script en el multijugador de 3"; exit 1
+          fi
+          grep -q "AUTOTEST MP OK" mp3.log || { echo "::error::La prueba del multijugador de 3 falló"; grep "AUTOTEST MP" mp3.log; exit 1; }
+
+      - name: Prueba automática de la partida libre de 3 equipos (todos contra todos)
+        run: |
+          timeout 700 godot --headless -- --autotest-ffa=3 2>&1 | tee ffa3.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" ffa3.log; then
+            echo "::error::Hay errores de script en la partida de 3 equipos"; exit 1
+          fi
+          grep -q "AUTOTEST OK" ffa3.log || { echo "::error::La prueba de 3 equipos no terminó"; exit 1; }
+
+      - name: Prueba automática de la partida libre de 4 equipos (todos contra todos)
+        run: |
+          timeout 800 godot --headless -- --autotest-ffa=4 2>&1 | tee ffa4.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" ffa4.log; then
+            echo "::error::Hay errores de script en la partida de 4 equipos"; exit 1
+          fi
+          grep -q "AUTOTEST OK" ffa4.log || { echo "::error::La prueba de 4 equipos no terminó"; exit 1; }
+
       - name: Capturas de pantalla del juego
         run: |
           sudo apt-get install -y -qq xvfb > /dev/null 2>&1 || true
           mkdir -p build/capturas
           timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
             -- --screenshot="$PWD/build/capturas/partida.png" 2>&1 | grep -v "^$" | tail -n 30 || true
+          # Mapa de 4 equipos (partida_ffa_mapa.png, partida_ffa_centro.png, partida_ffa_base0..3.png)
+          timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
+            -- --screenshot="$PWD/build/capturas/equipos4.png" --teams=4 2>&1 | grep -v "^$" | tail -n 10 || true
           # Cinemática final (varias capturas: fin_alerta.png, fin_onda.png, fin_estelas.png...)
           timeout 400 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
             -- --finale --screenshot="$PWD/build/capturas/fin.png" 2>&1 | grep -v "^$" | tail -n 15 || true

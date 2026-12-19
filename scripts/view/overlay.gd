@@ -96,7 +96,7 @@ func _draw_orders() -> void:
 		_canvas.draw_line(a, r, Color(1, 1, 1, 0.45), 2.0)
 		_canvas.draw_line(r, r + Vector2(0, -24), Color(0.9, 0.9, 0.9), 2.0)
 		_canvas.draw_colored_polygon(PackedVector2Array([r + Vector2(0, -24), r + Vector2(14, -19), r + Vector2(0, -14)]),
-			GameData.TEAM_COLORS[world.local_team])
+			GameData.team_color(world.local_team))
 	for u in controller.my_units():
 		if u.state == Unit.State.MOVE:
 			_canvas.draw_line(cam.world_to_screen(u.position), cam.world_to_screen(u.move_target), Color(1, 1, 1, 0.2), 1.5)

@@ -1,7 +1,8 @@
 class_name MpTest
 extends Node
-## Prueba automática del multijugador (`-- --autotest-mp`): el anfitrión lanza un segundo proceso como invitado
-## (`--autotest-mp-client`) en 127.0.0.1. Las dos IA juegan (la del invitado solo por Commands y por la red).
+## Prueba automática del multijugador (`-- --autotest-mp[=N]`, N = 2 a 4 jugadores): el anfitrión lanza N - 1 procesos más
+## como invitados (`--autotest-mp-client`) en 127.0.0.1. Todas las IA juegan (las de los invitados solo por Commands y por
+## la red).
 ## Al terminar el tiempo de juego, el anfitrión congela su mundo, pide al invitado su recuento de entidades y compara
 ## (el invitado solo conoce lo que su niebla le deja ver: el anfitrión calcula el recuento esperado).
 ## Casos negativos de seguridad: PIN incorrecto rechazado, un segundo cliente no puede entrar con la partida empezada,
@@ -22,6 +23,7 @@ var phase := 0   # 0 jugando, 1 congelado esperando, 2 pidiendo informe, 3 termi
 var settle_t := 0.0
 var report_wait := 0.0
 var intruder_done := false
+var reports := {}   # equipo del invitado -> informe
 var probe_id := 0
 var probe_pos := Vector2.ZERO
 var probe_check_at := -1.0
@@ -144,42 +146,54 @@ func _on_app(kind: String, data) -> void:
 	elif kind == "check" and is_client:
 		var counts := net.world_counts()
 		var kb := net.bandwidth_kbs()
-		net.send_app("report", {"counts": counts, "rtt": net.rtt_avg(), "rtt_n": net.rtt_n, "kb_in": kb.y, "kb_out": kb.x})
+		net.send_app("report", {"team": main.world.local_team, "counts": counts, "rtt": net.rtt_avg(), "rtt_n": net.rtt_n,
+			"kb_in": kb.y, "kb_out": kb.x})
 		print("AUTOTEST MP CLIENTE: recuento enviado %s" % str(counts))
 		net.ended = true
 		await get_tree().create_timer(1.0, true, false, true).timeout
 		main._quit(0)
-	elif kind == "report" and not is_client and phase == 2:
-		phase = 3
-		_compare(data)
+	elif kind == "report" and not is_client and phase == 2 and data is Dictionary:
+		reports[int(data.get("team", -1))] = data
+		if reports.size() >= main.mp_players - 1:
+			phase = 3
+			_compare(reports)
 
 
-func _compare(rep: Dictionary) -> void:
-	var host_c := net.world_counts(1)   # lo que el equipo 1 debe conocer
-	var guest_c: Dictionary = rep["counts"]
-	var diffs: Array = []
-	for k in host_c:
-		if host_c[k] != guest_c.get(k, -1):
-			diffs.append("%s: anfitrión %d / invitado %s" % [k, int(host_c[k]), str(guest_c.get(k, "?"))])
+func _compare(all: Dictionary) -> void:
+	var fails: Array = []
+	var expected: int = main.mp_players - 1
+	var rtt_ok := true
+	for team in all:
+		var rep: Dictionary = all[team]
+		var host_c := net.world_counts(int(team))   # lo que ese equipo debe conocer
+		var guest_c: Dictionary = rep["counts"]
+		for k in host_c:
+			if host_c[k] != guest_c.get(k, -1):
+				fails.append("equipo %d, %s: anfitrión %d / invitado %s" % [team, k, int(host_c[k]), str(guest_c.get(k, "?"))])
+		print("AUTOTEST MP: anfitrión (visto por el equipo %d) %s" % [team, str(host_c)])
+		print("AUTOTEST MP: invitado %d  %s" % [team, str(guest_c)])
+		print("AUTOTEST MP: invitado %d: RTT medio %.1f ms (%d pings)" % [team, float(rep["rtt"]), int(rep["rtt_n"])])
+		if int(rep["rtt_n"]) == 0:
+			rtt_ok = false
 	var kb := net.bandwidth_kbs()
-	print("AUTOTEST MP: anfitrión %s" % str(host_c))
-	print("AUTOTEST MP: invitado  %s" % str(guest_c))
-	print("AUTOTEST MP: RTT medio anfitrión %.1f ms (%d pings), invitado %.1f ms (%d pings)" % [
-		net.rtt_avg(), net.rtt_n, float(rep["rtt"]), int(rep["rtt_n"])])
-	print("AUTOTEST MP: ancho de banda anfitrión->invitado %.1f KB/s de media (pico %.1f), invitado->anfitrión %.1f KB/s" % [
+	var total_units := 0
+	var all_c := net.world_counts()
+	for t in main.world.teams.size():
+		total_units += int(all_c.get("u%d" % t, 0))
+	print("AUTOTEST MP: RTT medio anfitrión %.1f ms (%d pings)" % [net.rtt_avg(), net.rtt_n])
+	print("AUTOTEST MP: ancho de banda anfitrión->invitados %.1f KB/s de media (pico %.1f), invitados->anfitrión %.1f KB/s" % [
 		kb.x, net.peak_out_kbs, kb.y])
-	var fails: Array = diffs
-	if host_c["u0"] + host_c["u1"] < 10:
+	if total_units < 10 * expected:
 		fails.append("partida demasiado pobre (pocas unidades)")
 	var sec := "intrusos: fallos de autenticación %d, rechazos de aforo %d (ENet rechaza antes en el transporte); órdenes descartadas por ritmo %d; %s" % [
 		net.auth_failures, net.refused_full, net.dropped_cmds, probe_detail]
 	print("AUTOTEST MP: seguridad: " + sec)
 	if net.auth_failures < 1:
 		fails.append("el cliente con PIN incorrecto no fue rechazado")
-	if joins != 1:
-		fails.append("se han conectado %d invitados en lugar de 1" % joins)
-	if net.guests.size() != 1:
-		fails.append("hay %d invitados conectados en lugar de 1" % net.guests.size())
+	if joins != expected:
+		fails.append("se han conectado %d invitados en lugar de %d" % [joins, expected])
+	if net.guests.size() != expected:
+		fails.append("hay %d invitados conectados en lugar de %d" % [net.guests.size(), expected])
 	if probe_id == 0 or not probe_ok or probe_detail == "":
 		fails.append("prueba de órdenes hostiles: " + probe_detail)
 	if net.dropped_cmds < 1:
@@ -187,9 +201,9 @@ func _compare(rep: Dictionary) -> void:
 	for g in net.guests.values():
 		if g.strikes < 1:
 			fails.append("la orden mal formada no se contabilizó")
-	if int(rep["rtt_n"]) == 0:
+	if not rtt_ok:
 		fails.append("sin medidas de latencia")
-	if kb.x > MAX_KBS:
+	if kb.x > MAX_KBS * float(expected):
 		fails.append("demasiado ancho de banda: %.1f KB/s" % kb.x)
 	net.ended = true
 	if fails.is_empty():

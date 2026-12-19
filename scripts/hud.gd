@@ -4,6 +4,7 @@ extends CanvasLayer
 
 signal start_requested(difficulty: int)
 signal campaign_requested
+signal multiplayer_requested
 
 const STATE_NAMES := ["Ocioso", "Moviéndose", "Atacando", "Recogiendo", "Llevando recursos", "Construyendo"]
 
@@ -35,6 +36,8 @@ var minimap_timer := 0.0
 var box_btn: Button
 var menu_panel: Control
 var end_panel: Control
+## Aviso al jugador eliminado en una partida de varios equipos (seguir mirando o salir).
+var elim_panel: Control
 var end_title: Label
 var end_stats: Label
 var pause_panel: Control
@@ -56,6 +59,10 @@ var fps_btns: Array = []
 var vibration_btns: Array = []
 var free_box: Control
 var pause_btn: Button
+## Partida libre: rivales de la IA (1 a 3). La fila solo se muestra si main.gd activa `rivals_available`
+## (cuando el mundo admite más de 2 equipos); mientras tanto la partida libre es de 1 contra 1.
+var rivals := 1
+var rivals_row: Control
 
 
 func setup(w, c, camera: RtsCamera) -> void:
@@ -357,6 +364,9 @@ func _build_menu() -> void:
 	var free_row := CenterContainer.new()
 	free_row.add_child(_button("Partida libre", func(): _show_free_menu(true), Vector2(380, 66), 26))
 	home.add_child(free_row)
+	var mp_row := CenterContainer.new()
+	mp_row.add_child(_button("Multijugador", func(): multiplayer_requested.emit(), Vector2(380, 66), 26))
+	home.add_child(mp_row)
 	home.add_child(_settings_row())
 	# Partida libre (el menú de siempre)
 	var fvb := VBoxContainer.new()
@@ -391,6 +401,24 @@ func _build_menu() -> void:
 	lock_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	lock_row.add_child(lock_btn)
 	fvb.add_child(lock_row)
+	# Rivales de la IA (oculto hasta que el mundo admita más de 2 equipos)
+	var rv := VBoxContainer.new()
+	rv.add_child(_menu_label("Rivales de la IA:"))
+	var rvh := HBoxContainer.new()
+	rvh.alignment = BoxContainer.ALIGNMENT_CENTER
+	rvh.add_theme_constant_override("separation", 10)
+	var rgroup := ButtonGroup.new()
+	for n in [1, 2, 3]:
+		var nn: int = n
+		var rb := _button(str(n), func(): rivals = nn, Vector2(90, 44), 20)
+		rb.toggle_mode = true
+		rb.button_group = rgroup
+		rb.button_pressed = n == 1
+		rvh.add_child(rb)
+	rv.add_child(rvh)
+	rv.visible = false
+	fvb.add_child(rv)
+	rivals_row = rv
 	# Dificultad: al tocarla empieza la partida
 	fvb.add_child(_menu_label("Dificultad (toca para empezar):"))
 	var hb := HBoxContainer.new()
@@ -420,6 +448,12 @@ func _build_menu() -> void:
 func _show_free_menu(free: bool) -> void:
 	free_box.visible = free
 	home_box.visible = not free
+
+
+func set_rivals_available(on: bool) -> void:
+	rivals_row.visible = on
+	if not on:
+		rivals = 1
 
 
 func _menu_label(text: String) -> Label:
@@ -489,7 +523,36 @@ func on_game_started() -> void:
 		pause_btn.visible = not (world != null and (world.net != null or world.replica))
 
 
+## El equipo local ha sido eliminado pero la partida sigue: puede seguir mirando (con todo el mapa a la vista) o salir.
+func show_eliminated() -> void:
+	if elim_panel == null:
+		var parts := _centered_overlay()
+		elim_panel = parts[0]
+		var vb: VBoxContainer = parts[1]
+		var t := Label.new()
+		t.text = "Tu equipo ha sido eliminado"
+		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		t.add_theme_font_size_override("font_size", 40)
+		t.add_theme_color_override("font_color", Color(1, 0.4, 0.35))
+		vb.add_child(t)
+		var sub := Label.new()
+		sub.text = "Puedes seguir mirando la partida con todo el mapa a la vista."
+		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(sub)
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 14)
+		vb.add_child(hb)
+		hb.add_child(_button("Seguir mirando", func(): elim_panel.visible = false, Vector2(240, 64), 22))
+		hb.add_child(_button("Salir", func(): _restart(), Vector2(200, 64), 22))
+	elim_panel.visible = true
+	if pause_panel != null:
+		pause_panel.visible = false
+
+
 func show_end(victory: bool) -> void:
+	if elim_panel != null:
+		elim_panel.visible = false
 	end_title.text = "¡Victoria!" if victory else "Derrota"
 	end_title.add_theme_color_override("font_color", Color(1, 0.85, 0.3) if victory else Color(1, 0.4, 0.35))
 	var s: Dictionary = world.stats[world.local_team]
@@ -498,6 +561,8 @@ func show_end(victory: bool) -> void:
 	end_stats.text = "Duración: %d:%02d\nUnidades creadas: %d · Perdidas: %d · Enemigos destruidos: %d\nRecursos recogidos: %d · Época alcanzada: %s" % [
 		mins, secs, int(s["trained"]), int(s["lost"]), int(s["kills"]), int(s["gathered"]),
 		GameData.epoch_name(world.epoch(world.local_team))]
+	if world.team_count > 2 and world.winner_team >= 0:
+		end_stats.text = "Ha ganado el equipo %s\n%s" % [GameData.team_color_name(world.winner_team), end_stats.text]
 	end_panel.visible = true
 	pause_panel.visible = false
 
@@ -618,7 +683,7 @@ func set_ui_suppressed(on: bool) -> void:
 
 
 func is_over_ui(p: Vector2) -> bool:
-	if menu_panel.visible or end_panel.visible or pause_panel.visible:
+	if menu_panel.visible or end_panel.visible or pause_panel.visible or (elim_panel != null and elim_panel.visible):
 		return true
 	for c in blocking:
 		if c.is_visible_in_tree() and c.get_global_rect().has_point(p):
@@ -894,12 +959,12 @@ func _draw_minimap() -> void:
 		if not b.visible:
 			continue
 		var bp: Vector2 = b.position
-		minimap.draw_rect(Rect2(bp * k - Vector2(3, 3), Vector2(6, 6)), GameData.TEAM_COLORS[b.team])
+		minimap.draw_rect(Rect2(bp * k - Vector2(3, 3), Vector2(6, 6)), GameData.team_color(b.team))
 	for u in world.units:
 		if not u.visible:
 			continue
 		var up: Vector2 = u.position
-		var c: Color = GameData.TEAM_COLORS[u.team]
+		var c: Color = GameData.team_color(u.team)
 		if u.is_ship:
 			# Barco: rombo con borde claro para distinguirlo de las tropas.
 			var sp := up * k

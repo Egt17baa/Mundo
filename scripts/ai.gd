@@ -23,12 +23,14 @@ var fleet_attacking := false
 var fleet_go := true   # en campaña la flota solo sale a atacar con las oleadas (o el contraataque)
 var fleet_cd := 0.0
 var port_cd := 0.0
+## Con más de 2 equipos: cuenta atrás (s) para volver a elegir al rival.
+var enemy_timer := 0.0
 
 
 func setup(w, t: int, diff: int) -> void:
 	world = w
 	team = t
-	enemy_team = 1 - t
+	enemy_team = 1 - t if w.teams.size() == 2 else 0
 	difficulty = diff
 	wave_timer = [480.0, 330.0, 230.0][diff]
 	wave_size = [5, 8, 12][diff]
@@ -71,10 +73,40 @@ func _process(delta: float) -> void:
 		_think()
 
 
+## Elige al rival: el equipo vivo cuyo Centro Urbano está más cerca del mío, penalizando al que tiene más ejército y
+## edificios (a igualdad de distancia, el más débil). Con 2 equipos siempre es el otro. Devuelve -1 si no queda ninguno.
+func _pick_enemy() -> int:
+	if world.teams.size() == 2:
+		return 1 - team
+	var tc = world.get_tc(team)
+	var best := -1
+	var best_score := INF
+	for t in world.teams.size():
+		if t == team or world.is_eliminated(t):
+			continue
+		var etc = world.get_tc(t)
+		if etc == null:
+			continue
+		var d: float = tc.position.distance_to(etc.position) if tc != null else 1000.0
+		var strength := float(world.team_units(t).size() + 2 * world.team_buildings(t).size())
+		var score := d + 6.0 * strength
+		if score < best_score:
+			best_score = score
+			best = t
+	return best
+
+
 func _think() -> void:
 	var tc = world.get_tc(team)
-	if tc == null:
+	if tc == null or world.is_eliminated(team):
 		return
+	if world.teams.size() > 2:
+		enemy_timer -= 1.0
+		if enemy_timer <= 0.0 or world.is_eliminated(enemy_team):
+			enemy_timer = 20.0
+			var pe := _pick_enemy()
+			if pe >= 0:
+				enemy_team = pe
 	var ep: int = world.epoch(team)
 	var villagers: Array = []
 	var army: Array = []

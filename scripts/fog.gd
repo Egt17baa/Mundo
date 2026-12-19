@@ -22,6 +22,8 @@ var tex: ImageTexture
 var timer := 0.0
 ## Solo cálculo (niebla de un equipo remoto en el anfitrión): sin textura ni cambios de visibilidad.
 var compute_only := false
+## Equipo eliminado que sigue mirando la partida: ve todo el mapa.
+var spectator := false
 
 
 func setup(wd, t: int) -> void:
@@ -49,12 +51,16 @@ func _process(delta: float) -> void:
 
 func update_now() -> void:
 	seen.fill(0)
-	for u in world.units:
-		if u.team == team:
-			_reveal(u.position, u.sight)
-	for b in world.buildings:
-		if b.team == team:
-			_reveal(b.position, b.radius + (230.0 if b.complete else 110.0))
+	if spectator:
+		seen.fill(1)
+		explored.fill(1)
+	else:
+		for u in world.units:
+			if u.team == team:
+				_reveal(u.position, u.sight)
+		for b in world.buildings:
+			if b.team == team:
+				_reveal(b.position, b.radius + (230.0 if b.complete else 110.0))
 	if compute_only:
 		return
 	var data := PackedByteArray()

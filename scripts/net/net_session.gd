@@ -37,6 +37,8 @@ signal peer_left(team: int)
 signal disconnected(reason: String)
 signal start_game(params: Dictionary)
 signal initial_state_applied
+## La lista de jugadores de la sala ha cambiado (nombres por equipo; "" = hueco libre).
+signal roster_changed
 ## Mensajes de aplicación entre las partes (los usa la prueba automática).
 signal app_message(kind: String, data)
 
@@ -65,6 +67,7 @@ const EV_MSG := 6
 const EV_SOUND := 7
 const EV_CONVERT := 8
 const EV_END := 9
+const EV_ELIM := 10
 
 const PK_TEAMS := 1
 const PK_BUILDINGS := 2
@@ -83,6 +86,7 @@ class GuestInfo extends RefCounted:
 	var id := 0
 	var team := 0
 	var ip := ""
+	var pname := ""
 	var first := true
 	var strikes := 0
 	var tokens := 60.0
@@ -114,6 +118,11 @@ var active := false
 var in_game := false
 ## PIN de la sala (4 dígitos; lo genera el anfitrión). En el invitado, el que se usa para conectar.
 var pin := ""
+## Nombre del jugador local (se envía en el saludo; ver `clean_name`).
+var player_name := ""
+## Invitado: nombres de la sala por equipo, tal y como los envía el anfitrión.
+var roster: Array = []
+var _auth_names := {}
 var max_players := 2
 var guests := {}   # peer id -> GuestInfo
 var world
@@ -167,6 +176,21 @@ static func building_kinds() -> Array:
 		for i in _bld_kinds.size():
 			_bld_index[_bld_kinds[i]] = i
 	return _bld_kinds
+
+
+## Nombre saneado: solo caracteres imprimibles (sin controles ni marcas de dirección de texto ni «|»), recortado y
+## con un máximo de 16 caracteres.
+static func clean_name(s: String) -> String:
+	var out := ""
+	for i in s.length():
+		var c := s.unicode_at(i)
+		if c < 32 or (c >= 0x7F and c <= 0x9F) or (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) \
+				or (c >= 0x2066 and c <= 0x2069) or c == 0xFEFF or c == 124 or (c >= 0xD800 and c <= 0xDFFF):
+			continue
+		out += char(c)
+		if out.length() >= 16:
+			break
+	return out.strip_edges()
 
 
 static func local_ips() -> Array:
@@ -263,6 +287,8 @@ func close() -> void:
 	is_host = false
 	is_guest = false
 	guests.clear()
+	_auth_names.clear()
+	roster = []
 	link_up = false
 	world = null
 	replica = null
@@ -274,6 +300,40 @@ func guest_teams() -> Array:
 		out.append(g.team)
 	out.sort()
 	return out
+
+
+## Nombres de la sala por equipo (anfitrión: la lista real; invitado: la última recibida). "" = hueco libre.
+func get_roster() -> Array:
+	if not is_host:
+		return roster
+	var out: Array = []
+	out.resize(max_players)
+	out.fill("")
+	out[0] = clean_name(player_name) if clean_name(player_name) != "" else "Jugador 1"
+	for g in guests.values():
+		if g.team >= 0 and g.team < max_players:
+			out[g.team] = g.pname
+	return out
+
+
+## Anfitrión: envía a los invitados la lista de nombres (al entrar o salir alguien y antes de empezar).
+func send_roster() -> void:
+	if not is_host:
+		return
+	var r := get_roster()
+	for id in guests:
+		rpc_roster.rpc_id(id, r)
+
+
+@rpc("authority", "call_remote", "reliable")
+func rpc_roster(names: Array) -> void:
+	if not is_guest or multiplayer.get_remote_sender_id() != 1 or names.size() > 4:
+		return
+	var out: Array = []
+	for n in names:
+		out.append(clean_name(n) if n is String else "")
+	roster = out
+	roster_changed.emit()
 
 
 func all_joined() -> bool:
@@ -299,7 +359,7 @@ func _ip_of(id: int) -> String:
 func _on_authenticating(id: int) -> void:
 	var smp := multiplayer as SceneMultiplayer
 	if is_guest:
-		smp.send_auth(1, ("%s|%s|%s" % [PROTO, _version(), pin]).to_utf8_buffer())
+		smp.send_auth(1, ("%s|%s|%s|%s" % [PROTO, _version(), pin, clean_name(player_name)]).to_utf8_buffer())
 		smp.complete_auth(1)
 		return
 	if not is_host:
@@ -325,11 +385,11 @@ func _auth_cb(id: int, data: PackedByteArray) -> void:
 		return
 	if not is_host or _rejected.has(id):
 		return
-	if data.size() > 80:
+	if data.size() > 160:
 		_reject(id, "Saludo no válido", true)
 		return
 	var parts := data.get_string_from_utf8().split("|")
-	if parts.size() != 3 or parts[0] != PROTO:
+	if parts.size() < 3 or parts.size() > 4 or parts[0] != PROTO:
 		_reject(id, "Saludo no válido", true)
 	elif parts[1] != _version():
 		_reject(id, "Versiones distintas del juego (anfitrión %s, invitado %s)" % [_version(), parts[1].substr(0, 16)], true)
@@ -342,6 +402,7 @@ func _auth_cb(id: int, data: PackedByteArray) -> void:
 		_reject(id, "La partida está llena", false)
 		refused_full += 1
 	else:
+		_auth_names[id] = clean_name(parts[3]) if parts.size() == 4 else ""
 		smp.send_auth(id, "ok".to_utf8_buffer())
 		smp.complete_auth(id)
 
@@ -381,6 +442,10 @@ func _on_peer_connected(id: int) -> void:
 	g.id = id
 	g.team = _free_team()
 	g.ip = _ip_of(id)
+	g.pname = String(_auth_names.get(id, ""))
+	_auth_names.erase(id)
+	if g.pname == "":
+		g.pname = "Jugador %d" % (g.team + 1)
 	if g.team < 0 or in_game:
 		peer.disconnect_peer(id)
 		return
@@ -432,13 +497,36 @@ func begin_game(params: Dictionary) -> void:
 	if not is_host or guests.is_empty():
 		return
 	peer.refuse_new_connections = true
+	var full := normalize_params(params, guest_teams())
 	for id in guests:
-		var pg := params.duplicate()
+		var pg := full.duplicate()
 		pg["team"] = guests[id].team
 		rpc_start.rpc_id(id, pg)
-	var ph := params.duplicate()
+	var ph := full.duplicate()
 	ph["team"] = 0
 	start_game.emit(ph)
+
+
+## Parámetros de partida completos y coherentes: team_count (2 a 4, al menos los equipos con humanos), ai_teams (todos los
+## equipos sin humano: los huecos de la sala, estén o no en `ai_teams`, los lleva la IA) y difficulty.
+static func normalize_params(params: Dictionary, guest_team_list: Array) -> Dictionary:
+	var p := params.duplicate()
+	var humans: Array = [0]
+	for t in guest_team_list:
+		if not (t in humans):
+			humans.append(t)
+	var top := 0
+	for t in humans:
+		top = maxi(top, int(t))
+	var n := clampi(maxi(int(p.get("team_count", 2)), top + 1), 2, GameData.MAX_TEAMS)
+	var ai: Array = []
+	for t in n:
+		if not (t in humans):
+			ai.append(t)   # los huecos sin humano (los pida o no `ai_teams`) los lleva la IA
+	p["team_count"] = n
+	p["ai_teams"] = ai
+	p["difficulty"] = clampi(int(p.get("difficulty", 1)), 0, 2)
+	return p
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -451,7 +539,15 @@ func rpc_start(params: Dictionary) -> void:
 		"lock_era": params.get("lock_era", false) is bool and params["lock_era"],
 		"seed": int(params["seed"]) if params.get("seed") is int else 0,
 		"team": clampi(int(params["team"]) if params.get("team") is int else 1, 0, 3),
+		"team_count": clampi(int(params["team_count"]) if params.get("team_count") is int else 2, 2, GameData.MAX_TEAMS),
+		"difficulty": clampi(int(params["difficulty"]) if params.get("difficulty") is int else 1, 0, 2),
 	}
+	var ai: Array = []
+	if params.get("ai_teams") is Array:
+		for t in params["ai_teams"]:
+			if t is int and t >= 0 and t < int(p["team_count"]) and not (t in ai) and ai.size() < GameData.MAX_TEAMS:
+				ai.append(int(t))
+	p["ai_teams"] = ai
 	if params.get("time_scale") is float or params.get("time_scale") is int:
 		p["time_scale"] = clampf(float(params["time_scale"]), 0.1, 8.0)
 	start_game.emit(p)
@@ -741,12 +837,22 @@ func queue_sound(sound_name: String, pos: Vector2, team: int = -1) -> void:
 			_put_pos(g.ev, pos)
 
 
+## Aviso a todos los invitados de que el equipo t ha sido eliminado (la partida sigue).
+func send_eliminated(t: int) -> void:
+	if not in_game or not is_host:
+		return
+	for g in guests.values():
+		g.ev.put_u8(EV_ELIM)
+		g.ev.put_u8(clampi(t, 0, 255))
+
+
+## Fin de la partida para los invitados. winner: equipo ganador (-1 = nadie).
 func send_game_end(winner: int) -> void:
 	if not in_game or not is_host:
 		return
 	for g in guests.values():
 		g.ev.put_u8(EV_END)
-		g.ev.put_u8(winner)
+		g.ev.put_u8(255 if winner < 0 else clampi(winner, 0, 254))
 		g.ev.put_float(world.elapsed)
 		g.ev.put_u8(world.stats.size())
 		for t in world.stats.size():

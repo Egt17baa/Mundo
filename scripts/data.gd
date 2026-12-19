@@ -5,10 +5,26 @@ extends RefCounted
 
 const PLAYER := 0
 const ENEMY := 1
-## Equipo neutral (solo en campaña: el Santuario). Tiene su propio color; no cuenta como bando.
-const NEUTRAL := 2
-const TEAM_COLORS := [Color(0.22, 0.5, 1.0), Color(0.92, 0.22, 0.2), Color(0.86, 0.84, 0.74)]
+## Equipo neutral (solo en campaña: el Santuario). Valor aparte de los equipos reales (0 a MAX_TEAMS - 1).
+const NEUTRAL := 99
+## Máximo de equipos en partida libre y multijugador (todos contra todos).
+const MAX_TEAMS := 4
+## Colores de equipo: azul, rojo, verde y amarillo (legibles de día y de noche y distinguibles entre sí).
+const TEAM_COLORS := [Color(0.22, 0.5, 1.0), Color(0.92, 0.22, 0.2), Color(0.18, 0.74, 0.3), Color(0.98, 0.84, 0.12)]
+const NEUTRAL_COLOR := Color(0.86, 0.84, 0.74)
 const TEAM_NAMES := ["Jugador", "Enemigo", "Neutral"]
+## Nombre del color de cada equipo (para los mensajes: «El equipo verde ha avanzado a…»).
+const TEAM_COLOR_NAMES := ["azul", "rojo", "verde", "amarillo"]
+
+
+## Color de un equipo (el neutral y cualquier índice fuera de rango dan el color neutral).
+static func team_color(t: int) -> Color:
+	return TEAM_COLORS[t] if t >= 0 and t < TEAM_COLORS.size() else NEUTRAL_COLOR
+
+
+## Nombre del color de un equipo («azul», «rojo»…); «neutral» para el neutral.
+static func team_color_name(t: int) -> String:
+	return TEAM_COLOR_NAMES[t] if t >= 0 and t < TEAM_COLOR_NAMES.size() else "neutral"
 
 const RES_TYPES := ["food", "wood", "stone", "gold"]
 const RES_NAMES := {"food": "Comida", "wood": "Madera", "stone": "Piedra", "gold": "Oro"}
@@ -351,7 +367,7 @@ const BUILDINGS := {
 	},
 	"santuario": {
 		"name": "Santuario", "hp": 9999, "cost": {}, "time": 1, "radius": 38, "pop": 0,
-		"trains": [], "dropoff": false, "epoch": 0, "armor": 99, "campaign": true, "team": 2,
+		"trains": [], "dropoff": false, "epoch": 0, "armor": 99, "campaign": true, "team": NEUTRAL,
 		"invulnerable": true, "desc": "Un templo que nadie recuerda haber construido. Un religioso puede capturarlo.",
 	},
 }

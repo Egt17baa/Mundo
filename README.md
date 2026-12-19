@@ -40,6 +40,12 @@ En PC: descarga `MundoDeImperios-Windows.zip` o `MundoDeImperios-Linux.zip` desd
 Desde el menú principal, **Campaña** abre la lista de 8 capítulos, uno por época (los que aún no has
 desbloqueado aparecen con candado). **Partida libre** es el modo de siempre, con épocas y dificultad a elegir.
 
+**Partida libre y multijugador con 2 a 4 equipos** (todos contra todos; la campaña sigue siendo Aldaros contra Kharos).
+Colores: azul, rojo, verde y amarillo. Con 3 o 4 equipos las bases se reparten en círculo alrededor de la isla central,
+con un brazo del río Aldar entre cada par de bases vecinas (con vado), una bahía por base y los mismos recursos en cada una.
+Un equipo queda eliminado al perder su Centro Urbano: se avisa a todos, el eliminado puede seguir mirando (con todo el mapa a
+la vista) o salir, y gana el último en pie. La IA elige como rival al equipo más cercano o más débil y puede cambiar de objetivo.
+
 La narra **Ilen, la Cronista**. Hace milenios una gran crecida arrasó el valle de Aldar y solo dos hermanos,
 Aren y Kael, se salvaron abrazados a las raíces de un árbol inmenso. Discutieron al bajar las aguas y se
 separaron para siempre. Tú diriges al pueblo de Aren, los **Aldaros** (azul), junto al **Árbol Madre**, que
@@ -54,6 +60,23 @@ mejor descubrirlo jugando.
   mientras la cámara orbita sobre el mapa.
 - **Progreso**: se guarda en `user://campana.cfg` en el instante en que cumples los objetivos de un capítulo.
 - Datos de los capítulos: `scripts/campaign/chapters.gd`; guion y reglas: `docs/HISTORIA.md`.
+
+## Jugar en red (multijugador)
+
+Hasta 4 jugadores, en la misma WiFi o conectados por una VPN (por ejemplo OpenVPN). No hace falta saber de redes.
+
+- **Crear partida** (menú principal, «Multijugador»): elige cuántos jugadores (2, 3 o 4), la época y si los huecos vacíos
+  los ocupa la IA. Verás en grande el **Código** (4 cifras) y la **Dirección** de tu equipo (la de la VPN va marcada).
+  Pasa el código a tus amigos y pulsa «Empezar» cuando estén en la sala (hace falta al menos uno).
+- **Unirse**: las partidas de tu WiFi aparecen solas; toca una, escribe el código y pulsa «Entrar». Si juegas por VPN, escribe
+  la dirección que te diga el anfitrión (se recuerda la última).
+- Tu nombre es opcional (se guarda). Cada jugador tiene un color: azul, rojo, verde o amarillo.
+- En la partida, arriba a la izquierda, ves los jugadores y un punto de conexión (verde bien, amarillo regular, rojo mal).
+  No hay pausa en red. Si alguien se desconecta, aparece un aviso.
+- Si no entras: «código incorrecto» (pídelo otra vez), «partida llena», «versión distinta» (los dos con la misma versión) o
+  «no se encuentra la partida» (comprueba que estáis en la misma WiFi o VPN y que la dirección es correcta).
+- Seguridad: sin el código nadie puede entrar; la partida solo abre el puerto mientras dura. «Opciones avanzadas» permite
+  cambiar el puerto (UDP 7777; el descubrimiento usa el 7778). El detalle técnico está en `docs/ARQUITECTURA.md` §8b.
 
 ## Contenido del prototipo (v0.1)
 
@@ -127,11 +150,16 @@ Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
 ```bash
 godot --headless --editor --quit                              # importar y comprobar la sintaxis
 godot --headless -- --autotest                                # partida libre IA contra IA (imprime AUTOTEST OK)
+godot --headless -- --autotest-ffa=3                          # partida libre de 3 (o 4) equipos, todo IA (AUTOTEST OK)
+godot --headless -- --autotest-mp[=3]                         # multijugador local: anfitrión + 1 (o 2) invitados (AUTOTEST MP OK)
+xvfb-run -a godot --rendering-driver vulkan --rendering-method mobile -- --lobby-test --screenshot=/tmp/x.png   # pantallas del multijugador (LOBBY TEST OK)
 godot --headless -- --autotest-campaign                       # recorre los 8 capítulos acelerados, la cinemática hasta V2
                                                               # y una derrota aislada (imprime CAMPAIGN AUTOTEST OK;
                                                               # no escribe en user://campana.cfg)
 godot -- --hour=18 --weather=rain                              # fija la hora (0-24) y el clima (clear, cloudy, rain, mist)
 godot -- --finale                                             # cinemática final con una distribución fija
+xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/tmp/x.png --teams=4
+                                                              # capturas de un mapa de 4 equipos: _ffa_mapa, _ffa_centro, _ffa_base0..3
 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --finale --screenshot=/tmp/fin.png
                                                               # capturas: _despegue, _destello, _onda, _ceniza, _estelas, _v2
 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --campaign-shot=/tmp/cap.png

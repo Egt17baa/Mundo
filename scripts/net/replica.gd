@@ -84,8 +84,12 @@ func apply_events(data: PackedByteArray) -> void:
 					cu.team = nt
 					cu.set_selected(false)
 					world.spawn_marker(cu.position, Color(1, 0.95, 0.6), 26.0, 0.9)
+			NetSession.EV_ELIM:
+				world.mark_eliminated(sb.get_u8())
 			NetSession.EV_END:
 				var winner := sb.get_u8()
+				if winner == 255:
+					winner = -1
 				world.elapsed = sb.get_float()
 				var nst := sb.get_u8()
 				for t3 in nst:
@@ -98,7 +102,8 @@ func apply_events(data: PackedByteArray) -> void:
 						st["gathered"] = vals[3]
 				if not world.game_over:
 					world.game_over = true
-					world.game_finished.emit(winner == world.local_team)
+					world.winner_team = winner
+					world.game_finished.emit(winner >= 0 and winner == world.local_team)
 			_:
 				push_error("Replica: evento desconocido %d" % ev)
 				return

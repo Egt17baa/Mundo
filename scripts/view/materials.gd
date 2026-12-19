@@ -40,7 +40,7 @@ static func release_cache() -> void:
 
 ## Color del equipo (el mismo que usan la interfaz y el minimapa).
 static func team_color(team: int) -> Color:
-	return GameData.TEAM_COLORS[clampi(team, 0, GameData.TEAM_COLORS.size() - 1)]
+	return GameData.team_color(team)
 
 
 ## Material PBR de las mallas con color por vértice (edificios, unidades, recursos). Un único ShaderMaterial
