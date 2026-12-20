@@ -17,14 +17,19 @@ juega: con 4 jugadores son unas 13 000 peticiones por hora, así que el día da 
 para partidas entre amigos. Si os quedáis sin cuota ese día, el juego avisa de que el servidor no está disponible y al día
 siguiente vuelve solo, sin cobrar nada.
 
-## Opción A: que Claude lo despliegue (lo más fácil)
+## Opción A: con un botón en GitHub (lo más fácil; la clave nunca sale de GitHub)
 
 1. Crea una cuenta gratuita en <https://dash.cloudflare.com/sign-up> (solo correo y contraseña; no pide tarjeta). Confirma el correo.
 2. Crea un **token de API**: en el panel, arriba a la derecha, tu perfil, **My Profile**, **API Tokens**, **Create Token**; en la
    plantilla **«Edit Cloudflare Workers»** pulsa **Use template**, déjalo todo como está y pulsa **Continue to summary**, **Create Token**.
-3. Copia el token (solo se ve una vez) y pásaselo a Claude **en un formulario seguro** (no lo pegues en un chat público).
-   Claude despliega el relevo, deja la dirección puesta en el juego y te da la nueva versión (APK). Después puedes borrar el token
-   desde el mismo panel.
+   Copia el token (solo se ve una vez).
+3. Guárdalo en GitHub, en tu repositorio: **Settings**, **Secrets and variables**, **Actions**, **New repository secret**.
+   Nombre: `CLOUDFLARE_API_TOKEN`; valor: el token. Pulsa **Add secret**. Queda cifrado: nadie (ni Claude) puede leerlo.
+4. Pestaña **Actions**, **Publicar servidor** (a la izquierda), **Run workflow**, **Run workflow**. En un par de minutos sale en
+   verde y el resumen muestra la **dirección para el juego** (`wss://raices-relevo.….workers.dev`).
+5. Dile a Claude que ya está: la pone en el juego (`RelayConfig.URL`) y sale una versión nueva del APK con «Por internet».
+
+Para actualizar el relevo más adelante, vuelve a pulsar **Run workflow**.
 
 ## Opción B: hacerlo tú a mano
 
