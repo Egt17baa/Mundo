@@ -63,22 +63,28 @@ mejor descubrirlo jugando.
 
 ## Jugar en red (multijugador)
 
-Hasta 4 jugadores, en la misma WiFi o conectados por una VPN (por ejemplo OpenVPN). No hace falta saber de redes.
+Hasta 4 jugadores, **por internet** (con un código, desde cualquier sitio, también con datos móviles), o en la misma WiFi o
+conectados por una VPN. No hace falta saber de redes. En «Multijugador» eliges **¿Dónde jugáis?**: «Por internet» (disponible
+cuando el servidor de relevo está configurado; ver `docs/SERVIDOR.md`) o «En la misma WiFi / VPN».
 
 - **Crear partida** (menú principal, «Multijugador»): elige cuántos jugadores (2, 3 o 4), la época y si los huecos vacíos
-  los ocupa la IA. Verás en grande el **Código** (4 cifras) y la **Dirección** de tu equipo (la de la VPN va marcada).
-  Pasa el código a tus amigos y pulsa «Empezar» cuando estén en la sala (hace falta al menos uno).
-- **Unirse**: las partidas de tu WiFi aparecen solas; toca una, escribe el código y pulsa «Entrar». Si juegas por VPN, escribe
-  la dirección que te diga el anfitrión (se recuerda la última).
+  los ocupa la IA. Por internet verás en grande el **Código** (por ejemplo `K7P4QX-123456`); en WiFi/VPN, un código de 4 cifras
+  y la **Dirección** de tu equipo (la de la VPN va marcada). Pasa el código a tus amigos y pulsa «Empezar» cuando estén en la
+  sala (hace falta al menos uno).
+- **Unirse por internet**: escribe el código de la partida (mayúsculas o minúsculas, el guion es opcional) y pulsa «Entrar».
+- **Unirse en WiFi/VPN**: las partidas de tu WiFi aparecen solas; toca una, escribe el código de 4 cifras y pulsa «Entrar».
+  Si juegas por VPN, escribe la dirección que te diga el anfitrión (se recuerda la última).
 - Tu nombre es opcional (se guarda). Cada jugador tiene un color: azul, rojo, verde o amarillo.
 - En la partida, arriba a la izquierda, ves los jugadores y un punto de conexión (verde bien, amarillo regular, rojo mal).
   No hay pausa en red. Si un invitado se desconecta, aparece un aviso y la IA toma su pueblo (la partida
   sigue para los demás; si se va el anfitrión, termina para todos).
-- Si no entras: «código incorrecto» (pídelo otra vez), «partida llena», «versión distinta» (los dos con la misma versión) o
-  «no se encuentra la partida» (comprueba que estáis en la misma WiFi o VPN y que la dirección es correcta).
-- Seguridad: sin el código nadie puede entrar (el código no viaja por la red) y solo se admiten jugadores de tu WiFi o VPN; tras
-  20 intentos fallidos el código cambia solo. La partida solo abre el puerto mientras dura. «Opciones avanzadas» permite
-  cambiar el puerto (UDP 7777; el descubrimiento usa el 7778). El detalle técnico está en `docs/ARQUITECTURA.md` §8b.
+- Si no entras: «código incorrecto» (pídelo otra vez), «partida llena», «versión distinta» (los dos con la misma versión),
+  «no hay ninguna partida con ese código» (por internet) o «no se encuentra la partida» (en WiFi/VPN: comprueba que estáis
+  en la misma red y que la dirección es correcta).
+- Seguridad: sin el código nadie puede entrar (el PIN no viaja por la red); por internet el tráfico va cifrado y el juego solo
+  va por una conexión cifrada; en WiFi/VPN solo se admiten jugadores de tu red. Tras demasiados intentos fallidos el código cambia
+  solo. En WiFi/VPN, «Opciones avanzadas» permite cambiar el puerto (UDP 7777; el descubrimiento usa el 7778). El detalle técnico
+  está en `docs/ARQUITECTURA.md` §8b; montar el relevo gratuito, en `docs/SERVIDOR.md`.
 
 ## Contenido del prototipo (v0.1)
 
