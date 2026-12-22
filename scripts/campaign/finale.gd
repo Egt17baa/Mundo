@@ -347,7 +347,7 @@ func _collect_views() -> void:
 		tree_pos = tree_view.position
 	else:
 		var ptc = world.get_tc(GameData.PLAYER)
-		tree_pos = Coords.to3(ptc.position, 0.0) + Vector3(4, 0, -6) if ptc != null else Vector3(32, 0, 167)
+		tree_pos = Coords.to3(ptc.position, 0.0) + Vector3(4, 0, -6) if ptc != null else Vector3(52, 0, 187)
 	if arca_view != null:
 		arca_pos = arca_view.position
 	else:
@@ -362,7 +362,7 @@ func _build_silos() -> void:
 	concrete.albedo_color = Color(0.25, 0.25, 0.27)
 	concrete.roughness = 0.9
 	for i in N_SILOS:
-		var pos := Vector3(187.0, 0.0, 14.0 + float(i) * 9.0)
+		var pos := Vector3(206.0, 0.0, 50.0 + float(i) * 9.0)
 		pos.y = Coords.ground_height_m(pos.x, pos.z)
 		var n := Node3D.new()
 		n.position = pos
@@ -830,6 +830,8 @@ func _update_env() -> void:
 	if t >= T_STARS:
 		var k := _sm((t - T_STARS) / 1.2)
 		env.tonemap_exposure = lerpf(0.9, 1.3, k)
+	elif GraphicsSettings.is_compat():
+		env.tonemap_exposure *= 0.62   # OpenGL sale más claro (igual que en `Atmosphere`); el valor base se fija cada fotograma
 	_drive_dome()
 
 
@@ -922,8 +924,8 @@ func _update_camera(dt: float) -> void:
 	elif t < T_PAD:
 		shot = 1
 		var k := (t - T_SILOS) / (T_PAD - T_SILOS)
-		var s0 := Vector3(187.0, 0.0, 36.5)
-		want_pos = Vector3(lerpf(160.0, 168.0, k), 8.5 - 2.0 * k, lerpf(64.0, 58.0, k))
+		var s0 := Vector3(206.0, 0.0, 72.5)
+		want_pos = Vector3(lerpf(180.0, 188.0, k), 8.5 - 2.0 * k, lerpf(84.0, 78.0, k))
 		want_tgt = s0 + Vector3(0, 4.0 + 2.0 * k, 0)
 		rate = 30.0
 	elif t < T_HIGH:
@@ -936,8 +938,8 @@ func _update_camera(dt: float) -> void:
 		rate = 30.0 if t < T_PAD + 0.1 else 3.0
 	elif t < T_IMPACT + 2.2:
 		shot = 3
-		want_pos = Vector3(100.0 + sin(t * 0.25) * 6.0, 150.0, 208.0)
-		want_tgt = Vector3(100.0, 2.0, 94.0)
+		want_pos = Vector3(120.0 + sin(t * 0.25) * 6.0, 165.0, 235.0)
+		want_tgt = Vector3(120.0, 2.0, 114.0)
 		rate = 1.1
 	elif t < T_STARS:
 		shot = 4
@@ -1050,7 +1052,7 @@ func _spawn_missiles() -> void:
 			to = targets[_rng.randi() % targets.size()]
 		else:
 			var side := 1.0 if i % 4 < 2 else -1.0
-			to = Vector3(100.0 + side * _rng.randf_range(10.0, 75.0), 0.0, 100.0 + _rng.randf_range(-70.0, 70.0))
+			to = Vector3(120.0 + side * _rng.randf_range(10.0, 75.0), 0.0, 120.0 + _rng.randf_range(-70.0, 70.0))
 		var launch := T_HIGH + 0.4 + float(i) * 0.4
 		var arrive := T_IMPACT - 0.25 + _rng.randf_range(0.0, 0.5)
 		var node := Node3D.new()

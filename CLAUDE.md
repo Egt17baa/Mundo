@@ -1,6 +1,6 @@
 # Raíces de Aldar — instrucciones para Claude
 
-RTS en 3D hecho con Godot 4.3 (GDScript) para Android y PC. Arquitectura: `docs/ARQUITECTURA.md`. Historia y campaña: `docs/HISTORIA.md`. Contenido y controles: `README.md`. Balance: `scripts/data.gd`.
+RTS en 3D hecho con Godot 4.8 (GDScript) para Android y PC. Arquitectura: `docs/ARQUITECTURA.md`. Historia y campaña: `docs/HISTORIA.md`. Contenido y controles: `README.md`. Balance: `scripts/data.gd`.
 
 El usuario ha delegado el diseño del juego: decide tú las mecánicas nuevas, con coherencia con lo que ya hay. Prioridades: 3D bonito, buena jugabilidad en el móvil y cero errores.
 
@@ -39,7 +39,7 @@ grep -E "SCRIPT ERROR|Parse Error|Failed to load|Invalid (call|get|set)" /tmp/*.
 xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/tmp/shot.png   # capturas
 ```
 
-En la nube, Godot no viene instalado: descarga `Godot_v4.3-stable_linux.x86_64.zip` de las releases de GitHub de godotengine en `$HOME/godot` y enlázalo en `/usr/local/bin/godot`. Revisa las capturas (Read sobre el PNG) tras cada cambio visual.
+En la nube, Godot no viene instalado: descarga `Godot_v4.8-stable_linux.x86_64.zip` de las releases de GitHub de godotengine en `$HOME/godot` y enlázalo en `/usr/local/bin/godot`. Revisa las capturas (Read sobre el PNG) tras cada cambio visual.
 
 ## Reglas de código
 - GDScript tipado cuando sea posible; los comentarios, los textos del juego y la documentación, en español (como el código existente).

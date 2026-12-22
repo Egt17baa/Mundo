@@ -24,6 +24,10 @@ const L_NINGUNA := -1
 static var domain := 0
 ## Pistas de material por color (las registra `BuildingModel.palette`): lista de [Color, capa].
 static var _hints: Array = []
+## Alfa que marca un color como luminoso (líneas, visores, vetas): el shader lo dibuja emisivo (UV2.x = -1).
+const GLOW_A := 0.5
+## Si no es -2, todas las piezas usan esta capa de textura (edificios de las épocas Digital e IA: vidrio, cerámica...).
+static var force_layer := -2
 
 
 static func _prim(name: String) -> PrimitiveMesh:
@@ -107,6 +111,10 @@ static func _prim(name: String) -> PrimitiveMesh:
 
 
 ## Libera las cachés estáticas (se llama antes de salir para no dejar recursos vivos tras el cierre del renderizador).
+static func glow(c: Color) -> Color:
+	return Color(c.r, c.g, c.b, GLOW_A)
+
+
 static func release_caches() -> void:
 	_prims.clear()
 	_meshes.clear()
@@ -126,12 +134,17 @@ static func part(st: SurfaceTool, shape: String, xf: Transform3D, col: Color) ->
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 	var nb := xf.basis.inverse().transposed()
+	var is_glow := absf(col.a - GLOW_A) < 0.01
+	if is_glow:
+		col.a = 1.0
 	st.set_color(col.srgb_to_linear())   # los colores de vértice se interpretan como lineales
-	var layer := classify(col)
+	var layer := L_NINGUNA if is_glow else (classify(col) if force_layer == -2 else force_layer)
 	var uv := Vector2(float(layer + 1), (2.4 if domain == 1 else (1.3 if domain == 3 else 1.0)))
 	var uv2 := Vector2(1.0 if layer == L_NINGUNA and _is_foliage(col) and domain != 1 and domain != 3 and domain != 4 else 0.0, 1.0)
 	if domain == 3 and col.s > 0.16:
 		uv2.y = 0.5   # chapa pintada: metálico reducido
+	if is_glow:
+		uv2 = Vector2(-1.0, 0.0)
 	for i in idx:
 		st.set_normal((nb * ns[i]).normalized())
 		st.set_uv(uv)

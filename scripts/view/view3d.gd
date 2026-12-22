@@ -194,6 +194,10 @@ func _make_environment() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.35
 	env.glow_bloom = 0.05
+	# Fijados a mano: Godot 4.6 cambió los valores por defecto (mezcla y niveles) y el brillo saldría distinto.
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	for i in 7:
+		env.set_glow_level(i, 1.0 if i == 2 or i == 4 else 0.0)
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.82, 0.82, 0.8)
 	env.fog_density = 0.0   # la neblina de distancia la pintan los shaders (`g_fog`, ver `weather_common.gdshaderinc`)
@@ -266,7 +270,7 @@ func _make_terrain() -> void:
 	var col_noise2 := FastNoiseLite.new()
 	col_noise2.seed = 5
 	col_noise2.frequency = 0.17
-	var bases := [Coords.to3(Vector2(520, World.MAP_SIZE.y - 520)), Coords.to3(Vector2(World.MAP_SIZE.x - 520, 520))]
+	var bases := [Coords.to3(World.base_pos(0)), Coords.to3(World.base_pos(1))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for j in nz + 1:
@@ -404,7 +408,7 @@ func _make_decor() -> void:
 	_decor_mat.set_shader_parameter("map_size_m", Coords.map_m())
 	_decor_mat.set_shader_parameter("fog_on", false)
 	var m := Coords.map_m()
-	var bases := [Vector2(520, World.MAP_SIZE.y - 520) / Coords.PX_PER_M, Vector2(World.MAP_SIZE.x - 520, 520) / Coords.PX_PER_M]
+	var bases := [World.base_pos(0) / Coords.PX_PER_M, World.base_pos(1) / Coords.PX_PER_M]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
 	var tuft_cols := [Color(0.36, 0.5, 0.22), Color(0.5, 0.6, 0.3), Color(0.58, 0.56, 0.3)]

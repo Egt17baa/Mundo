@@ -20,6 +20,13 @@ var target_gatherers := false
 var navy_on := true
 var fleet_cap_camp := 3
 var fleet_attacking := false
+## Aviación: sale unos segundos después que las tropas (vuela mucho más deprisa) y así llegan a la vez.
+var air_wait := 0
+var air_goal := Vector2.INF
+## Aeronave que está ahorrando para fabricar ("" = por decidir).
+var air_next := ""
+var reserve_t := 0
+var reserve_planes := 0
 var fleet_go := true   # en campaña la flota solo sale a atacar con las oleadas (o el contraataque)
 var fleet_cd := 0.0
 var port_cd := 0.0
@@ -113,6 +120,7 @@ func _think() -> void:
 	var ships: Array = []
 	var fishers: Array = []
 	var religious := 0
+	var planes := 0
 	for u in world.team_units(team):
 		if u.ai_ignore:
 			continue
@@ -126,6 +134,8 @@ func _think() -> void:
 			army.append(u)
 			if u.is_religious():
 				religious += 1
+			elif u.is_air:
+				planes += 1
 	var pop: int = world.pop(team)
 	var cap: int = world.pop_cap(team)
 
@@ -151,6 +161,10 @@ func _think() -> void:
 		_build("taller", villagers, tc.position)
 	if ep >= 5 and _count("fabrica") == 0:
 		_build("fabrica", villagers, tc.position)
+	if ep >= 8 and _count("centro_datos") == 0 and not _building_in_progress("centro_datos"):
+		_build("centro_datos", villagers, tc.position, 150.0, 420.0)
+	if ep >= 8 and _count("aerodromo") == 0 and not _building_in_progress("aerodromo"):
+		_build("aerodromo", villagers, tc.position, 160.0, 460.0)
 	if navy_on and _count("puerto") == 0 and not _building_in_progress("puerto") \
 			and villagers.size() >= (6 if difficulty >= 2 else 8) and world.res(team, "wood") >= 190.0:
 		port_cd -= 1.0
@@ -169,6 +183,19 @@ func _think() -> void:
 					if _build("almacen", villagers, r.position, 50.0, 120.0):
 						break
 
+	# 3b. Obras propias sin constructor (los mataron o los reclamaron): se retoman de una en una.
+	for b in world.team_buildings(team):
+		if b.complete:
+			continue
+		var busy := false
+		for v in villagers:
+			if v.state == Unit.State.BUILD and (v.target == b or world.replica):
+				busy = true
+				break
+		if not busy:
+			_assign_builders(b, villagers, 1)
+			break
+
 	# 4. Avanzar de época
 	if world.can_advance(team) and villagers.size() >= 8 + ep * 3:
 		_advance()
@@ -177,14 +204,40 @@ func _think() -> void:
 	# Ahorra para la siguiente época salvo que ya tenga un ejército mínimo o le ataquen.
 	var saving: bool = world.can_advance(team) and villagers.size() >= 8 + ep * 3 \
 		and army.size() >= 4 and world.find_enemy_near(team, tc.position, 700.0) == null
+	# Desde la Edad Digital reserva oro para el Centro de datos, el Aeródromo y un mínimo de aeronaves: con el ejército
+	# básico hecho y sin enemigos cerca, solo produce el Aeródromo.
+	var reserve: bool = ep >= 8 and army.size() - planes >= 8 and planes < 2 + difficulty \
+		and world.find_enemy_near(team, tc.position, 700.0) == null
+	# Tope: si en 60 s no consigue otra aeronave (falta un recurso, obra parada...), vuelve a producir tropas 90 s.
+	if planes > reserve_planes:
+		reserve_t = 0
+	reserve_planes = planes
+	if reserve_t < 0:
+		reserve_t += 1
+		reserve = false
+	elif reserve:
+		reserve_t += 1
+		if reserve_t > 60:
+			reserve_t = -90
 	if villagers.size() >= 6 and not saving:
 		for b in world.team_buildings(team):
+			if reserve and b.kind != "aerodromo":
+				continue
 			if b.kind == "centro" or b.kind == "puerto" or not b.complete or b.queue.size() >= 2:
 				continue
 			if b.kind == "templo" and religious + b.queue.size() >= 1 + difficulty:
 				continue
+			if b.kind == "aerodromo" and planes + b.queue.size() >= 3 + 2 * difficulty:
+				continue
 			var options: Array = b.trainable_units()
 			if options.is_empty():
+				continue
+			if b.kind == "aerodromo":
+				if air_next == "" or not options.has(air_next):
+					air_next = _pick_plane(options)
+				if world.can_afford(team, GameData.UNITS[air_next]["cost"]):
+					_enq(b, air_next)
+					air_next = ""
 				continue
 			# Preferir las unidades de la época más reciente
 			var best_ep := 0
@@ -209,8 +262,22 @@ func _think() -> void:
 	var threat = world.find_enemy_near(team, tc.position, 700.0)
 	if threat != null:
 		for u in army:
-			if u.state == Unit.State.IDLE or (u.state == Unit.State.MOVE and not u.attack_move):
+			if (u.state == Unit.State.IDLE or (u.state == Unit.State.MOVE and not u.attack_move)) and world.can_attack(u, threat):
 				_attack(u, threat)
+	# Aeronaves enemigas sobre la base: salen a por ellas las propias (el resto dispara a lo que se le acerca).
+	for u in army:
+		if u.is_air and u.state == Unit.State.IDLE:
+			var raider = world.find_enemy_near(team, tc.position, 900.0, true, u)
+			if raider != null:
+				_attack(u, raider)
+
+	if air_goal.x < INF:
+		air_wait -= 1
+		if air_wait <= 0:
+			for u in army:
+				if u.is_air:
+					_move(u, air_goal, true)
+			air_goal = Vector2.INF
 
 	# 8. Oleadas de ataque
 	if camp:
@@ -222,7 +289,9 @@ func _think() -> void:
 		var target = _attack_target()
 		if target != null:
 			for u in army:
-				_move(u, target.position, true)
+				if not u.is_air:
+					_move(u, target.position, true)
+			_launch_air(target.position)
 			waves_sent += 1
 			wave_timer = [220.0, 160.0, 110.0][difficulty]
 			wave_size += 2 + difficulty
@@ -412,6 +481,34 @@ func _naval_target(center: Vector2, lead):
 	return best
 
 
+## Siguiente aeronave: de la edad más reciente; la nave nodriza, solo si ya puede pagarla y no tiene otra.
+func _pick_plane(options: Array) -> String:
+	var best_ep := 0
+	for k in options:
+		best_ep = maxi(best_ep, int(GameData.UNITS[k]["epoch"]))
+	var cands: Array = []
+	for k in options:
+		if int(GameData.UNITS[k]["epoch"]) < best_ep:
+			continue
+		if k == "nodriza":
+			if not world.can_afford(team, GameData.UNITS[k]["cost"]):
+				continue
+			var owned := false
+			for u in world.team_units(team):
+				owned = owned or u.kind == k
+			if owned:
+				continue
+		cands.append(k)
+	return cands[randi() % cands.size()]
+
+
+## Programa la salida de las aeronaves para que lleguen con las tropas (que avanzan a unos 90 px/s).
+func _launch_air(goal: Vector2) -> void:
+	var tc = world.get_tc(team)
+	air_goal = goal
+	air_wait = int((tc.position.distance_to(goal) if tc != null else 1500.0) / 160.0)
+
+
 ## Oleada de campaña. En las últimas oleadas (aggression ≥ 0,6) parte del ejército va a por el Árbol Madre.
 func _send_wave(army: Array, everything: bool) -> void:
 	var target = _attack_target()
@@ -426,10 +523,11 @@ func _send_wave(army: Array, everything: bool) -> void:
 	if target_gatherers:
 		victim = _gatherer_target()
 	var i := 0
+	_launch_air(target.position)
 	for u in army:
 		if i >= n_send:
 			break
-		if u.is_religious():
+		if u.is_religious() or u.is_air:
 			continue
 		if final_waves and tree != null and i % 2 == 1:
 			_attack(u, tree)

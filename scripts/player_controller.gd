@@ -70,7 +70,7 @@ func pick_screen(sp: Vector2, tol: float):
 	for u in world.units:
 		if not u.visible:
 			continue
-		var d := sp.distance_to(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5))
+		var d := sp.distance_to(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5 + u.alt))
 		if d <= tol and d < bd:
 			bd = d
 			best = u
@@ -263,7 +263,7 @@ func _box_select(a: Vector2, b: Vector2, additive: bool) -> void:
 	var rect := Rect2(a, Vector2.ZERO).expand(b)
 	var found: Array = []
 	for u in world.team_units(world.local_team):
-		if u.visible and rect.has_point(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5)):
+		if u.visible and rect.has_point(cam.world_to_screen(u.position, UnitModel.height_of(u) * 0.5 + u.alt)):
 			found.append(u)
 	if additive:
 		for s in selection:

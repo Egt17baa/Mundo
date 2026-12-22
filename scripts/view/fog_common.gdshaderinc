@@ -2,7 +2,7 @@
 // ruido de valor y niebla de guerra suave (textura de Fog, canal alfa = oscuridad).
 uniform sampler2D fog_tex : filter_linear, repeat_disable;
 uniform bool fog_on = false;
-uniform vec2 map_size_m = vec2(200.0, 200.0);
+uniform vec2 map_size_m = vec2(240.0, 240.0);
 
 float fx_hash(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -30,6 +30,9 @@ float fog_value(vec2 xz) {
 	vec2 uv = clamp(xz / map_size_m, vec2(0.0), vec2(1.0));
 	float f = texture(fog_tex, uv).a;
 	f += (fx_noise(xz * 0.45) - 0.5) * 0.08;
+	// Fuera del mapa jugable la vista se cierra enseguida: sin esto, el borde de la textura se estira en franjas rectas.
+	vec2 o = max(max(-xz, xz - map_size_m), vec2(0.0));
+	f = mix(f, 1.0, smoothstep(0.5, 5.0, length(o) + (fx_noise(xz * 0.35) - 0.5) * 2.0));
 	return f;
 }
 

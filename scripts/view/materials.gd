@@ -166,14 +166,15 @@ static func ghost(ok: bool) -> StandardMaterial3D:
 	return m
 
 
-## Capa blanca translúcida que se superpone al modelo al recibir daño.
+## Capa cálida translúcida que se superpone al modelo al recibir daño.
 static func flash() -> StandardMaterial3D:
 	var key := ["flash"]
 	if _cache.has(key):
 		return _cache[key]
 	var m := StandardMaterial3D.new()
-	# Destello tenue: en una refriega hay muchos golpes a la vez y uno fuerte convertía a las tropas en siluetas blancas.
-	m.albedo_color = Color(1, 1, 1, 0.22)
+	# Destello tenue: en una refriega hay muchos golpes a la vez y uno blanco o fuerte
+	# convertía a los vehículos (que reciben daño sin parar) en siluetas blancas como de plomo.
+	m.albedo_color = Color(1.0, 0.62, 0.35, 0.10)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cache[key] = m

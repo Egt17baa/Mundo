@@ -2,7 +2,7 @@ extends Node
 ## Punto de entrada: crea el mundo (lógica 2D invisible), la vista 3D, la cámara, la IA, los controles y la interfaz.
 ## Con el argumento "-- --autotest" juega una partida IA contra IA acelerada y sale
 ## (lo usa la integración continua para comprobar que el juego funciona).
-## Otros modos de prueba: "-- --autotest-campaign" (recorre los 8 capítulos de la campaña),
+## Otros modos de prueba: "-- --autotest-campaign" (recorre los 10 capítulos de la campaña),
 ## "-- --finale [--screenshot=/ruta.png]" (cinemática final con una distribución fija)
 ## y "-- --campaign-shot=/ruta.png" (capturas de una diapositiva y del panel de objetivos).
 
@@ -34,6 +34,7 @@ var in_campaign := false
 var chapter_idx := -1
 var finale_mode := false
 var autotest_campaign := false
+var ac_failed := false
 # Multijugador (scripts/net/)
 var net: NetSession
 var lobby_ui: LobbyUi
@@ -41,10 +42,6 @@ var mp_test: MpTest
 var autotest_mp := false
 var autotest_mp_client := false
 var autotest_mp_intruder := false
-## Juego por internet (relevo): `--autotest-mp-online[=N]`, `--online`, `--code=SALA-PIN`, `--relay=URL`.
-var autotest_mp_online := false
-var online_mode := false
-var online_code := ""
 ## `--autotest-ffa=N`: partida de 3 o 4 equipos, todo IA (0 = no). `--teams=N`: equipos del modo captura.
 ## `--autotest-mp=N`: jugadores de la prueba de red (anfitrión + N - 1 invitados).
 var autotest_ffa := 0
@@ -66,22 +63,7 @@ func _ready() -> void:
 	autotest_mp = args.has("--autotest-mp")
 	autotest_mp_client = args.has("--autotest-mp-client")
 	autotest_mp_intruder = args.has("--autotest-mp-intruder")
-	online_mode = args.has("--online")
-	if args.has("--autotest-mp-online"):
-		autotest_mp = true
-		autotest_mp_online = true
-		online_mode = true
 	for a in args:
-		if a.begins_with("--autotest-mp-online="):
-			mp_players = clampi(int(a.substr(21)), 2, GameData.MAX_TEAMS)
-			autotest_mp = true
-			autotest_mp_online = true
-			online_mode = true
-		elif a.begins_with("--relay="):
-			RelayConfig.set_override(a.substr(8))
-		elif a.begins_with("--code="):
-			online_code = a.substr(7)
-			online_mode = true   # un código de sala implica juego por internet
 		if a.begins_with("--autotest-ffa="):
 			autotest_ffa = clampi(int(a.substr(15)), 3, GameData.MAX_TEAMS)
 			autotest = true
@@ -180,7 +162,7 @@ func _ready() -> void:
 	elif args.has("--lobby-test") or args.has("--lobby-test-guest"):
 		hud.menu_panel.visible = false
 		lobby_ui.run_test(args.has("--lobby-test-guest"), join_ip, net_port, args, shot_path)
-	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "" or online_code != "":
+	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "":
 		_start_net_cli(join_ip)
 	elif autotest or shot_path != "":
 		_start_game(1)
@@ -340,10 +322,14 @@ func _take_screenshots() -> void:
 	world.spawn_building(GameData.PLAYER, "templo", show_at + Vector2(-60, -10), true)
 	world.spawn_building(GameData.PLAYER, "fabrica", show_at + Vector2(-60, 120), true)
 	world.spawn_building(GameData.PLAYER, "taller", show_at + Vector2(360, 250), true)
+	world.spawn_building(GameData.PLAYER, "centro_datos", show_at + Vector2(330, -40), true)
+	world.spawn_building(GameData.ENEMY, "silo", show_at + Vector2(430, 30), true)
+	world.spawn_building(GameData.ENEMY, "antena", show_at + Vector2(450, 120), true)
 	var kinds := ["rodelero", "piquero", "arcabucero", "coracero", "canon", "predicador",
 		"granadero", "fusilero", "husar", "artilleria", "misionero", "aldeano",
 		"soldado", "ametrallador", "antitanque", "tanque", "obus", "capellan",
-		"comando", "bazuca", "tanque_moderno", "lanzamisiles", "guia", "monje"]
+		"comando", "bazuca", "tanque_moderno", "lanzamisiles", "guia", "monje",
+		"operador", "dron", "blindado_digital", "lanzacohetes", "mediador", "androide", "enjambre", "coloso", "riel", "oraculo"]
 	var shown: Array = []
 	for i in kinds.size():
 		var u = world.spawn_unit(GameData.PLAYER, kinds[i], show_at + Vector2(30 + (i % 6) * 40, 20 + (i / 6) * 46))
@@ -462,7 +448,8 @@ func _take_water_shots(tc) -> void:
 	world.spawn_building(GameData.PLAYER, "puerto", port_pos, true)
 	# Puntos de agua profunda alrededor del puerto, separados entre sí (los más cercanos, para los barcos pequeños).
 	var order: Array = [[1, "pesquero"], [1, "piragua"], [0, "trirreme"], [1, "trirreme"], [1, "galera"], [0, "galeon"], [1, "galeon"],
-		[1, "fragata"], [0, "destructor"], [1, "destructor"], [1, "submarino"], [0, "submarino"], [1, "crucero"], [0, "crucero"]]
+		[1, "fragata"], [0, "destructor"], [1, "destructor"], [1, "submarino"], [0, "submarino"], [1, "crucero"], [0, "crucero"],
+		[1, "portadrones"], [0, "portadrones"], [1, "leviatan"], [0, "leviatan"]]
 	var spots: Array = []
 	var rr := 130.0
 	while rr < 1500.0 and spots.size() < order.size():
@@ -522,7 +509,7 @@ func _take_water_shots(tc) -> void:
 	# Plano cercano de los barcos grandes (modelos, velas, estelas y destellos).
 	var big: Array = []
 	for u in ships:
-		if Entity.alive(u) and u.kind in ["galeon", "fragata", "destructor", "crucero", "submarino"]:
+		if Entity.alive(u) and u.kind in ["galeon", "fragata", "destructor", "crucero", "submarino", "portadrones", "leviatan"]:
 			big.append(u)
 	if not big.is_empty():
 		var bc := Vector2.ZERO
@@ -543,7 +530,7 @@ func _take_water_shots(tc) -> void:
 	# El río: isla central y un vado con tropas cruzando (se revela el mapa para ver el cauce entero).
 	if world.fog != null:
 		world.fog._reveal(World.MAP_SIZE * 0.5, 2200.0)
-	var ford := Vector2(31, 34) * World.WATER_CELL + Vector2(16, 16)
+	var ford := world.river_center(1.0 / 3.0)
 	for i in 8:
 		var k := "arquero" if GameData.UNITS.has("arquero") and i % 3 == 0 else ("tanque" if i == 7 and GameData.UNITS.has("tanque") else "soldado")
 		var uu = world.spawn_unit(GameData.PLAYER, k, ford + Vector2(-90 + float(i % 4) * 22, 70 + float(i / 4) * 22))
@@ -804,7 +791,7 @@ func _water_tick(delta: float) -> void:
 	water_viol_t = 0.0
 	for u in world.units:
 		var w := world.water_at(u.position)
-		if (u.is_ship and w == 0) or (not u.is_ship and w == 2):
+		if (u.is_ship and w == 0) or (not u.is_ship and not u.is_air and w == 2):
 			water_viol += 1
 
 
@@ -1098,8 +1085,7 @@ func _finish_autotest(reason: String) -> void:
 # ================================================================ Multijugador
 
 ## Arranque por línea de órdenes: `--host [--players=N] [--era=N]`, `--join=IP --pin=NNNN`, `--port=N` y las pruebas
-## `--autotest-mp[-client|-intruder]`. Por internet: `--online --host` (crea la sala en el relevo), `--online --code=SALA-PIN`
-## (se une) y `--relay=URL` (otro relevo); `--autotest-mp-online[=N]` es la prueba de red con un relevo local.
+## `--autotest-mp[-client|-intruder]`.
 func _start_net_cli(join_ip: String) -> void:
 	var args := OS.get_cmdline_user_args()
 	hud.menu_panel.visible = false
@@ -1115,15 +1101,10 @@ func _start_net_cli(join_ip: String) -> void:
 			era = int(a.substr(6))
 		elif a.begins_with("--name="):
 			net.player_name = a.substr(7)
-	if join_ip != "" or autotest_mp_client or autotest_mp_intruder or (online_mode and online_code != ""):
-		var err := OK
-		if online_mode:
-			err = net.join_online(online_code)
-			print("MP: uniéndose a la sala por internet %s (%s)" % [online_code, error_string(err)])
-		else:
-			var ip := join_ip if join_ip != "" else "127.0.0.1"
-			err = net.join(ip, pin, net_port)
-			print("MP: uniéndose a %s:%d (%s)" % [ip, net_port, error_string(err)])
+	if join_ip != "" or autotest_mp_client or autotest_mp_intruder:
+		var ip := join_ip if join_ip != "" else "127.0.0.1"
+		var err := net.join(ip, pin, net_port)
+		print("MP: uniéndose a %s:%d (%s)" % [ip, net_port, error_string(err)])
 		if err != OK and (autotest_mp_client or autotest_mp_intruder):
 			print("MP: no se pudo unir (%s)" % error_string(err))
 			_quit(1)
@@ -1140,45 +1121,11 @@ func _start_net_cli(join_ip: String) -> void:
 			add_child(mp_test)
 			mp_test.setup(self, true)
 		return
-	var err2 := OK
-	if online_mode:
-		if autotest_mp_online and not RelayConfig.explicit:
-			# Relevo local (subproceso) con la URL de pruebas; solo con --relay=URL explícito se usa ese relevo en su lugar.
-			if MpTest.start_local_relay() < 0:
-				print("AUTOTEST MP FALLO: no se pudo lanzar el relevo local")
-				_quit(1)
-				return
-			# Espera a que el relevo acepte conexiones (arranque de otro proceso de Godot: 1 a 5 s).
-			var ready_relay := false
-			for i in 100:
-				var probe := StreamPeerTCP.new()
-				probe.connect_to_host("127.0.0.1", MpTest.RELAY_PORT)
-				for k in 10:
-					probe.poll()
-					await get_tree().create_timer(0.02, true, false, true).timeout
-				ready_relay = probe.get_status() == StreamPeerTCP.STATUS_CONNECTED
-				probe.disconnect_from_host()
-				if ready_relay:
-					break
-				await get_tree().create_timer(0.1, true, false, true).timeout
-			print("AUTOTEST MP: relevo local %s" % ("listo" if ready_relay else "SIN RESPUESTA"))
-		err2 = net.host_online(players)
-		print("MP: sala por internet pedida a %s (%s); jugadores %d" % [RelayConfig.url(), error_string(err2), players])
-		var waited0 := 0.0
-		while err2 == OK and net.room_code == "" and net.active and waited0 < 15.0:
-			await get_tree().create_timer(0.1, true, false, true).timeout
-			waited0 += 0.1
-		if err2 == OK and net.room_code == "":
-			err2 = ERR_CONNECTION_ERROR
-		if err2 == OK:
-			print("MP: sala por internet %s; jugadores %d" % [net.share_code(), players])
-	else:
-		err2 = net.host(net_port, players)
-		print("MP: anfitrión en el puerto %d (%s); PIN %s; jugadores %d; IPs: %s" % [net_port, error_string(err2), net.pin, players, str(NetSession.local_ips())])
+	var err2 := net.host(net_port, players)
+	print("MP: anfitrión en el puerto %d (%s); PIN %s; jugadores %d; IPs: %s" % [net_port, error_string(err2), net.pin, players, str(NetSession.local_ips())])
 	if err2 != OK:
 		if autotest_mp:
 			print("AUTOTEST MP FALLO: no se pudo crear la partida (%s)" % error_string(err2))
-		MpTest.stop_local_relay()
 		_quit(1)
 		return
 	var params := {"era": era, "lock_era": false, "seed": randi()}
@@ -1191,7 +1138,7 @@ func _start_net_cli(join_ip: String) -> void:
 		var bad := NetSession.make_pin(net.pin.length())
 		while bad == net.pin:
 			bad = NetSession.make_pin(net.pin.length())
-		MpTest.spawn_for(net, net_port, bad, "--autotest-mp-intruder")
+		MpTest.spawn_process(net_port, bad, "--autotest-mp-intruder")
 		# Los invitados legítimos esperan a que el intruso haya sido rechazado (con una sola plaza libre, si el intruso
 		# llegara tarde, ENet lo descartaría en silencio); máximo 10 s.
 		var waited := 0.0
@@ -1200,7 +1147,7 @@ func _start_net_cli(join_ip: String) -> void:
 			waited += 0.25
 		await get_tree().create_timer(0.5, true, false, true).timeout
 		for k in mp_players - 1:
-			var pid := MpTest.spawn_for(net, net_port, net.pin, "--autotest-mp-client")
+			var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
 			print("AUTOTEST MP: invitado %d lanzado (pid %d)" % [k + 1, pid])
 			await get_tree().create_timer(1.0, true, false, true).timeout
 	net.peer_joined.connect(func(_id, _team):
@@ -1324,7 +1271,8 @@ func _start_chapter(idx: int) -> void:
 	var enemy: Dictionary = ch.get("enemy", {})
 	world.campaign_mode = true
 	world.max_epoch = int(ch["max_epoch"])
-	world.buildable_extra = ["arca"] if idx == 7 else []
+	world.buildable_extra = ch.get("buildable", [])
+	world.water_layout = ch.get("water", {})
 	world.tower_mult = [1.0, float(enemy.get("tower_range_mult", 1.0))]
 	var diff := int(ch["difficulty"])
 	world.start(diff, 12345 if autotest_campaign else 0, int(ch["era"]), bool(ch["lock_era"]))
@@ -1363,7 +1311,7 @@ func _start_chapter(idx: int) -> void:
 	controller.active = true
 	hud.on_game_started()
 	campaign_ui.attach_campaign(campaign)
-	if idx == 7:
+	if idx == campaign_script.chapter_count() - 1:
 		sfx.ensure_finale_audio()   # se genera ahora, mientras se leen las diapositivas
 	# Introducción: la partida espera a que se lean las diapositivas.
 	get_tree().paused = true
@@ -1387,7 +1335,7 @@ func _special_focus(kind: String) -> Vector2:
 func _on_interlude(slides: Array) -> void:
 	controller.cancel_place()
 	get_tree().paused = true
-	var focus := _special_focus("santuario")
+	var focus := _special_focus(String(campaign.chapter.get("interlude_focus", "santuario")))
 	campaign_ui.show_slides(slides, "", focus, func():
 		get_tree().paused = false
 		campaign.interlude_closed())
@@ -1481,9 +1429,10 @@ func _on_finale_finished() -> void:
 func _start_finale_mode() -> void:
 	started = true
 	world.campaign_mode = true
-	world.max_epoch = 7
-	world.start(1, 4242, 7, true)
-	sfx.set_music_era(7)
+	world.max_epoch = 9
+	world.water_layout = campaign_script.get_chapter(campaign_script.chapter_count() - 1).get("water", {})
+	world.start(1, 4242, 9, true)
+	sfx.set_music_era(9)
 	view.on_game_started()
 	hud.on_game_started()
 	controller.active = false
@@ -1574,6 +1523,9 @@ func _ac_watchdog() -> void:
 
 
 func _ac_fail(msg: String) -> void:
+	if ac_failed:
+		return   # ya se está cerrando
+	ac_failed = true
 	print("CAMPAIGN AUTOTEST FAIL: ", msg)
 	Engine.time_scale = 1.0
 	_quit(1)
@@ -1616,7 +1568,7 @@ func _ac_run_chapter() -> void:
 		for b in campaign_ui.chapters_box.get_children():
 			if (b as Button).disabled:
 				locked += 1
-		_ac_check(campaign_ui.chapters_box.get_child_count() == 8 and locked == 7, tag + ": la lista de capítulos debe mostrar 7 candados")
+		_ac_check(campaign_ui.chapters_box.get_child_count() == 10 and locked == 9, tag + ": la lista de capítulos debe mostrar 9 candados")
 		campaign_ui.hide_campaign_menu()
 	_ac_check_specials(idx, tag)
 	await _ac_check_enemy(idx, ch, tag)
@@ -1650,7 +1602,7 @@ func _ac_run_chapter() -> void:
 		print("CAMPAIGN AUTOTEST: %s OK (%s)" % [tag, String(ch["title"])])
 		_ac_reload(idx + 1, "chapters")
 		return
-	# Capítulo 8: cinemática final acelerada hasta la pantalla V2.
+	# Último capítulo: cinemática final acelerada hasta la pantalla V2.
 	guard = 0
 	while finale == null or not finale.v2_emitted:
 		guard += 1
@@ -1681,6 +1633,11 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			_ac_check(hud.build_options().has("puerto"), tag + ": el Puerto debe ser construible")
 		4:
 			_ac_check(world.team_buildings(GameData.ENEMY, "torre").size() >= 4, tag + ": faltan las 4 torres kharas")
+			var river_t := 0
+			for tw in world.team_buildings(GameData.ENEMY, "torre"):
+				if world.land_to_water(tw.position) < 160.0:
+					river_t += 1
+			_ac_check(river_t >= 2, tag + ": dos torres deben estar en la orilla, al alcance de los galeones")
 			_ac_check(is_equal_approx(float(world.tower_mult[GameData.ENEMY]), 1.4), tag + ": alcance de torres +40 %")
 		5:
 			_ac_check(world.team_buildings(GameData.ENEMY, "fabrica").size() >= 3, tag + ": faltan las 3 fábricas kharas")
@@ -1691,10 +1648,23 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			sants[0].take_damage(99999.0, null)
 			_ac_check(sants[0].hp == hp0 and not sants[0].dead, tag + ": el santuario debe ser invulnerable")
 			_ac_check(world.find_enemy_near(GameData.ENEMY, sants[0].position, 50.0) == null or true, tag)
+			_ac_check(sants[0].position.distance_to(World.MAP_SIZE * 0.5) < 100.0, tag + ": el santuario debe estar en la isla del centro del río")
 		7:
+			_ac_check(world.team_buildings(GameData.ENEMY, "silo").size() == 3, tag + ": faltan los 3 silos")
+		8:
+			var ants := world.team_buildings(GameData.ENEMY, "antena")
+			_ac_check(ants.size() == 3, tag + ": faltan las 3 antenas")
+			var on_islet := 0
+			for an in ants:
+				for isl in world.islets:
+					if an.position.distance_to(isl) < 70.0:
+						on_islet += 1
+			_ac_check(on_islet == 2, tag + ": dos antenas deben estar en islotes")
+			_ac_check(hud.build_options().has("centro_datos"), tag + ": el Centro de datos debe ser construible")
+		9:
 			_ac_check(hud.build_options().has("arca"), tag + ": el arca debe ser construible en el HUD")
-	if idx != 7:
-		_ac_check(not hud.build_options().has("arca"), tag + ": el arca solo se construye en el capítulo 8")
+	if idx != 9:
+		_ac_check(not hud.build_options().has("arca"), tag + ": el arca solo se construye en el capítulo 10")
 
 
 ## Comprueba los parámetros del enemigo y la lógica de la IA de campaña.
@@ -1769,6 +1739,11 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 				if kind == "arca":
 					_ac_check(campaign.armed.get("arca", false) == false and not campaign.ended, tag + ": sin Arca no debe haber derrota")
 				var pos := _ac_spot(kind, i)
+				if world.fog != null and not world.fog.is_explored_at(pos):
+					# El mapa es aleatorio y la costa puede quedar lejos: un aldeano la explora antes, como en una partida.
+					var scout = world.spawn_unit(GameData.PLAYER, "aldeano", pos)
+					world.fog.update_now()
+					scout.die()
 				var reason := String(world.check_place(GameData.PLAYER, kind, pos))
 				_ac_check(reason == "", tag + ": no se puede construir %s: %s" % [kind, reason])
 				var b = world.place_building(GameData.PLAYER, kind, pos)
@@ -1809,6 +1784,30 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 			for k in int(d.get("n", 1)):
 				var sh = world.spawn_unit(GameData.ENEMY, "piragua", wp + Vector2(30.0 * float(k), 0))
 				sh.die()
+		"sink_convoy":
+			# Un carguero que llega no cuenta como hundido y desaparece sin sumar bajas.
+			campaign.convoy_t = 0.0
+			var gc := 0
+			while campaign.cargos.is_empty() and gc < 200:
+				gc += 1
+				await get_tree().process_frame
+			_ac_check(campaign.cargos.size() == 1, tag + ": debe zarpar un carguero")
+			var lost0: int = world.ships_lost[GameData.ENEMY]
+			campaign.cargos[0].position = campaign.convoy_goal
+			gc = 0
+			while campaign.convoy_arrived == 0 and gc < 200:
+				gc += 1
+				await get_tree().process_frame
+			_ac_check(campaign.convoy_arrived == 1 and campaign.convoy_sunk == 0 and world.ships_lost[GameData.ENEMY] == lost0, tag + ": llegada del carguero")
+			for k in int(d["n"]):
+				campaign.convoy_t = 0.0
+				gc = 0
+				while campaign.cargos.is_empty() and gc < 200:
+					gc += 1
+					await get_tree().process_frame
+				_ac_check(not campaign.cargos.is_empty(), tag + ": debe zarpar otro carguero")
+				campaign.cargos[0].die()
+				await _ac_frames(6)
 		"destroy_tc":
 			var etc = world.get_tc(GameData.ENEMY)
 			if etc != null:
@@ -1874,6 +1873,9 @@ func _ac_capture(o: Dictionary, tag: String) -> bool:
 
 ## Cuenta atrás del Arca: momentos de guion (luz cálida, sirenas y pétalos, cuenta grande).
 func _ac_countdown(o: Dictionary, tag: String) -> void:
+	if (campaign.chapter.get("beats", []) as Array).is_empty():
+		campaign.debug_set_remaining(0.6)
+		return
 	var sun_before: Color = view.sun.light_color
 	campaign.debug_set_remaining(240.8)
 	var g := 0
@@ -1914,9 +1916,9 @@ func _ac_defeat() -> void:
 	_ac_check(campaign.ended and campaign.lost_reason != "", tag + ": la muerte del arbol_madre debe dar derrota")
 	_ac_check(campaign_ui.end_root.visible and campaign_ui.end_title.text == "Derrota", tag + ": debe aparecer el panel de derrota")
 	_ac_check(get_tree().paused and world.game_over, tag + ": la partida debe quedar detenida")
-	# Progreso: el archivo de prueba tiene los 8 capítulos y el real no se ha tocado.
+	# Progreso: el archivo de prueba tiene los 10 capítulos y el real no se ha tocado.
 	var prog: Dictionary = campaign_script.read_progress(AC_FILE)
-	_ac_check((prog["done"] as Array).size() == 8 and int(prog["unlocked"]) == 7, "progreso guardado incompleto: " + str(prog))
+	_ac_check((prog["done"] as Array).size() == 10 and int(prog["unlocked"]) == 9, "progreso guardado incompleto: " + str(prog))
 	var real := ProjectSettings.globalize_path(campaign_script.SAVE_PATH)
 	var mt: int = FileAccess.get_modified_time(real) if FileAccess.file_exists(real) else 0
 	_ac_check(mt == int(Engine.get_meta("ac_real_mtime", 0)), "el autotest no debe escribir en user://campana.cfg")

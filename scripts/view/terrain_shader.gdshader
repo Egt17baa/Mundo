@@ -82,7 +82,15 @@ void fragment() {
 	float w_dirt = clamp(masks.x + smoothstep(0.66, 0.8, macro) * 0.28, 0.0, 1.0);
 	float w_sand = clamp(masks.y, 0.0, 1.0);
 	float w_grass = clamp(1.0 - max(max(w_dirt, w_rock), w_sand), 0.0, 1.0);
-	float mixk = smoothstep(0.35, 0.65, wx_noise(p * 0.035 + 3.0));
+	// Nunca una sola escala pura: donde la mezcla llegaba a 0 se veían las teselas en filas.
+	float mixk = 0.35 + 0.5 * smoothstep(0.35, 0.65, wx_noise(p * 0.035 + 3.0));
+	// Media y Baja (una sola lectura): la tesela se gira y se ondula, y su contraste baja con la cámara lejos.
+	vec2 tp = p;
+	float far = 0.0;
+	if (quality < 2) {
+		tp = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) + vec2(macro, mixk) * 5.0;
+		far = 0.65 * smoothstep(45.0, 130.0, length(VERTEX));
+	}
 
 	vec3 col = vec3(0.0);
 	float rough = 0.0;
@@ -101,23 +109,23 @@ void fragment() {
 		if (wd > best) { l = 1; best = wd; }
 		if (ws > best) { l = 3; best = ws; }
 		if (wr > best) { l = 2; }
-		vec3 a = texture(t_alb, vec3(p * SC[l], float(l))).rgb;
-		col = vc * detail(a, l) * (l == 2 ? 1.15 : 1.0);
+		vec3 a = texture(t_alb, vec3(tp * SC[l], float(l))).rgb;
+		col = vc * mix(detail(a, l), vec3(1.0), far) * (l == 2 ? 1.15 : 1.0);
 		rough = 0.9;
 	} else {
 		if (wg > 0.01) {
-			vec3 a = layer_alb(0, p, mixk).rgb;
-			col += vc * detail(a, 0) * wg;
+			vec3 a = layer_alb(0, tp, mixk).rgb;
+			col += vc * mix(detail(a, 0), vec3(1.0), far) * wg;
 			if (quality > 1) { rough += layer_rgh(0, p) * wg; tn += layer_nrm(0, p, mixk) * wg; } else { rough += 0.9 * wg; }
 		}
 		if (wd > 0.01) {
-			vec3 a = layer_alb(1, p, mixk).rgb;
-			col += vc * detail(a, 1) * 1.05 * wd;
+			vec3 a = layer_alb(1, tp, mixk).rgb;
+			col += vc * mix(detail(a, 1), vec3(1.0), far) * 1.05 * wd;
 			if (quality > 1) { rough += layer_rgh(1, p) * wd; tn += layer_nrm(1, p, mixk) * wd; } else { rough += 0.9 * wd; }
 		}
 		if (ws > 0.01) {
-			vec3 a = layer_alb(3, p, mixk).rgb;
-			col += vc * detail(a, 3) * ws;
+			vec3 a = layer_alb(3, tp, mixk).rgb;
+			col += vc * mix(detail(a, 3), vec3(1.0), far) * ws;
 			if (quality > 1) { rough += layer_rgh(3, p) * ws; tn += layer_nrm(3, p, mixk) * ws; } else { rough += 0.85 * ws; }
 		}
 		if (wr > 0.01) {

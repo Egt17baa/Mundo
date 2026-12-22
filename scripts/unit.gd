@@ -61,6 +61,20 @@ var near_ref := Vector2.ZERO
 var ai_ignore := false
 ## Barco (cls "naval" o "fishing"): se mueve por el agua con world.nav_sea y nunca pisa tierra.
 var is_ship := false
+## Aeronave (cls "air"): vuela en línea recta sobre tierra, mar, árboles y edificios.
+var is_air := false
+## Aeronaves: se queda quieta en el aire (helicóptero, nodriza); las demás no paran nunca y atacan dando pasadas.
+var hover := false
+## Altura de vuelo en metros (solo la usa la vista).
+var alt := 0.0
+var fly_dir := Vector2.RIGHT
+## Punto alrededor del que espera dando vueltas (INF = donde esté).
+var fly_home := Vector2.INF
+## Aviones: ya ha pasado sobre el objetivo y se aleja para dar la vuelta.
+var fly_out := false
+## Suspendidas: menor distancia al destino alcanzada en este viaje.
+var fly_best := INF
+var repair_t := 0.0
 ## Los barcos con papel de bombardeo (galeón, fragata, crucero) hacen daño de asedio contra todo.
 var bombard := false
 ## Objetivo abandonado (inalcanzable) y hasta cuándo no se vuelve a elegir.
@@ -91,6 +105,10 @@ func setup(w, t: int, k: String) -> void:
 	cls = String(def["cls"])
 	epoch_tier = int(def["epoch"])
 	is_ship = cls == "naval" or cls == "fishing"
+	is_air = cls == "air"
+	hover = bool(def.get("hover", false))
+	alt = float(def.get("alt", 0.0))
+	fly_dir = Vector2.from_angle(randf() * TAU)
 	bombard = bool(def.get("bombard", false))
 	heal_rate = float(def.get("heal", 0.0))
 	convert_time = float(def.get("convert", 0.0))
@@ -116,6 +134,8 @@ func is_fishing() -> bool:
 
 ## ¿Puede esta unidad estar en p? Los barcos solo en agua; las de tierra, en todo menos agua profunda.
 func _can_stand(p: Vector2) -> bool:
+	if is_air:
+		return true
 	var w: int = world.water_at(p)
 	return w > 0 if is_ship else w != 2
 
@@ -131,7 +151,10 @@ func _fix_position() -> void:
 func order_move(p: Vector2, aggressive: bool = false) -> void:
 	_nav_clear()
 	state = State.MOVE
-	move_target = world.reachable_point(p, radius, is_ship)
+	move_target = world.clamp_pos(p) if is_air else world.reachable_point(p, radius, is_ship)
+	fly_home = move_target
+	fly_best = INF
+	fly_out = false
 	near_t = 0.0
 	target = null
 	attack_move = aggressive
@@ -156,6 +179,8 @@ func order_attack(e) -> void:
 	state = State.ATTACK
 	target = e
 	attack_move = false
+	fly_out = false
+	fly_home = e.position   # los aviones esperan donde han combatido
 
 
 func order_gather(r) -> void:
@@ -186,6 +211,7 @@ func order_build(b) -> void:
 
 func stop() -> void:
 	_nav_clear()
+	fly_home = position
 	state = State.IDLE
 	target = null
 	attack_move = false
@@ -207,6 +233,8 @@ func _process(delta: float) -> void:
 	match state:
 		State.IDLE:
 			_do_idle()
+			if is_air:
+				_fly_idle(delta)
 		State.MOVE:
 			_do_move(delta)
 		State.ATTACK:
@@ -268,7 +296,14 @@ func _on_damaged(attacker) -> void:
 	if not world.can_attack(self, attacker):
 		return
 	if state == State.IDLE or (state == State.MOVE and attack_move):
+		# A las aeronaves solo se les responde si están a tiro: perseguirlas detendría la marcha.
+		if attacker is Unit and attacker.is_air and not is_air and not _in_reach(attacker, attack_range):
+			return
+		var marching := state == State.MOVE
+		var post := fly_home
 		order_attack(attacker)
+		attack_move = marching   # al acabar, sigue hacia donde iba
+		fly_home = post
 
 
 func _scan_for_enemy() -> bool:
@@ -292,6 +327,22 @@ func _do_idle() -> void:
 
 func _do_move(delta: float) -> void:
 	if attack_move and _scan_for_enemy():
+		return
+	if is_air:
+		# El margen de los aviones supera su radio de giro: con menos podrían dar vueltas al destino sin llegar.
+		var arrived := _fly_to(move_target, delta, 6.0 if hover else maxf(70.0, _turn_radius() * 1.3))
+		if hover and not arrived:
+			# En grupo se empujan y no caben todas en el punto: si deja de acercarse durante 1 s, ha llegado.
+			var left := position.distance_to(move_target)
+			if left < fly_best - 1.0:
+				fly_best = left
+				near_t = 0.0
+			else:
+				near_t += delta
+				arrived = near_t >= 1.0
+		if arrived:
+			state = State.IDLE
+			near_t = 0.0
 		return
 	if _step_to(move_target, delta, 6.0):
 		state = State.IDLE
@@ -319,18 +370,98 @@ func _do_attack(delta: float) -> void:
 	if not world.can_attack(self, target):
 		_drop_target()
 		return
+	if is_air and not hover:
+		_do_pass(delta)
+		return
 	if _in_reach(target, attack_range):
 		var tx: float = target.position.x
 		if absf(tx - position.x) > 1.0:
 			facing = signf(tx - position.x)
 		if cd_timer <= 0.0:
 			_strike(target)
+	elif is_air:
+		_fly_to(target.position, delta, 0.0)
+	elif target is Unit and target.is_air and (not target.hover or world.water_at(target.position) == 2):
+		_drop_target()   # nadie alcanza corriendo a un avión: solo se le dispara si pasa cerca
 	elif is_ship:
 		_chase_by_sea(delta)
 	elif target is Unit and target.is_ship:
 		_drop_target()   # tierra no persigue barcos: solo dispara a los que están al alcance
+	elif world.on_islet(target.position):
+		_approach_islet(delta)
 	else:
 		_step_to(target.position, delta, 0.0, target)
+
+
+# ---------------------------------------------------------------- Vuelo
+
+## Radio de giro (px) de los aviones.
+func _turn_radius() -> float:
+	return speed / float(def.get("turn", 2.0))
+
+
+## Avanza hacia dest sin obstáculos. Las aeronaves que no se quedan quietas giran poco a poco (turn, rad/s).
+## Devuelve true al llegar (a tolerance o menos).
+func _fly_to(dest: Vector2, delta: float, tolerance: float) -> bool:
+	var to := dest - position
+	var d := to.length()
+	if d <= tolerance + 0.5:
+		return true
+	if hover:
+		position += to / d * minf(speed * delta, d)
+	else:
+		fly_dir = fly_dir.rotated(clampf(fly_dir.angle_to(to), -1.0, 1.0) * float(def.get("turn", 2.0)) * delta)
+		position += fly_dir * speed * delta
+	position = world.clamp_pos(position)
+	return false
+
+
+## Espera: los aviones dan vueltas alrededor de su punto; cerca de un Aeródromo propio, todas se reparan.
+func _fly_idle(delta: float) -> void:
+	if state != State.IDLE:
+		return   # acaba de encontrar un enemigo
+	if fly_home.x == INF:
+		fly_home = position
+	if not hover:   # las suspendidas se quedan donde están
+		var rel := position - fly_home
+		var ring: float = _turn_radius() * 1.25
+		var ahead := rel.normalized().rotated(0.7) if rel.length() > 1.0 else fly_dir
+		_fly_to(fly_home + ahead * ring, delta, 0.0)
+	repair_t -= delta
+	if repair_t <= 0.0:
+		repair_t = 1.0
+		if hp < max_hp and world.near_aerodrome(team, position):
+			hp = minf(max_hp, hp + world.AIR_REPAIR)
+
+
+## Ataque en pasadas: se lanza hacia el objetivo, dispara cuando lo tiene delante, lo sobrevuela, se aleja y vuelve.
+func _do_pass(delta: float) -> void:
+	var to: Vector2 = target.position - position
+	var d := to.length()
+	var away: float = _turn_radius() * 2.2
+	if fly_out:
+		_fly_to(position + fly_dir * 100.0, delta, 0.0)
+		# En el borde del mapa no hay sitio para alejarse más: da la vuelta ya.
+		if d > away or world.clamp_pos(position + fly_dir * 20.0).distance_to(position) < 12.0:
+			fly_out = false
+	else:
+		_fly_to(target.position, delta, 0.0)
+		# Demasiado cerca y de lado no puede encararlo (daría vueltas sin fin): se aleja y vuelve.
+		if d < 26.0 or (d < away and absf(fly_dir.angle_to(to)) > 1.0):
+			fly_out = true
+	if cd_timer <= 0.0 and _in_reach(target, attack_range) and (bombard or absf(fly_dir.angle_to(to)) < 0.7):
+		_strike(target)
+
+
+## Objetivo en un islote: a pie no se llega. Va a la orilla si desde allí lo alcanza; si no, lo deja.
+func _approach_islet(delta: float) -> void:
+	var shore: Vector2 = world.mainland_near(target.position)
+	if shore.distance_to(target.position) - float(target.radius) > attack_range - 4.0 or position.distance_to(shore) < 20.0:
+		if team == world.local_team:
+			world.notify_once("islote", "A pie no se llega al islote: usa barcos, aviones o artillería de largo alcance.", 8.0)
+		_drop_target()
+		return
+	_step_to(shore, delta, 0.0)
 
 
 ## Abandona el objetivo (inalcanzable) y no lo vuelve a elegir durante unos segundos.
@@ -424,6 +555,8 @@ func _strike(e) -> void:
 	attack_anim = 0.25
 	var tcls: String = e.cls
 	var dmg: float = atk * GameData.damage_mult("siege" if bombard else cls, tcls)
+	if e is Unit and e.is_air:
+		dmg *= float(def.get("anti_air", 1.0))
 	if def.has("vs"):
 		dmg *= float(def["vs"].get(e.kind, 1.0))
 	if attack_range > 40.0:
@@ -684,7 +817,7 @@ func _separate(delta: float) -> void:
 	var p0 := position
 	var push := Vector2.ZERO
 	for o in world.units_near(position):
-		if o == self or o.dead or o.is_ship != is_ship:
+		if o == self or o.dead or o.is_ship != is_ship or o.is_air != is_air:
 			continue
 		var diff: Vector2 = position - o.position
 		var min_d: float = radius + o.radius
@@ -696,6 +829,9 @@ func _separate(delta: float) -> void:
 			var d := sqrt(d2)
 			push += diff / d * (min_d - d) * 0.5
 	position += push * minf(1.0, delta * 10.0)
+	if is_air:
+		position = world.clamp_pos(position)
+		return
 	if is_ship:
 		position = world.clamp_pos(position)
 		if not _can_stand(position):

@@ -1,10 +1,10 @@
 # Raíces de Aldar
 
 Juego de estrategia en tiempo real (RTS) gratuito para **Android** y **PC**: recoge recursos,
-construye tu ciudad, avanza de la **Edad de Piedra** a la **Edad Media** y destruye el
+construye tu ciudad, avanza de la **Edad de Piedra** a la **Edad de la Inteligencia Artificial** y destruye el
 Centro Urbano enemigo.
 
-Hecho con [Godot 4.3](https://godotengine.org) (gratis y de código abierto). Los gráficos
+Hecho con [Godot 4.8](https://godotengine.org) (gratis y de código abierto). Los gráficos
 se dibujan por código, así que no hace falta ningún recurso de pago.
 
 ## Cómo jugar en el móvil (Android)
@@ -16,8 +16,11 @@ se dibujan por código, así que no hace falta ningún recurso de pago.
 
 En PC: descarga `RaicesDeAldar-Windows.zip` o `RaicesDeAldar-Linux.zip` desde la misma página.
 
-> **Requisito:** el móvil debe soportar **Vulkan** (Android 7+ con GPU compatible). Con Godot 4.3 el juego no tiene
-> recurso automático a OpenGL: en un móvil sin Vulkan no arrancará.
+Esa descarga solo se actualiza desde la rama `main`. Las demás ramas pasan las mismas pruebas y dejan sus ejecutables
+en su compilación (pestaña **Actions** → la compilación → **Artifacts** → `RaicesDeAldar`).
+
+> **Requisito:** Android 7 o superior. Lo ideal es un móvil con **Vulkan**; si no lo tiene, Godot 4.8 cambia solo a OpenGL
+> y el juego funciona con menos efectos (comprobado en PC, sin probar en un móvil real).
 
 > El APK va firmado con una clave de depuración: sirve para jugar tú, no para publicarlo en Google Play.
 
@@ -37,7 +40,7 @@ En PC: descarga `RaicesDeAldar-Windows.zip` o `RaicesDeAldar-Linux.zip` desde la
 
 ## Campaña: «La Crónica del Árbol Madre»
 
-Desde el menú principal, **Campaña** abre la lista de 8 capítulos, uno por época (los que aún no has
+Desde el menú principal, **Campaña** abre la lista de 10 capítulos, uno por época (los que aún no has
 desbloqueado aparecen con candado). **Partida libre** es el modo de siempre, con épocas y dificultad a elegir.
 
 **Partida libre y multijugador con 2 a 4 equipos** (todos contra todos; la campaña sigue siendo Aldaros contra Kharos).
@@ -51,7 +54,7 @@ Aren y Kael, se salvaron abrazados a las raíces de un árbol inmenso. Discutier
 separaron para siempre. Tú diriges al pueblo de Aren, los **Aldaros** (azul), junto al **Árbol Madre**, que
 crece con cada época; enfrente están los descendientes de Kael, los **Kharos** (rojo). Cada capítulo tiene
 objetivos por fases, una introducción y un epílogo. Si pierdes el Centro Urbano **o el Árbol Madre**
-(y, en el último capítulo, el Arca), el capítulo se pierde. Lo que ocurre al final de la crónica,
+(o el Centro de datos en el capítulo 9 y el Arca en el último, cuando ya están terminados), el capítulo se pierde. Lo que ocurre al final de la crónica,
 mejor descubrirlo jugando.
 
 - **Objetivos**: panel plegable arriba a la izquierda con casillas; cada fase se activa al completar la anterior.
@@ -63,42 +66,56 @@ mejor descubrirlo jugando.
 
 ## Jugar en red (multijugador)
 
-Hasta 4 jugadores, **por internet** (con un código, desde cualquier sitio, también con datos móviles), o en la misma WiFi o
-conectados por una VPN. No hace falta saber de redes. En «Multijugador» eliges **¿Dónde jugáis?**: «Por internet» (disponible
-cuando el servidor de relevo está configurado; ver `docs/SERVIDOR.md`) o «En la misma WiFi / VPN».
+Hasta 4 jugadores, en la misma WiFi o conectados por una VPN (para jugar a distancia, ver «Jugar a distancia con Tailscale»).
+No hace falta saber de redes.
 
 - **Crear partida** (menú principal, «Multijugador»): elige cuántos jugadores (2, 3 o 4), la época y si los huecos vacíos
-  los ocupa la IA. Por internet verás en grande el **Código** (por ejemplo `K7P4QX-123456`); en WiFi/VPN, un código de 4 cifras
-  y la **Dirección** de tu equipo (la de la VPN va marcada). Pasa el código a tus amigos y pulsa «Empezar» cuando estén en la
-  sala (hace falta al menos uno).
-- **Unirse por internet**: escribe el código de la partida (mayúsculas o minúsculas, el guion es opcional) y pulsa «Entrar».
-- **Unirse en WiFi/VPN**: las partidas de tu WiFi aparecen solas; toca una, escribe el código de 4 cifras y pulsa «Entrar».
+  los ocupa la IA. Verás en grande un **Código** de 4 cifras y la **Dirección** de tu equipo (la de la VPN va marcada).
+  Pasa el código a tus amigos y pulsa «Empezar» cuando estén en la sala (hace falta al menos uno).
+- **Unirse**: las partidas de tu WiFi aparecen solas; toca una, escribe el código de 4 cifras y pulsa «Entrar».
   Si juegas por VPN, escribe la dirección que te diga el anfitrión (se recuerda la última).
 - Tu nombre es opcional (se guarda). Cada jugador tiene un color: azul, rojo, verde o amarillo.
 - En la partida, arriba a la izquierda, ves los jugadores y un punto de conexión (verde bien, amarillo regular, rojo mal).
   No hay pausa en red. Si un invitado se desconecta, aparece un aviso y la IA toma su pueblo (la partida
   sigue para los demás; si se va el anfitrión, termina para todos).
-- Si no entras: «código incorrecto» (pídelo otra vez), «partida llena», «versión distinta» (los dos con la misma versión),
-  «no hay ninguna partida con ese código» (por internet) o «no se encuentra la partida» (en WiFi/VPN: comprueba que estáis
-  en la misma red y que la dirección es correcta).
-- Seguridad: sin el código nadie puede entrar (el PIN no viaja por la red); por internet el tráfico va cifrado y el juego solo
-  va por una conexión cifrada; en WiFi/VPN solo se admiten jugadores de tu red. Tras demasiados intentos fallidos el código cambia
-  solo. En WiFi/VPN, «Opciones avanzadas» permite cambiar el puerto (UDP 7777; el descubrimiento usa el 7778). El detalle técnico
-  está en `docs/ARQUITECTURA.md` §8b; montar el relevo gratuito, en `docs/SERVIDOR.md`.
+- Si no entras: «código incorrecto» (pídelo otra vez), «partida llena», «versión distinta» (los dos con la misma versión)
+  o «no se encuentra la partida» (comprueba que estáis en la misma WiFi o VPN y que la dirección es correcta).
+- Seguridad: sin el código nadie puede entrar (el PIN no viaja por la red) y solo se admiten jugadores de tu red local o VPN.
+  Tras demasiados intentos fallidos el código cambia solo. «Opciones avanzadas» permite cambiar el puerto (UDP 7777; el
+  descubrimiento usa el 7778). El detalle técnico está en `docs/ARQUITECTURA.md` §8b.
+
+### Jugar a distancia con Tailscale
+
+[Tailscale](https://tailscale.com) es una VPN gratuita para uso personal; sirve también con datos móviles.
+
+1. Instalad Tailscale en los dos móviles (o PC) y dejadlo conectado.
+2. Iniciad sesión con la misma cuenta, o compartid el dispositivo del anfitrión con la cuenta de tu amigo desde el panel de Tailscale.
+3. El anfitrión pulsa «Crear partida» y dice a su amigo la «Dirección VPN» que aparece (empieza por `100.`) y el código de 4 cifras.
+4. El amigo pulsa «Unirse», escribe esa dirección y el código, y pulsa «Entrar».
 
 ## Contenido del prototipo (v0.1)
 
-- **8 épocas**: Piedra → Bronce → Hierro → Media → Pólvora → Industrial → Moderna → Atómica.
+- **10 épocas**: Piedra → Bronce → Hierro → Media → Pólvora → Industrial → Moderna → Atómica → Digital → Inteligencia Artificial.
   Se avanza desde el Centro Urbano.
   En el menú eliges la **época en la que quieres jugar** y si se puede avanzar o te quedas en ella.
 - **4 recursos**: comida (bayas y granjas), madera (árboles), piedra y oro.
-- **45 unidades** (9 de ellas barcos): desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
-  ametralladoras, tanques, bazucas y lanzamisiles. Los menús solo muestran las de la época actual y la anterior.
+- **64 unidades** (11 de ellas barcos y 6 aeronaves): desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
+  ametralladoras, tanques, bazucas y lanzamisiles; en la Edad Digital, operadores, drones y cohetes guiados; en la de la
+  Inteligencia Artificial, androides, enjambres, colosos y cañones de riel. Los menús solo muestran las de la época actual y la anterior.
 - Religiosos del **Templo** en cada época: Chamán, Sacerdote, Profeta, Monje, Predicador, Misionero,
-  Capellán y Guía espiritual (curan a los tuyos y convierten enemigos).
-- **11 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio, Fábrica (tanques) y Puerto (barcos).
+  Capellán, Guía espiritual, Mediadora y Oráculo (curan a los tuyos y convierten enemigos).
+- **13 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio, Fábrica (tanques), Puerto (barcos),
+  Aeródromo (aeronaves, desde la Edad Digital) y Centro de datos (Edad Digital: +15 % de recolección y de producción para todo tu pueblo; basta con uno).
   Los edificios cambian de aspecto con la época (piedra, estuco, ladrillo, hormigón).
+- **Mar jugable**: el mapa es una isla rodeada de mar navegable, con islotes y bancos de peces frente a cada costa. Puedes
+  construir Puertos en la orilla del mar, en tu bahía o en el río. En la campaña el agua cambia con la historia: lagunas tras la
+  crecida, un río seco que se cruza a pie, un foso alrededor de la ciudad, embalses y, al final, un mar que ha subido.
 - **Río y guerra naval** (simulación): el río Aldar cruza el mapa; el agua profunda solo la pisan los barcos y el vado (al 60 % de velocidad) los de tierra. El Puerto (en la orilla) entrena pesqueros, piraguas, trirremes, galeras, galeones, fragatas, destructores, submarinos (sigilosos: solo los ven barcos, torres y puertos a 160 px) y cruceros. Los bancos de peces solo los pescan los pesqueros.
+- **Aviación**: en la Edad Digital, helicópteros (se quedan en el aire y castigan blindados), cazas (los mejores contra otras
+  aeronaves) y bombarderos (arrasan edificios en pasadas, pero no se defienden del aire). En la de la Inteligencia Artificial,
+  halcones autónomos, espectros furtivos y la nave nodriza. Vuelan sobre todo, también hasta los islotes. Les disparan la
+  infantería de alcance, las torres, los barcos y otras aeronaves; no los carros, el asedio ni el cuerpo a cuerpo. Se reparan
+  solas esperando cerca de un Aeródromo.
 - **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
 - **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
 - **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
@@ -145,12 +162,12 @@ scripts/settings/      Ajustes gráficos persistentes (GraphicsSettings)
 assets/                Texturas PBR y HDRI CC0 (assets/CREDITOS.md)
 scripts/sfx.gd         Efectos de sonido y música sintetizados
 scripts/campaign/      Campaña: datos (chapters.gd), gestor de objetivos y enemigo (campaign.gd),
-                       interfaz de historia y objetivos (campaign_ui.gd), efectos del capítulo 8 (chapter_fx.gd)
+                       interfaz de historia y objetivos (campaign_ui.gd), efectos del último capítulo (chapter_fx.gd)
                        y cinemática final (finale.gd)
 .github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
 ```
 
-Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
+Para editarlo en tu ordenador: instala Godot 4.8 y abre `project.godot`.
 `godot --headless -- --autotest` juega una partida IA contra IA acelerada para comprobar que todo funciona.
 
 ### Modos de prueba
@@ -161,7 +178,7 @@ godot --headless -- --autotest                                # partida libre IA
 godot --headless -- --autotest-ffa=3                          # partida libre de 3 (o 4) equipos, todo IA (AUTOTEST OK)
 godot --headless -- --autotest-mp[=3]                         # multijugador local: anfitrión + 1 (o 2) invitados (AUTOTEST MP OK)
 xvfb-run -a godot --rendering-driver vulkan --rendering-method mobile -- --lobby-test --screenshot=/tmp/x.png   # pantallas del multijugador (LOBBY TEST OK)
-godot --headless -- --autotest-campaign                       # recorre los 8 capítulos acelerados, la cinemática hasta V2
+godot --headless -- --autotest-campaign                       # recorre los 10 capítulos acelerados, la cinemática hasta V2
                                                               # y una derrota aislada (imprime CAMPAIGN AUTOTEST OK;
                                                               # no escribe en user://campana.cfg)
 godot -- --hour=18 --weather=rain                              # fija la hora (0-24) y el clima (clear, cloudy, rain, mist)
@@ -176,5 +193,4 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --cam
 
 ## Próximos pasos posibles
 
-Héroes, aviones y barcos,
-mejoras tecnológicas, murallas, mapas con agua y barcos, guardar partida y multijugador.
+Guardar partida, héroes, mejoras tecnológicas y murallas.

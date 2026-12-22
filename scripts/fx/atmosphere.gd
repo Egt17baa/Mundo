@@ -304,7 +304,7 @@ func apply_time(force: bool) -> void:
 	var energy: float
 	if sun_lit:
 		col = _sun_color(e)
-		energy = smoothstep(-2.0, 18.0, e) * (1.0 if GraphicsSettings.is_compat() else 1.2)
+		energy = smoothstep(-2.0, 18.0, e) * (0.75 if GraphicsSettings.is_compat() else 1.2)
 		light_dir = s
 	else:
 		var me := clampf(-e, 22.0, 55.0)
@@ -334,8 +334,8 @@ func apply_time(force: bool) -> void:
 		sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
 		sky_mat.ground_bottom_color = sky_mat.sky_horizon_color.darkened(0.45)
 		env.ambient_light_color = amb
-		env.ambient_light_energy = amb_e * (1.0 + 0.25 * overcast) * (0.8 if GraphicsSettings.is_compat() else 1.0)
-		env.tonemap_exposure = expo * (0.85 if GraphicsSettings.is_compat() else 1.0)
+		env.ambient_light_energy = amb_e * (1.0 + 0.25 * overcast) * (1.5 if GraphicsSettings.is_compat() else 1.0)
+		env.tonemap_exposure = expo * (0.62 if GraphicsSettings.is_compat() else 1.0)
 		env.fog_light_color = fogc.lerp(Color(0.72, 0.74, 0.76) * maxf(fogc.get_luminance() * 1.4, 0.05), clampf(mist * 0.7 + rain * 0.5, 0.0, 1.0))
 		env.fog_density = 0.0   # la neblina la pintan los shaders (g_fog); el entorno no aplica niebla propia
 		if env.volumetric_fog_enabled:

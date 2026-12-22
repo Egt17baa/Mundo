@@ -4,7 +4,7 @@ extends RefCounted
 ## La simulación vive en 2D; la escena 3D solo la representa.
 
 const PX_PER_M := 16.0
-## Anchura del anillo decorativo (colinas y costa) alrededor del mapa jugable, en metros.
+## Anchura del anillo decorativo (mar abierto y peñascos) alrededor del mapa jugable, en metros.
 const RING_M := 60.0
 const WATER_Y := -1.4
 
@@ -62,11 +62,11 @@ static func ground_height_m(mx: float, mz: float) -> float:
 	if d == 0.0 and _wn > 0:
 		h = _sink_water(mx, mz, h)
 	if d > 0.0:
-		var n := 0.5 + 0.5 * _hills.get_noise_2d(mx, mz)
-		var up := smoothstep(2.0, 24.0, d) * (1.0 - smoothstep(34.0, 60.0, d))
-		h += up * (6.0 + 16.0 * n) - smoothstep(30.0, RING_M, d) * 4.5
-		if _wn > 0:
-			h = _sink_water_out(mx, mz, h, d)
+		# Mar abierto alrededor de la isla, con peñascos lejanos en el horizonte (decorativos).
+		var n := _hills.get_noise_2d(mx, mz)
+		var rock := smoothstep(0.22, 0.6, n) * smoothstep(18.0, 34.0, d) * (1.0 - smoothstep(46.0, 58.0, d))
+		var sea := WATER_Y - 3.0 - smoothstep(0.0, 30.0, d) * 1.5
+		h = lerpf(h, sea, 1.0 if _wn > 0 else smoothstep(0.0, 14.0, d)) + rock * 15.0
 	return h
 
 
@@ -142,19 +142,3 @@ static func _sink_water(mx: float, mz: float, h: float) -> float:
 	var depth := _bilinear(_wd, gx, gy) / fw
 	return lerpf(h, WATER_Y - depth, smoothstep(0.15, 0.85, fw))
 
-
-## Fuera del mapa: el río sigue hacia el mar exterior. Se toma el agua del punto más cercano del borde del mapa y se baja
-## el anillo de colinas a lo largo de esa prolongación (un cauce que se ensancha y se funde con el agua exterior), así no
-## queda un escalón donde el río toca el borde. Solo cambia el anillo decorativo, nunca el mapa jugable.
-static func _sink_water_out(mx: float, mz: float, h: float, d: float) -> float:
-	var m := map_m()
-	var qx := clampf(mx, 0.0, m.x)
-	var qz := clampf(mz, 0.0, m.y)
-	var gx := qx * PX_PER_M / _wcell - 0.5
-	var gy := qz * PX_PER_M / _wcell - 0.5
-	var fw := _bilinear(_wf, gx, gy)
-	if fw < 0.02:
-		return h
-	var depth := _bilinear(_wd, gx, gy) / fw
-	var k := smoothstep(0.15, 0.85, fw) * (1.0 - smoothstep(52.0, 64.0, d))
-	return lerpf(h, WATER_Y - depth, k)

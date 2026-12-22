@@ -27,6 +27,8 @@ var compute_only := false
 var spectator := false
 ## Solo capturas de prueba: con `spectator`, abre todo el mapa.
 var reveal_all := false
+var _last_seen := PackedByteArray()
+var _last_explored := PackedByteArray()
 
 
 func setup(wd, t: int) -> void:
@@ -67,6 +69,12 @@ func update_now() -> void:
 				_reveal(b.position, b.radius + (230.0 if b.complete else 110.0))
 	if compute_only:
 		return
+	# Sin cambios a la vista no se regenera la textura (es el paso caro en el móvil).
+	if seen == _last_seen and explored == _last_explored:
+		_apply_to_enemies()
+		return
+	_last_seen = seen.duplicate()
+	_last_explored = explored.duplicate()
 	var data := PackedByteArray()
 	data.resize(w * h * 2)
 	for i in w * h:

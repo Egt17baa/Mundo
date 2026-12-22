@@ -50,8 +50,10 @@ const EPOCHS := [
 	{"name": "Edad Industrial", "cost": {"food": 1200, "wood": 800, "gold": 800, "stone": 400}},
 	{"name": "Edad Moderna", "cost": {"food": 1500, "wood": 800, "gold": 1000, "stone": 500}},
 	{"name": "Edad Atómica", "cost": {"food": 1800, "wood": 900, "gold": 1300, "stone": 600}},
+	{"name": "Edad Digital", "cost": {"food": 2000, "wood": 900, "gold": 1600, "stone": 700}},
+	{"name": "Edad de la Inteligencia Artificial", "cost": {"food": 2200, "wood": 1000, "gold": 2000, "stone": 800}},
 ]
-const EPOCH_SHORT := ["Piedra", "Bronce", "Hierro", "Media", "Pólvora", "Industrial", "Moderna", "Atómica"]
+const EPOCH_SHORT := ["Piedra", "Bronce", "Hierro", "Media", "Pólvora", "Industrial", "Moderna", "Atómica", "Digital", "IA"]
 const EPOCH_TIME := 30.0
 
 ## cls: villager, infantry, spear, ranged, cavalry, siege, religious, naval (barcos de guerra), fishing (pesquero)
@@ -237,10 +239,96 @@ const UNITS := {
 		"cost": {"food": 110, "gold": 140}, "time": 22, "cls": "religious", "epoch": 7, "radius": 9, "sight": 270,
 		"heal": 8.0, "convert": 4.5, "desc": "Gran sanador; convierte enemigos muy deprisa.",
 	},
+	# ---- Edad Digital (8)
+	"operador": {
+		"name": "Operador", "hp": 165, "atk": 33, "range": 230, "cd": 1.2, "speed": 84, "armor": 5,
+		"cost": {"food": 100, "gold": 100}, "time": 15, "cls": "ranged", "epoch": 8, "radius": 9, "sight": 300,
+		"desc": "Soldado conectado: visor digital y fusil de precisión.",
+	},
+	"dron": {
+		"name": "Escuadra de drones", "hp": 120, "atk": 55, "range": 200, "cd": 2.2, "speed": 105, "armor": 3,
+		"cost": {"food": 60, "gold": 150}, "time": 18, "cls": "spear", "epoch": 8, "radius": 10, "sight": 330,
+		"desc": "Drones cazatanques. Rápidos, ven muy lejos y destrozan blindados.",
+	},
+	"blindado_digital": {
+		"name": "Blindado digital", "hp": 760, "atk": 58, "range": 210, "cd": 1.9, "speed": 116, "armor": 16,
+		"cost": {"wood": 100, "gold": 420, "stone": 170}, "time": 31, "cls": "cavalry", "epoch": 8, "radius": 17, "sight": 300,
+		"desc": "Carro con torreta automática y blindaje reactivo.",
+	},
+	"lanzacohetes": {
+		"name": "Lanzacohetes guiado", "hp": 300, "atk": 165, "range": 400, "cd": 4.3, "speed": 58, "armor": 6,
+		"cost": {"wood": 200, "gold": 420}, "time": 31, "cls": "siege", "epoch": 8, "radius": 16, "sight": 350,
+		"desc": "Cohetes guiados por satélite contra edificios.",
+	},
+	"mediador": {
+		"name": "Mediadora", "hp": 115, "atk": 0, "range": 210, "cd": 1.0, "speed": 74, "armor": 3,
+		"cost": {"food": 120, "gold": 160}, "time": 22, "cls": "religious", "epoch": 8, "radius": 9, "sight": 280,
+		"heal": 9.0, "convert": 4.2, "desc": "Cura y convence: su mensaje llega a todas las pantallas.",
+	},
+	# ---- Edad de la Inteligencia Artificial (9)
+	"androide": {
+		"name": "Androide", "hp": 200, "atk": 38, "range": 235, "cd": 1.1, "speed": 86, "armor": 7,
+		"cost": {"wood": 40, "gold": 150}, "time": 15, "cls": "ranged", "epoch": 9, "radius": 10, "sight": 310,
+		"desc": "Infantería sintética. No come, no duerme, no duda.",
+	},
+	"enjambre": {
+		"name": "Enjambre", "hp": 150, "atk": 32, "range": 190, "cd": 1.0, "speed": 125, "armor": 4,
+		"cost": {"wood": 60, "gold": 190}, "time": 18, "cls": "spear", "epoch": 9, "radius": 11, "sight": 340,
+		"desc": "Nube de microdrones que piensa como uno solo. Muy fuerte contra blindados.",
+	},
+	"coloso": {
+		"name": "Coloso", "hp": 950, "atk": 72, "range": 215, "cd": 1.9, "speed": 98, "armor": 18,
+		"cost": {"wood": 100, "gold": 520, "stone": 200}, "time": 33, "cls": "cavalry", "epoch": 9, "radius": 18, "sight": 310,
+		"desc": "Caminante autónomo de cuatro patas con cañón de plasma.",
+	},
+	"riel": {
+		"name": "Cañón de riel", "hp": 340, "atk": 200, "range": 420, "cd": 4.2, "speed": 60, "armor": 7,
+		"cost": {"wood": 200, "gold": 500}, "time": 32, "cls": "siege", "epoch": 9, "radius": 17, "sight": 360,
+		"desc": "Proyectil electromagnético que atraviesa cualquier muralla.",
+	},
+	"oraculo": {
+		"name": "Oráculo", "hp": 130, "atk": 0, "range": 220, "cd": 1.0, "speed": 76, "armor": 4,
+		"cost": {"food": 120, "gold": 190}, "time": 22, "cls": "religious", "epoch": 9, "radius": 9, "sight": 300,
+		"heal": 10.0, "convert": 3.9, "desc": "Intérprete entre humanos y máquinas. Cura y convierte a ambos.",
+	},
 	"catapulta": {
 		"name": "Catapulta", "hp": 120, "atk": 40, "range": 260, "cd": 4.0, "speed": 45, "armor": 2,
 		"cost": {"wood": 150, "gold": 100}, "time": 22, "cls": "siege", "epoch": 3, "radius": 15, "sight": 280,
 		"desc": "Destruye edificios desde lejos.",
+	},
+
+	# ---- Aviación (se entrena en el Aeródromo). cls "air": vuela sobre todo y no choca con nada.
+	# alt: altura de vuelo en metros (solo la vista). hover: se queda quieto en el aire (los demás dan pasadas).
+	# turn: giro en rad/s. anti_air: multiplicador contra otras aeronaves. ground_only: solo ataca tierra y mar.
+	"helicoptero": {
+		"name": "Helicóptero", "hp": 300, "atk": 42, "range": 210, "cd": 1.5, "speed": 135, "armor": 6,
+		"cost": {"wood": 80, "gold": 260}, "time": 24, "cls": "air", "epoch": 8, "radius": 15, "sight": 320,
+		"alt": 6.0, "hover": true, "desc": "Se queda en el aire y castiga a los blindados.",
+	},
+	"caza": {
+		"name": "Caza", "hp": 240, "atk": 40, "range": 230, "cd": 1.0, "speed": 230, "armor": 4,
+		"cost": {"wood": 60, "gold": 300}, "time": 26, "cls": "air", "epoch": 8, "radius": 14, "sight": 380,
+		"alt": 9.0, "turn": 2.6, "anti_air": 2.2, "desc": "Rapidísimo. El mejor contra otras aeronaves.",
+	},
+	"bombardero": {
+		"name": "Bombardero", "hp": 460, "atk": 80, "range": 60, "cd": 0.9, "speed": 150, "armor": 7,
+		"cost": {"wood": 150, "gold": 420}, "time": 34, "cls": "air", "epoch": 8, "radius": 20, "sight": 300,
+		"alt": 10.0, "turn": 1.7, "bombard": true, "ground_only": true, "desc": "Arrasa edificios en cada pasada. Indefenso ante los cazas.",
+	},
+	"halcon": {
+		"name": "Halcón autónomo", "hp": 300, "atk": 50, "range": 240, "cd": 0.9, "speed": 255, "armor": 6,
+		"cost": {"wood": 80, "gold": 390}, "time": 27, "cls": "air", "epoch": 9, "radius": 14, "sight": 400,
+		"alt": 9.0, "turn": 3.0, "anti_air": 2.2, "desc": "Caza sin piloto: gira como ningún humano aguantaría.",
+	},
+	"espectro": {
+		"name": "Espectro", "hp": 560, "atk": 100, "range": 60, "cd": 0.8, "speed": 165, "armor": 9,
+		"cost": {"wood": 180, "gold": 540}, "time": 36, "cls": "air", "epoch": 9, "radius": 21, "sight": 320,
+		"alt": 10.5, "turn": 1.8, "bombard": true, "ground_only": true, "desc": "Ala volante furtiva. Bombardea sin tripulación.",
+	},
+	"nodriza": {
+		"name": "Nave nodriza", "hp": 1300, "atk": 88, "range": 250, "cd": 1.5, "speed": 72, "armor": 14,
+		"cost": {"wood": 300, "gold": 800, "stone": 200}, "time": 55, "cls": "air", "epoch": 9, "radius": 32, "sight": 420,
+		"alt": 12.0, "hover": true, "desc": "Fortaleza aérea con cañones de plasma. Lenta y casi imparable.",
 	},
 
 	# ---- Flota (se entrena en el Puerto). cls "naval" (guerra) o "fishing" (pesquero).
@@ -290,6 +378,22 @@ const UNITS := {
 		"cost": {"wood": 300, "gold": 350}, "time": 38, "cls": "naval", "epoch": 7, "radius": 30, "sight": 380,
 		"bombard": true, "desc": "Misiles de largo alcance contra edificios y flotas.",
 	},
+	"portadrones": {
+		"name": "Portadrones", "hp": 950, "atk": 95, "range": 440, "cd": 3.0, "speed": 95, "armor": 11,
+		"cost": {"wood": 320, "gold": 420}, "time": 40, "cls": "naval", "epoch": 8, "radius": 32, "sight": 440,
+		"bombard": true, "vs": {"submarino": 1.5}, "desc": "Cubierta de drones: ve y golpea antes que nadie.",
+	},
+	# Mercante kharo del capítulo 8 (no se entrena): lleva misiles a su puerto y no ataca.
+	"carguero": {
+		"name": "Carguero", "hp": 420, "atk": 0, "range": 6, "cd": 1.0, "speed": 48, "armor": 4,
+		"cost": {"wood": 200}, "time": 30, "cls": "naval", "epoch": 7, "radius": 28, "sight": 160,
+		"desc": "Transporta misiles. Si llega a puerto, el enemigo los usará.",
+	},
+	"leviatan": {
+		"name": "Leviatán", "hp": 1100, "atk": 150, "range": 440, "cd": 3.8, "speed": 105, "armor": 13,
+		"cost": {"wood": 340, "gold": 520}, "time": 42, "cls": "naval", "epoch": 9, "radius": 32, "sight": 440,
+		"bombard": true, "vs": {"submarino": 2.0}, "desc": "Buque sin tripulación con cañón de riel.",
+	},
 }
 
 const BUILDINGS := {
@@ -313,17 +417,18 @@ const BUILDINGS := {
 	"cuartel": {
 		"name": "Cuartel", "hp": 700, "cost": {"wood": 150}, "time": 30, "radius": 36, "pop": 0,
 		"trains": ["garrotero", "hondero", "lancero", "arquero", "espadachin", "ballestero", "rodelero", "piquero",
-			"arcabucero", "granadero", "fusilero", "soldado", "ametrallador", "antitanque", "comando", "bazuca"],
+			"arcabucero", "granadero", "fusilero", "soldado", "ametrallador", "antitanque", "comando", "bazuca",
+			"operador", "dron", "androide", "enjambre"],
 		"dropoff": false, "epoch": 0, "armor": 2, "desc": "Entrena infantería y tiradores.",
 	},
 	"templo": {
 		"name": "Templo", "hp": 600, "cost": {"wood": 120, "stone": 80}, "time": 35, "radius": 34, "pop": 0,
-		"trains": ["chaman", "sacerdote", "profeta", "monje", "predicador", "misionero", "capellan", "guia"], "dropoff": false, "epoch": 0, "armor": 2,
+		"trains": ["chaman", "sacerdote", "profeta", "monje", "predicador", "misionero", "capellan", "guia", "mediador", "oraculo"], "dropoff": false, "epoch": 0, "armor": 2,
 		"desc": "Forma chamanes, sacerdotes, profetas y monjes según la época.",
 	},
 	"fabrica": {
 		"name": "Fábrica", "hp": 1000, "cost": {"wood": 300, "stone": 200, "gold": 100}, "time": 40, "radius": 46,
-		"pop": 0, "trains": ["artilleria", "tanque", "tanque_moderno"], "dropoff": false, "epoch": 5, "armor": 4,
+		"pop": 0, "trains": ["artilleria", "tanque", "tanque_moderno", "blindado_digital", "coloso"], "dropoff": false, "epoch": 5, "armor": 4,
 		"desc": "Fabrica artillería de acero y tanques.",
 	},
 	"torre": {
@@ -338,14 +443,26 @@ const BUILDINGS := {
 	},
 	"taller": {
 		"name": "Taller de Asedio", "hp": 700, "cost": {"wood": 250, "gold": 100}, "time": 35, "radius": 44,
-		"pop": 0, "trains": ["catapulta", "canon", "artilleria", "obus", "lanzamisiles"], "dropoff": false, "epoch": 3, "armor": 2,
+		"pop": 0, "trains": ["catapulta", "canon", "artilleria", "obus", "lanzamisiles", "lanzacohetes", "riel"], "dropoff": false, "epoch": 3, "armor": 2,
 		"desc": "Construye armas de asedio.",
 	},
 	"puerto": {
 		"name": "Puerto", "hp": 600, "cost": {"wood": 150}, "time": 30, "radius": 34, "pop": 0,
-		"trains": ["pesquero", "piragua", "trirreme", "galera", "galeon", "fragata", "destructor", "submarino", "crucero"],
+		"trains": ["pesquero", "piragua", "trirreme", "galera", "galeon", "fragata", "destructor", "submarino", "crucero", "portadrones", "leviatan"],
 		"dropoff": true, "epoch": 0, "armor": 2,
-		"desc": "Se construye en la orilla. Entrena barcos y recibe la pesca.",
+		"desc": "Se construye a la orilla del mar o del río. Entrena barcos y recibe la pesca.",
+	},
+	# Aeródromo: fabrica las aeronaves y repara las que esperan cerca (World.AIR_REPAIR).
+	"aerodromo": {
+		"name": "Aeródromo", "hp": 1100, "cost": {"wood": 300, "stone": 250, "gold": 200}, "time": 42, "radius": 50,
+		"pop": 0, "trains": ["helicoptero", "caza", "bombardero", "halcon", "espectro", "nodriza"], "dropoff": false, "epoch": 8, "armor": 4,
+		"desc": "Fabrica aeronaves y repara las que esperan cerca.",
+	},
+	# Centro de datos: el primero terminado acelera la recolección y la producción de todo el equipo (ver DATA_BONUS).
+	"centro_datos": {
+		"name": "Centro de datos", "hp": 1100, "cost": {"wood": 250, "stone": 300, "gold": 400}, "time": 45, "radius": 42,
+		"pop": 0, "trains": [], "dropoff": false, "epoch": 8, "armor": 5,
+		"desc": "Tu pueblo recoge y produce un 15 % más rápido (no se acumula).",
 	},
 	# ---- Edificios especiales de la campaña (no aparecen en la partida libre: "campaign": true).
 	# El Árbol Madre: PV y armadura dependen de la época (ver tree_hp y tree_armor).
@@ -354,16 +471,27 @@ const BUILDINGS := {
 		"trains": [], "dropoff": false, "epoch": 0, "armor": 2, "campaign": true, "team": 0,
 		"desc": "Las raíces de tu pueblo. Si cae, el capítulo se pierde. Crece con cada época.",
 	},
-	# El Arca: solo se puede construir en el capítulo 8.
+	# El Arca: solo se puede construir en el capítulo 10.
 	"arca": {
 		"name": "El Arca", "hp": 2500, "cost": {"wood": 800, "stone": 500, "gold": 700}, "time": 120, "radius": 56,
-		"pop": 0, "trains": [], "dropoff": false, "epoch": 7, "armor": 6, "campaign": true, "team": 0,
+		"pop": 0, "trains": [], "dropoff": false, "epoch": 9, "armor": 6, "campaign": true, "team": 0,
 		"desc": "Cohete de piedra, acero y raíces. Defiéndela hasta el lanzamiento.",
 	},
 	"campamento_kharo": {
 		"name": "Campamento kharo", "hp": 250, "cost": {}, "time": 20, "radius": 28, "pop": 0,
 		"trains": [], "dropoff": false, "epoch": 0, "armor": 0, "campaign": true, "team": 1,
 		"desc": "Refugio de la partida de saqueo. No entrena tropas.",
+	},
+	# Silo de misiles (capítulo 8) y antena de interferencias (capítulo 9): objetivos kharos, no entrenan ni disparan.
+	"silo": {
+		"name": "Silo de misiles", "hp": 1400, "cost": {}, "time": 1, "radius": 34, "pop": 0,
+		"trains": [], "dropoff": false, "epoch": 7, "armor": 7, "campaign": true, "team": 1,
+		"desc": "Bajo la compuerta duerme un misil apuntando a tu pueblo.",
+	},
+	"antena": {
+		"name": "Antena de ruido", "hp": 900, "cost": {}, "time": 1, "radius": 26, "pop": 0,
+		"trains": [], "dropoff": false, "epoch": 8, "armor": 5, "campaign": true, "team": 1,
+		"desc": "Repite mentiras tan deprisa que nadie oye la verdad.",
 	},
 	"santuario": {
 		"name": "Santuario", "hp": 9999, "cost": {}, "time": 1, "radius": 38, "pop": 0,
@@ -373,11 +501,14 @@ const BUILDINGS := {
 }
 
 ## Orden de los botones de construcción del aldeano.
-const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica", "puerto"]
+const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica", "puerto", "aerodromo", "centro_datos"]
 
 ## Recursos, aldeanos y casas extra al empezar en una época más avanzada (por cada época).
 const ERA_BONUS_RES := {"food": 300.0, "wood": 250.0, "stone": 150.0, "gold": 200.0}
 const ERA_BONUS_VILLAGERS := 2
+
+## Multiplicador de recolección y producción con un Centro de datos terminado.
+const DATA_BONUS := 1.15
 
 ## Cuánto más (o menos) tarda en convertirse cada tipo de unidad.
 const CONVERT_RESIST := {"villager": 0.8, "cavalry": 1.3, "siege": 0.8, "religious": 1.6}
@@ -400,6 +531,10 @@ const BONUS := {
 	"villager:building": 0.5,
 	"building:siege": 0.6,
 	"naval:building": 0.3,
+	"air:building": 0.35,
+	"air:cavalry": 1.5,
+	"building:air": 1.6,
+	"spear:air": 1.3,
 }
 
 ## Bonificación de recolección de la IA según dificultad (fácil, normal, difícil).
@@ -407,7 +542,7 @@ const AI_ECO_BONUS := [0.75, 1.0, 1.3]
 const DIFFICULTY_NAMES := ["Fácil", "Normal", "Difícil"]
 
 
-## PV y armadura del Árbol Madre según la época (índice desde 0: Piedra = 600 PV, Atómica = 2700 PV).
+## PV y armadura del Árbol Madre según la época (índice desde 0: Piedra = 600 PV, IA = 3300 PV).
 static func tree_hp(epoch: int) -> float:
 	return 600.0 + 300.0 * float(epoch)
 

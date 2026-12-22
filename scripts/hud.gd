@@ -354,7 +354,7 @@ func _build_menu() -> void:
 	vb.add_child(home)
 	home_box = home
 	var story := Label.new()
-	story.text = "La Crónica del Árbol Madre: 8 capítulos, una época cada uno."
+	story.text = "La Crónica del Árbol Madre: 10 capítulos, una época cada uno."
 	story.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	story.add_theme_font_size_override("font_size", 17)
 	home.add_child(story)
@@ -374,14 +374,14 @@ func _build_menu() -> void:
 	vb.add_child(fvb)
 	free_box = fvb
 	var sub := Label.new()
-	sub.text = "De la Edad de Piedra a la Edad Atómica: destruye el Centro Urbano enemigo."
+	sub.text = "De la Edad de Piedra a la Inteligencia Artificial: destruye el Centro Urbano enemigo."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 18)
 	fvb.add_child(sub)
 	# Época inicial
 	fvb.add_child(_menu_label("Época en la que quieres jugar:"))
 	var era_grid := GridContainer.new()
-	era_grid.columns = 4
+	era_grid.columns = 5
 	era_grid.add_theme_constant_override("h_separation", 10)
 	era_grid.add_theme_constant_override("v_separation", 8)
 	var era_center := CenterContainer.new()

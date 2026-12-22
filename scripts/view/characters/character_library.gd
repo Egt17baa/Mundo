@@ -11,6 +11,7 @@ const BODY_HEIGHT := 1.7           ## altura de una persona (m) antes de la esca
 const WEAPON_SCALE := 0.95         ## tamaño final de las armas procedurales (pensadas para una persona de 1,7 m)
 const FLAT := 0.0                  ## COLOR.a: color plano mate
 const METAL := 0.33                ## COLOR.a: color plano metálico
+const GLOW := 0.6                  ## COLOR.a: color plano luminoso
 
 ## Modelos: variantes de piel (atlas `<modelo>_<variante>.png`).
 const MODELS := {
@@ -43,6 +44,8 @@ const ERA_TINT := [
 	[Vector3(0.9, 0.95, 1.08), 0.9],     # 5 napoleónica
 	[Vector3(0.92, 0.97, 0.84), 0.82],   # 6 mundial
 	[Vector3(0.9, 0.94, 0.86), 0.78],    # 7 moderna
+	[Vector3(0.96, 0.98, 1.03), 0.85],   # 8 digital
+	[Vector3(1.0, 1.02, 0.98), 0.85],    # 9 inteligencia artificial
 ]
 
 static var _scenes := {}     # nombre -> PackedScene
@@ -123,6 +126,20 @@ static func spec_of(u) -> Dictionary:
 		"antitanque": sp.hat = "helmet"
 		"comando": sp.hat = "helmet2"
 		"bazuca": sp.hat = "helmet2"
+		"operador": sp.hat = "visor"
+		"dron": sp.hat = "headset"
+		"androide":
+			sp.model = "civil_m"
+			sp.hat = "android"
+		"mediador":
+			sp.model = "civil_f"
+			sp.weapon = "none"
+			sp.hat = "comm"
+			sp.left = true       # la tableta
+		"oraculo":
+			sp.model = "religioso"
+			sp.mantle = "cape"
+			sp.hat = "oracle"
 		"profeta":
 			sp.model = "religioso"
 			sp.mantle = "cape"
@@ -150,7 +167,7 @@ static func family_of(u) -> String:
 
 
 static func family_of_style(style: String) -> bool:
-	return style in ["gun", "bow", "sling"]
+	return style in ["gun", "bow", "sling", "control"]
 
 
 ## Todos los modelos necesarios están cargados (si falta alguno, se usa la figura procedural).
@@ -160,7 +177,7 @@ static func available(u) -> bool:
 
 
 static func is_supported(u) -> bool:
-	return enabled and u.cls != "siege" and not (u.cls == "cavalry" and u.epoch_tier >= 6)
+	return enabled and u.cls != "siege" and u.kind != "enjambre" and not (u.cls == "cavalry" and u.epoch_tier >= 6)
 
 
 # ---------------------------------------------------------------- Carga y medidas
@@ -460,6 +477,9 @@ class Acc:
 		var pv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var pn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 		var pc: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		var uv2 := PackedVector2Array()
+		if arr[Mesh.ARRAY_TEX_UV2] != null:
+			uv2 = arr[Mesh.ARRAY_TEX_UV2]
 		var pi := PackedInt32Array()
 		if arr[Mesh.ARRAY_INDEX] != null:
 			pi = arr[Mesh.ARRAY_INDEX]
@@ -477,7 +497,10 @@ class Acc:
 			uvs.append(Vector2.ZERO)
 			var cc := pc[i] if i < pc.size() else Color(0.5, 0.5, 0.5)
 			var metal := metal_pred and cc.s < 0.3 and cc.v > 0.3
-			cols.append(Color(cc.r, cc.g, cc.b, CharacterLibrary.METAL if metal else CharacterLibrary.FLAT))
+			var alpha := CharacterLibrary.METAL if metal else CharacterLibrary.FLAT
+			if i < uv2.size() and uv2[i].x < -0.5:
+				alpha = CharacterLibrary.GLOW
+			cols.append(Color(cc.r, cc.g, cc.b, alpha))
 		add(vs, ns, pi, uvs, cols, bone)
 
 
@@ -597,6 +620,10 @@ static func _add_gear(acc: Acc, u, sp: Dictionary, d: Dictionary, a: Transform3D
 	var team: Color = Materials.team_color(u.team)
 	# Casco o sombrero
 	_add_hat(acc, String(sp.hat), d, team)
+	match String(u.kind):
+		"androide": _add_android(acc, d, a, team)
+		"oraculo": _add_circuits(acc, d, a, team)
+		"operador", "dron": _add_tech_vest(acc, d, team)
 	# Arma procedural
 	if sp.weapon == "proc":
 		var wm := UnitParts.weapon_mesh(u)
@@ -660,17 +687,128 @@ static func _add_hat(acc: Acc, hat: String, d: Dictionary, team: Color) -> void:
 			dome.call(Color(0.3, 0.36, 0.21), FLAT, 1.06, 0.6)
 			acc.add_prim("cyl", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.6, cz)),
 				Vector3(rx * 2.25, 0.025, rz * 2.15), Color(0.27, 0.32, 0.19), FLAT, BONE.head)
+		"visor":
+			dome.call(Color(0.2, 0.23, 0.28), FLAT, 1.08, 0.6)
+			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.55, cz + rz * 1.04)),
+				Vector3(rx * 2.05, hh * 0.17, 0.05), CYAN, GLOW, BONE.head)
+			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top + 0.035, cz)),
+				Vector3(0.07, 0.05, rz * 1.7), team, FLAT, BONE.head)
+			for sx in [-1.0, 1.0]:
+				_bx(acc, Vector3(sx * rx * 1.08, top - hh * 0.55, cz), Vector3(0.045, hh * 0.3, rz), team, FLAT, BONE.head)
+		"headset":
+			dome.call(team, FLAT, 1.05, 0.4)
+			for sx in [-1.0, 1.0]:
+				_bx(acc, Vector3(sx * rx * 1.08, top - hh * 0.55, cz), Vector3(0.05, hh * 0.34, rz * 0.8), GRAPHITE, FLAT, BONE.head)
+			_bx(acc, Vector3(0, top - hh * 0.5, cz + rz * 1.02), Vector3(rx * 1.7, hh * 0.14, 0.035), CYAN, GLOW, BONE.head)
+		"comm":
+			_bx(acc, Vector3(rx * 1.04, top - hh * 0.55, cz), Vector3(0.04, 0.09, 0.07), CERAMIC, FLAT, BONE.head)
+			_ball(acc, Vector3(rx * 1.1, top - hh * 0.55, cz), Vector3(0.035, 0.035, 0.035), CYAN, GLOW, BONE.head)
+		"android":
+			acc.add_prim("sph", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.47, cz)),
+				Vector3(rx * 2.3, hh * 1.14, rz * 2.3), CERAMIC, FLAT, BONE.head)
+			_bx(acc, Vector3(0, top - hh * 0.5, cz + rz * 1.08), Vector3(rx * 1.7, hh * 0.2, 0.07), GRAPHITE, METAL, BONE.head)
+			_bx(acc, Vector3(0, top - hh * 0.5, cz + rz * 1.13), Vector3(rx * 1.5, hh * 0.09, 0.05), CYAN, GLOW, BONE.head)
+			_bx(acc, Vector3(0, top + 0.02, cz), Vector3(0.05, 0.06, rz * 1.5), team, FLAT, BONE.head)
+			for sx in [-1.0, 1.0]:
+				_ball(acc, Vector3(sx * rx * 1.13, top - hh * 0.52, cz), Vector3(0.05, 0.1, 0.1), team, FLAT, BONE.head)
+		"oracle":
+			for i in 14:
+				var an := TAU * float(i) / 14.0
+				_ball(acc, Vector3(cos(an) * rx * 1.6, top + 0.07 + 0.035 * float(i % 2), cz + sin(an) * rz * 1.6),
+					Vector3(0.035, 0.05, 0.035), LEAF_GOLD, GLOW, BONE.head)
+			_ball(acc, Vector3(0, top - hh * 0.3, cz + rz * 1.02), Vector3(0.035, 0.035, 0.025), CYAN, GLOW, BONE.head)
 		"helmet2":
 			dome.call(Color(0.2, 0.24, 0.18), FLAT, 1.06, 0.52)
 			acc.add_prim("box", Transform3D(Basis.IDENTITY, Vector3(0, top - hh * 0.5, cz + rz * 0.9)),
 				Vector3(rx * 1.5, 0.05, rz * 0.5), Color(0.15, 0.17, 0.13), FLAT, BONE.head)
 
 
+# ---------------------------------------------------------------- Equipo de las épocas Digital e IA
+
+const CYAN := Color(0.3, 0.95, 1.0)
+const CERAMIC := Color(0.9, 0.92, 0.94)
+const GRAPHITE := Color(0.14, 0.16, 0.2)
+const LEAF_GOLD := Color(0.75, 0.95, 0.35)
+
+
+## Caja alineada con los ejes, unida a un hueso (coordenadas de la escena).
+static func _bx(acc: Acc, pos: Vector3, size: Vector3, col: Color, a: float, bone: String, tilt: Vector3 = Vector3.ZERO) -> void:
+	acc.add_prim("box", Transform3D(Basis.from_euler(tilt), pos), size, col, a, bone)
+
+
+static func _ball(acc: Acc, pos: Vector3, size: Vector3, col: Color, a: float, bone: String) -> void:
+	acc.add_prim("sph", Transform3D(Basis.IDENTITY, pos), size, col, a, bone)
+
+
+static func _rest_of(acc: Acc, a: Transform3D, bone: String) -> Vector3:
+	return (a * acc.sk.get_bone_global_rest(acc.sk.find_bone(bone))).origin
+
+
+## Chaleco ligero con placa del equipo y piloto cian (operador y piloto de drones).
+static func _add_tech_vest(acc: Acc, d: Dictionary, team: Color) -> void:
+	var z: float = d["chest_z1"]
+	var y: float = (float(d["torso_y"]) + float(d["shoulder_l"].y)) * 0.5
+	var rx: float = d["chest_rx"]
+	_bx(acc, Vector3(0, y, z + 0.005), Vector3(rx * 1.5, 0.22, 0.05), GRAPHITE, FLAT, BONE.chest)
+	_bx(acc, Vector3(0, y + 0.04, z + 0.035), Vector3(rx * 0.8, 0.09, 0.02), team, FLAT, BONE.chest)
+	_bx(acc, Vector3(0, y - 0.06, z + 0.035), Vector3(rx * 1.1, 0.014, 0.02), CYAN, GLOW, BONE.chest)
+	_bx(acc, Vector3(0, y, float(d["chest_z0"]) - 0.07), Vector3(rx * 1.5, 0.28, 0.14), GRAPHITE.lightened(0.1), FLAT, BONE.chest)
+	_bx(acc, Vector3(rx * 0.55, y + 0.3, float(d["chest_z0"]) - 0.09), Vector3(0.012, 0.3, 0.012), GRAPHITE, FLAT, BONE.chest)
+
+
+## Carcasa del androide: cabeza cerámica con visor, peto del equipo, núcleo luminoso y juntas oscuras.
+static func _add_android(acc: Acc, d: Dictionary, a: Transform3D, team: Color) -> void:
+	var z: float = d["chest_z1"]
+	var y: float = (float(d["torso_y"]) + float(d["shoulder_l"].y)) * 0.5
+	var rx: float = d["chest_rx"]
+	_bx(acc, Vector3(0, y + 0.04, z + 0.0), Vector3(rx * 1.7, 0.24, 0.07), team, FLAT, BONE.chest)
+	_ball(acc, Vector3(0, y + 0.04, z + 0.045), Vector3(0.09, 0.09, 0.05), CYAN, GLOW, BONE.chest)
+	_bx(acc, Vector3(0, y - 0.13, z - 0.01), Vector3(rx * 1.0, 0.07, 0.05), GRAPHITE, METAL, BONE.torso)
+	_bx(acc, Vector3(0, y + 0.02, float(d["chest_z0"]) - 0.03), Vector3(rx * 1.3, 0.3, 0.1), CERAMIC, FLAT, BONE.chest)
+	_bx(acc, Vector3(0, y + 0.02, float(d["chest_z0"]) - 0.085), Vector3(0.03, 0.26, 0.01), CYAN, GLOW, BONE.chest)
+	var hips := _rest_of(acc, a, BONE.hips)
+	_bx(acc, hips + Vector3(0, 0.02, 0.0), Vector3(rx * 1.75, 0.1, 0.24), GRAPHITE, METAL, BONE.hips)
+	for side in ["l", "r"]:
+		var sh := _rest_of(acc, a, BONE["arm_" + side])
+		var el := _rest_of(acc, a, BONE["elbow_" + side])
+		var th := _rest_of(acc, a, BONE["thigh_" + side])
+		var kn := _rest_of(acc, a, BONE["calf_" + side])
+		var sx := signf(sh.x)
+		_ball(acc, sh + Vector3(sx * 0.015, 0.02, 0), Vector3(0.17, 0.15, 0.17), team, FLAT, BONE["arm_" + side])
+		_ball(acc, el, Vector3(0.11, 0.11, 0.11), GRAPHITE, METAL, BONE["elbow_" + side])
+		_ball(acc, el + Vector3(sx * 0.04, 0, 0), Vector3(0.05, 0.05, 0.05), CYAN, GLOW, BONE["elbow_" + side])
+		_ball(acc, kn + Vector3(0, 0, 0.03), Vector3(0.14, 0.14, 0.14), GRAPHITE, METAL, BONE["calf_" + side])
+		_ball(acc, th.lerp(kn, 0.45) + Vector3(0, 0, 0.055), Vector3(0.12, 0.26, 0.08), CERAMIC, FLAT, BONE["thigh_" + side])
+		_ball(acc, kn + Vector3(0, -0.22, 0.05), Vector3(0.11, 0.28, 0.08), CERAMIC, FLAT, BONE["calf_" + side])
+
+
+## Circuitos como raíces que suben por la túnica del oráculo.
+static func _add_circuits(acc: Acc, d: Dictionary, a: Transform3D, team: Color) -> void:
+	var z: float = float(d["chest_z1"]) + 0.02
+	var sy: float = float(d["shoulder_l"].y)
+	var ty: float = d["torso_y"]
+	var rx: float = d["chest_rx"]
+	_bx(acc, Vector3(0, ty + 0.06, z), Vector3(0.028, 0.34, 0.02), LEAF_GOLD, GLOW, BONE.chest)
+	for sx in [-1.0, 1.0]:
+		_bx(acc, Vector3(sx * rx * 0.32, sy - 0.14, z), Vector3(0.018, 0.2, 0.02), LEAF_GOLD, GLOW, BONE.chest, Vector3(0, 0, -sx * 0.75))
+		_bx(acc, Vector3(sx * rx * 0.25, ty + 0.02, z), Vector3(0.014, 0.14, 0.02), LEAF_GOLD, GLOW, BONE.torso, Vector3(0, 0, -sx * 1.0))
+		_ball(acc, Vector3(sx * rx * 0.6, sy - 0.07, z), Vector3(0.045, 0.045, 0.03), CYAN, GLOW, BONE.chest)
+		_bx(acc, Vector3(sx * rx * 0.9, sy + 0.03, z - 0.08), Vector3(0.09, 0.05, 0.2), team, FLAT, BONE.chest)
+	_ball(acc, Vector3(0, sy - 0.08, z + 0.01), Vector3(0.08, 0.08, 0.04), LEAF_GOLD, GLOW, BONE.chest)
+	# Estola y fajín del equipo
+	for sx in [-1.0, 1.0]:
+		_bx(acc, Vector3(sx * rx * 0.55, (sy + ty) * 0.5 - 0.04, z - 0.005), Vector3(0.065, 0.42, 0.03), team, FLAT, BONE.chest)
+	var hips := _rest_of(acc, a, BONE.hips)
+	_bx(acc, hips + Vector3(0, 0.08, 0.0), Vector3(rx * 2.15, 0.11, 0.34), team, FLAT, BONE.hips)
+	_bx(acc, hips + Vector3(0, -0.2, 0.19), Vector3(0.14, 0.5, 0.025), team, FLAT, BONE.hips)
+
+
 # ---------------------------------------------------------------- Materiales
 
 ## Material compartido por modelo, variante de piel, época y equipo (pocos: 6 x 8 x 2).
-static func body_material(model: String, variant: String, tier: int, team: int) -> ShaderMaterial:
-	var key := "b:%s:%s:%d:%d" % [model, variant, tier, team]
+static func body_material(model: String, variant: String, tier: int, team: int, kind: String = "") -> ShaderMaterial:
+	var look := kind if kind in ["androide", "oraculo", "mediador"] else ""
+	var key := "b:%s:%s:%d:%d:%s" % [model, variant, tier, team, look]
 	if _mats.has(key):
 		return _mats[key]
 	var m := ShaderMaterial.new()
@@ -682,5 +820,7 @@ static func body_material(model: String, variant: String, tier: int, team: int) 
 	var et: Array = ERA_TINT[clampi(tier, 0, ERA_TINT.size() - 1)]
 	m.set_shader_parameter("tint", et[0])
 	m.set_shader_parameter("saturation", float(et[1]))
+	m.set_shader_parameter("synth", 1.0 if look == "androide" else 0.0)
+	m.set_shader_parameter("pale", 0.85 if look == "oraculo" else (0.55 if look == "mediador" else 0.0))
 	_mats[key] = m
 	return m
