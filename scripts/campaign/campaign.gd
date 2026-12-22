@@ -14,6 +14,8 @@ signal beat_fired(text: String, fx: String)
 signal warning(text: String)
 
 const SAVE_PATH := "user://campana.cfg"
+## Versión del progreso guardado (2 = campaña de 10 capítulos).
+const SAVE_VERSION := 2
 const TICK := 0.25
 
 static var chapters_script = load("res://scripts/campaign/chapters.gd")
@@ -70,6 +72,11 @@ static func read_progress(path: String = SAVE_PATH) -> Dictionary:
 	if cfg.load(path) == OK:
 		out["unlocked"] = clampi(int(cfg.get_value("campana", "desbloqueado", 0)), 0, chapter_count() - 1)
 		out["done"] = cfg.get_value("campana", "completados", [])
+		# Progreso de la campaña antigua (8 capítulos): su capítulo final es ahora el 10 y quien lo terminó lo conserva todo abierto.
+		if int(cfg.get_value("campana", "version", 1)) < SAVE_VERSION and (out["done"] as Array).has(8):
+			out["done"].erase(8)
+			out["done"].append(10)
+			out["unlocked"] = chapter_count() - 1
 	return out
 
 
@@ -80,6 +87,7 @@ static func write_progress(path: String, completed_index: int) -> void:
 	if not done.has(id):
 		done.append(id)
 	var cfg := ConfigFile.new()
+	cfg.set_value("campana", "version", SAVE_VERSION)
 	cfg.set_value("campana", "desbloqueado", clampi(maxi(int(cur["unlocked"]), completed_index + 1), 0, chapter_count() - 1))
 	cfg.set_value("campana", "completados", done)
 	cfg.save(path)
@@ -148,6 +156,8 @@ func _place_specials() -> void:
 		var def: Dictionary = GameData.BUILDINGS[kind]
 		var team := GameData.ENEMY if bool(sp.get("enemy", false)) else int(def.get("team", GameData.PLAYER))
 		var want := _symbolic_pos(String(sp.get("pos", "map_center")), kind, i, int(counts[kind]), sp)
+		if kind == "santuario":
+			world.clear_resources(want, float(def["radius"]) + 6.0)   # siempre en la isla del centro del río
 		var p := find_spot(world, kind, want)
 		var sb = world.spawn_building(team, kind, p, true)
 		sb.set_meta("campaign_special", true)
@@ -664,5 +674,12 @@ func _on_building_destroyed(kind: String, team: int, b = null) -> void:
 		# Si queda otro en pie (p. ej. un segundo Centro de datos), la partida sigue.
 		for ob in world.team_buildings(GameData.PLAYER, kind):
 			if ob != b and ob.complete and not ob.dead:
+				return
+		# Mientras dura la fase en la que se construye, perderlo no es derrota: hay que levantarlo otra vez.
+		for o in objs:
+			if o["type"] == "build_count" and String(o["d"]["kind"]) == kind and int(o["phase"]) >= phase:
+				o["done"] = false
+				armed[kind] = false
+				world.notify("%s ha caído. Constrúyelo otra vez." % String(GameData.BUILDINGS[kind]["name"]))
 				return
 		_lose("%s ha caído." % String(GameData.BUILDINGS[kind]["name"]))

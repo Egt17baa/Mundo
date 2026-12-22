@@ -362,7 +362,7 @@ func _build_silos() -> void:
 	concrete.albedo_color = Color(0.25, 0.25, 0.27)
 	concrete.roughness = 0.9
 	for i in N_SILOS:
-		var pos := Vector3(207.0, 0.0, 34.0 + float(i) * 9.0)
+		var pos := Vector3(206.0, 0.0, 50.0 + float(i) * 9.0)
 		pos.y = Coords.ground_height_m(pos.x, pos.z)
 		var n := Node3D.new()
 		n.position = pos
@@ -922,7 +922,7 @@ func _update_camera(dt: float) -> void:
 	elif t < T_PAD:
 		shot = 1
 		var k := (t - T_SILOS) / (T_PAD - T_SILOS)
-		var s0 := Vector3(207.0, 0.0, 56.5)
+		var s0 := Vector3(206.0, 0.0, 72.5)
 		want_pos = Vector3(lerpf(180.0, 188.0, k), 8.5 - 2.0 * k, lerpf(84.0, 78.0, k))
 		want_tgt = s0 + Vector3(0, 4.0 + 2.0 * k, 0)
 		rate = 30.0

@@ -65,7 +65,7 @@ const CMD_BURST := 100.0
 const MAX_CMDS_PER_PACKET := 64
 const MAX_PACKET := 400000
 const HIDE_TICKS := 20    ## una unidad que deja de verse se mantiene 2 s en el invitado (evita parpadeos de nacer/morir)
-const PROTO := "MDI2"
+const PROTO := "MDI3"
 
 const EV_SPAWN_UNIT := 1
 const EV_SPAWN_BUILDING := 2
@@ -435,7 +435,7 @@ static func _same(a: String, b: String) -> bool:
 
 
 ## Autenticación (SceneMultiplayer, reto-respuesta): el anfitrión envía un nonce; el invitado responde
-## "MDI2|versión|nombre|HMAC-SHA256(PIN, nonce)"; el anfitrión valida y completa o rechaza. El PIN no viaja.
+## "MDI3|versión|nombre|HMAC-SHA256(PIN, nonce)"; el anfitrión valida y completa o rechaza. El PIN no viaja.
 func _on_authenticating(id: int) -> void:
 	var smp := multiplayer as SceneMultiplayer
 	if is_guest or not is_host:

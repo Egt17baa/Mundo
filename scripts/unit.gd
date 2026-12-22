@@ -329,8 +329,21 @@ func _do_attack(delta: float) -> void:
 		_chase_by_sea(delta)
 	elif target is Unit and target.is_ship:
 		_drop_target()   # tierra no persigue barcos: solo dispara a los que están al alcance
+	elif world.on_islet(target.position):
+		_approach_islet(delta)
 	else:
 		_step_to(target.position, delta, 0.0, target)
+
+
+## Objetivo en un islote: a pie no se llega. Va a la orilla si desde allí lo alcanza; si no, lo deja.
+func _approach_islet(delta: float) -> void:
+	var shore: Vector2 = world.mainland_near(target.position)
+	if shore.distance_to(target.position) - float(target.radius) > attack_range - 4.0 or position.distance_to(shore) < 20.0:
+		if team == world.local_team:
+			world.notify_once("islote", "Al islote solo llegan los barcos y la artillería de largo alcance.", 8.0)
+		_drop_target()
+		return
+	_step_to(shore, delta, 0.0)
 
 
 ## Abandona el objetivo (inalcanzable) y no lo vuelve a elegir durante unos segundos.

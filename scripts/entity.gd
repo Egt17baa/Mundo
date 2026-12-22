@@ -13,6 +13,8 @@ var armor := 0.0
 var cls := ""
 var selected := false
 var dead := false
+## Retirada del mapa sin morir (el carguero que llega a puerto): la vista la quita sin animación de muerte.
+var withdrawn := false
 var hit_flash := 0.0
 ## Identificador de red (lo asigna el World del anfitrión; 0 = sin asignar). Ver scripts/net/.
 var net_id := 0

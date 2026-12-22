@@ -383,6 +383,17 @@ func _sea_depth(p: Vector2) -> float:
 
 ## Agua del mar en p, sobre la que ya había (w).
 func _sea_at(p: Vector2, w: int) -> int:
+	# Descarte rápido de las celdas claramente interiores (la ondulación de la costa no pasa de 50 px).
+	var rel := p - MAP_SIZE * 0.5
+	var half := MAP_SIZE.x * 0.5
+	var extra := float(water_layout.get("sea", 0.0))
+	if team_count > 2:
+		if rel.length() < half - 240.0 - extra:
+			return w
+	else:
+		var m := maxf(absf(rel.x), absf(rel.y))
+		if m < half - 860.0 - extra or (m < half - 540.0 and absf(rel.x) + absf(rel.y) < half * 2.0 - 1080.0 - extra * 2.0):
+			return w
 	var d := _sea_depth(p)
 	if d <= 0.0:
 		return w
@@ -393,6 +404,24 @@ func _sea_at(p: Vector2, w: int) -> int:
 		if di < 105.0:
 			return 1
 	return maxi(w, 2 if d > 42.0 else 1)
+
+
+## ¿Está p en un islote del mar (o en su orilla)? Las tropas de tierra no pueden llegar.
+func on_islet(p: Vector2) -> bool:
+	for i in islets:
+		if p.distance_squared_to(i) < 115.0 * 115.0:
+			return true
+	return false
+
+
+## Orilla de la isla principal más cercana a un islote (o p, si ya está en la isla principal).
+func mainland_near(p: Vector2) -> Vector2:
+	var out := (MAP_SIZE * 0.5 - p).normalized() * 16.0
+	for i in 80:
+		if not on_islet(p) and water_at(p) == 0:
+			return p
+		p += out
+	return p
 
 
 func _place_islets() -> void:
@@ -409,6 +438,8 @@ func _inner_water_at(p: Vector2, w: int) -> int:
 		var o := Vector2(float(l[0]), float(l[1]))
 		for s in [1.0, -1.0]:
 			var v: Vector2 = (p - c) * s - o
+			if v.length_squared() > 1.3 * float(l[2]) * float(l[2]):
+				continue
 			var d := v.length() + 0.12 * float(l[2]) * sin(3.0 * v.angle() + o.x)
 			if d < float(l[2]):
 				w = maxi(w, int(l[3]) if d < float(l[2]) - 36.0 else 1)
@@ -420,9 +451,11 @@ func _inner_water_at(p: Vector2, w: int) -> int:
 ## ¿Está p en el foso del capítulo (fuera de sus pasos de tierra)?
 func _moat_at(p: Vector2) -> bool:
 	var moat := float(water_layout.get("moat", 0.0))
+	if moat <= 0.0:
+		return false
 	var b := base_pos(0)
 	var rel := p - b
-	if moat <= 0.0 or absf(rel.length() - moat) >= 40.0:
+	if absf(rel.length() - moat) >= 40.0:
 		return false
 	var dir := (MAP_SIZE * 0.5 - b).angle()
 	for a in MOAT_PASSES:
@@ -1074,7 +1107,7 @@ func withdraw_unit(u) -> void:
 	if u.dead:
 		return
 	u.dead = true
-	u.visible = false
+	u.withdrawn = true
 	units.erase(u)
 	pop_count[u.team] -= 1
 	_unregister(u, true)
@@ -1296,6 +1329,14 @@ func convert_unit(u, new_team: int) -> void:
 		sound_team(old, "alert")
 
 
+## Retira los recursos que tocan un círculo (para colocar ahí un edificio de la campaña).
+func clear_resources(p: Vector2, rad: float) -> void:
+	for r in resources.duplicate():
+		if not r.is_fish and r.position.distance_to(p) < rad + r.radius:
+			on_resource_depleted(r)
+			r.queue_free()
+
+
 func on_resource_depleted(r) -> void:
 	_unregister(r)
 	resources.erase(r)
@@ -1503,6 +1544,8 @@ func check_place(t: int, k: String, p: Vector2) -> String:
 		return "Recursos insuficientes"
 	if not can_place(k, p):
 		return "No se puede construir ahí"
+	if on_islet(p):
+		return "Al islote solo llegan los barcos"
 	var tf = fog if t == local_team else fogs.get(t)
 	if tf != null and not tf.is_explored_at(p):
 		return "No puedes construir en una zona sin explorar"
@@ -1645,9 +1688,11 @@ func push_out_of_trees(p: Vector2, urad: float, skip_pos: Vector2 = Vector2.ZERO
 func reachable_point(p: Vector2, urad: float, ship: bool = false) -> Vector2:
 	p = clamp_pos(p)
 	if ship:
-		return clamp_pos(nearest_water(p) if water_at(p) == 0 else p)
+		return clamp_pos(nearest_water(p))   # solo agua unida al mar: ni lagunas ni foso
 	if water_at(p) == 2:
 		p = nearest_land(p)
+	if on_islet(p):
+		p = mainland_near(p)
 	for it in 3:
 		p = push_out_of_trees(p, urad + 1.0)
 		for b in buildings:

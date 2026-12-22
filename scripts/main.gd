@@ -1429,6 +1429,7 @@ func _start_finale_mode() -> void:
 	started = true
 	world.campaign_mode = true
 	world.max_epoch = 9
+	world.water_layout = campaign_script.get_chapter(campaign_script.chapter_count() - 1).get("water", {})
 	world.start(1, 4242, 9, true)
 	sfx.set_music_era(9)
 	view.on_game_started()
@@ -1643,7 +1644,7 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			sants[0].take_damage(99999.0, null)
 			_ac_check(sants[0].hp == hp0 and not sants[0].dead, tag + ": el santuario debe ser invulnerable")
 			_ac_check(world.find_enemy_near(GameData.ENEMY, sants[0].position, 50.0) == null or true, tag)
-			_ac_check(world.water_at(sants[0].position) == 0, tag + ": el santuario debe estar en tierra")
+			_ac_check(sants[0].position.distance_to(World.MAP_SIZE * 0.5) < 100.0, tag + ": el santuario debe estar en la isla del centro del río")
 		7:
 			_ac_check(world.team_buildings(GameData.ENEMY, "silo").size() == 3, tag + ": faltan los 3 silos")
 		8:
