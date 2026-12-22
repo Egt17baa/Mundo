@@ -41,10 +41,6 @@ var mp_test: MpTest
 var autotest_mp := false
 var autotest_mp_client := false
 var autotest_mp_intruder := false
-## Juego por internet (relevo): `--autotest-mp-online[=N]`, `--online`, `--code=SALA-PIN`, `--relay=URL`.
-var autotest_mp_online := false
-var online_mode := false
-var online_code := ""
 ## `--autotest-ffa=N`: partida de 3 o 4 equipos, todo IA (0 = no). `--teams=N`: equipos del modo captura.
 ## `--autotest-mp=N`: jugadores de la prueba de red (anfitrión + N - 1 invitados).
 var autotest_ffa := 0
@@ -66,22 +62,7 @@ func _ready() -> void:
 	autotest_mp = args.has("--autotest-mp")
 	autotest_mp_client = args.has("--autotest-mp-client")
 	autotest_mp_intruder = args.has("--autotest-mp-intruder")
-	online_mode = args.has("--online")
-	if args.has("--autotest-mp-online"):
-		autotest_mp = true
-		autotest_mp_online = true
-		online_mode = true
 	for a in args:
-		if a.begins_with("--autotest-mp-online="):
-			mp_players = clampi(int(a.substr(21)), 2, GameData.MAX_TEAMS)
-			autotest_mp = true
-			autotest_mp_online = true
-			online_mode = true
-		elif a.begins_with("--relay="):
-			RelayConfig.set_override(a.substr(8))
-		elif a.begins_with("--code="):
-			online_code = a.substr(7)
-			online_mode = true   # un código de sala implica juego por internet
 		if a.begins_with("--autotest-ffa="):
 			autotest_ffa = clampi(int(a.substr(15)), 3, GameData.MAX_TEAMS)
 			autotest = true
@@ -180,7 +161,7 @@ func _ready() -> void:
 	elif args.has("--lobby-test") or args.has("--lobby-test-guest"):
 		hud.menu_panel.visible = false
 		lobby_ui.run_test(args.has("--lobby-test-guest"), join_ip, net_port, args, shot_path)
-	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "" or online_code != "":
+	elif autotest_mp or autotest_mp_client or autotest_mp_intruder or args.has("--host") or join_ip != "":
 		_start_net_cli(join_ip)
 	elif autotest or shot_path != "":
 		_start_game(1)
@@ -1098,8 +1079,7 @@ func _finish_autotest(reason: String) -> void:
 # ================================================================ Multijugador
 
 ## Arranque por línea de órdenes: `--host [--players=N] [--era=N]`, `--join=IP --pin=NNNN`, `--port=N` y las pruebas
-## `--autotest-mp[-client|-intruder]`. Por internet: `--online --host` (crea la sala en el relevo), `--online --code=SALA-PIN`
-## (se une) y `--relay=URL` (otro relevo); `--autotest-mp-online[=N]` es la prueba de red con un relevo local.
+## `--autotest-mp[-client|-intruder]`.
 func _start_net_cli(join_ip: String) -> void:
 	var args := OS.get_cmdline_user_args()
 	hud.menu_panel.visible = false
@@ -1115,15 +1095,10 @@ func _start_net_cli(join_ip: String) -> void:
 			era = int(a.substr(6))
 		elif a.begins_with("--name="):
 			net.player_name = a.substr(7)
-	if join_ip != "" or autotest_mp_client or autotest_mp_intruder or (online_mode and online_code != ""):
-		var err := OK
-		if online_mode:
-			err = net.join_online(online_code)
-			print("MP: uniéndose a la sala por internet %s (%s)" % [online_code, error_string(err)])
-		else:
-			var ip := join_ip if join_ip != "" else "127.0.0.1"
-			err = net.join(ip, pin, net_port)
-			print("MP: uniéndose a %s:%d (%s)" % [ip, net_port, error_string(err)])
+	if join_ip != "" or autotest_mp_client or autotest_mp_intruder:
+		var ip := join_ip if join_ip != "" else "127.0.0.1"
+		var err := net.join(ip, pin, net_port)
+		print("MP: uniéndose a %s:%d (%s)" % [ip, net_port, error_string(err)])
 		if err != OK and (autotest_mp_client or autotest_mp_intruder):
 			print("MP: no se pudo unir (%s)" % error_string(err))
 			_quit(1)
@@ -1140,45 +1115,11 @@ func _start_net_cli(join_ip: String) -> void:
 			add_child(mp_test)
 			mp_test.setup(self, true)
 		return
-	var err2 := OK
-	if online_mode:
-		if autotest_mp_online and not RelayConfig.explicit:
-			# Relevo local (subproceso) con la URL de pruebas; solo con --relay=URL explícito se usa ese relevo en su lugar.
-			if MpTest.start_local_relay() < 0:
-				print("AUTOTEST MP FALLO: no se pudo lanzar el relevo local")
-				_quit(1)
-				return
-			# Espera a que el relevo acepte conexiones (arranque de otro proceso de Godot: 1 a 5 s).
-			var ready_relay := false
-			for i in 100:
-				var probe := StreamPeerTCP.new()
-				probe.connect_to_host("127.0.0.1", MpTest.RELAY_PORT)
-				for k in 10:
-					probe.poll()
-					await get_tree().create_timer(0.02, true, false, true).timeout
-				ready_relay = probe.get_status() == StreamPeerTCP.STATUS_CONNECTED
-				probe.disconnect_from_host()
-				if ready_relay:
-					break
-				await get_tree().create_timer(0.1, true, false, true).timeout
-			print("AUTOTEST MP: relevo local %s" % ("listo" if ready_relay else "SIN RESPUESTA"))
-		err2 = net.host_online(players)
-		print("MP: sala por internet pedida a %s (%s); jugadores %d" % [RelayConfig.url(), error_string(err2), players])
-		var waited0 := 0.0
-		while err2 == OK and net.room_code == "" and net.active and waited0 < 15.0:
-			await get_tree().create_timer(0.1, true, false, true).timeout
-			waited0 += 0.1
-		if err2 == OK and net.room_code == "":
-			err2 = ERR_CONNECTION_ERROR
-		if err2 == OK:
-			print("MP: sala por internet %s; jugadores %d" % [net.share_code(), players])
-	else:
-		err2 = net.host(net_port, players)
-		print("MP: anfitrión en el puerto %d (%s); PIN %s; jugadores %d; IPs: %s" % [net_port, error_string(err2), net.pin, players, str(NetSession.local_ips())])
+	var err2 := net.host(net_port, players)
+	print("MP: anfitrión en el puerto %d (%s); PIN %s; jugadores %d; IPs: %s" % [net_port, error_string(err2), net.pin, players, str(NetSession.local_ips())])
 	if err2 != OK:
 		if autotest_mp:
 			print("AUTOTEST MP FALLO: no se pudo crear la partida (%s)" % error_string(err2))
-		MpTest.stop_local_relay()
 		_quit(1)
 		return
 	var params := {"era": era, "lock_era": false, "seed": randi()}
@@ -1191,7 +1132,7 @@ func _start_net_cli(join_ip: String) -> void:
 		var bad := NetSession.make_pin(net.pin.length())
 		while bad == net.pin:
 			bad = NetSession.make_pin(net.pin.length())
-		MpTest.spawn_for(net, net_port, bad, "--autotest-mp-intruder")
+		MpTest.spawn_process(net_port, bad, "--autotest-mp-intruder")
 		# Los invitados legítimos esperan a que el intruso haya sido rechazado (con una sola plaza libre, si el intruso
 		# llegara tarde, ENet lo descartaría en silencio); máximo 10 s.
 		var waited := 0.0
@@ -1200,7 +1141,7 @@ func _start_net_cli(join_ip: String) -> void:
 			waited += 0.25
 		await get_tree().create_timer(0.5, true, false, true).timeout
 		for k in mp_players - 1:
-			var pid := MpTest.spawn_for(net, net_port, net.pin, "--autotest-mp-client")
+			var pid := MpTest.spawn_process(net_port, net.pin, "--autotest-mp-client")
 			print("AUTOTEST MP: invitado %d lanzado (pid %d)" % [k + 1, pid])
 			await get_tree().create_timer(1.0, true, false, true).timeout
 	net.peer_joined.connect(func(_id, _team):
