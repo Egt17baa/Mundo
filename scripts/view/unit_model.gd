@@ -7,6 +7,7 @@ extends RefCounted
 ##   UnitModel.build(unit) -> Node3D   con el método  animate(unit, delta)  en el nodo devuelto.
 ##   UnitModel.height_of(unit) -> float  altura aproximada en metros (para barras de vida).
 ##   UnitModel.scale_of(unit) -> float  escala visual según el radio lógico.
+## Las aeronaves (cls "air") las dibuja `AirModel`, a tamaño real (sin `scale_of`).
 ## El modelo mira hacia +Z; EntityView3D gira el nodo con el rumbo de la unidad.
 ## Las mallas viven en unit_parts.gd y se comparten entre instancias (MeshUtil.cached); los materiales, en Materials.
 
@@ -39,6 +40,8 @@ static func scale_of(u) -> float:
 
 
 static func height_of(u) -> float:
+	if u.cls == "air":
+		return AirModel.height_of(u.kind)
 	if u.is_ship:
 		return ShipModel.height_of(u.kind)
 	return UnitParts.base_height(u) * scale_of(u)
@@ -51,6 +54,8 @@ static func style_of(u) -> String:
 
 
 static func build(u) -> Node3D:
+	if u.cls == "air":
+		return AirModel.build(u)
 	if u.is_ship:
 		return ShipModel.build(u)
 	var rig := Rig.new()

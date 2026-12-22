@@ -2,7 +2,7 @@ class_name BuildingFuture
 extends RefCounted
 ## Edificios de las épocas Digital (estilo 6: vidrio, acero, paneles solares y líneas cian) e Inteligencia Artificial
 ## (estilo 7: cerámica blanca, curvas y vetas luminosas como raíces, en verde y dorado), además del centro de datos,
-## el silo y la antena. Los llama `BuildingModel`; la planta mira a +Z y `w` es la semianchura en metros.
+## el aeródromo, el silo y la antena. Los llama `BuildingModel`; la planta mira a +Z y `w` es la semianchura en metros.
 ## Cada pieza fija su textura (`MeshUtil.force_layer`) para no depender de las pistas de color de las épocas antiguas.
 
 const KINDS := ["centro", "casa", "almacen", "cuartel", "templo", "fabrica", "torre", "establo", "taller", "puerto"]
@@ -665,6 +665,89 @@ static func datacenter(st: SurfaceTool, w: float, s: int, tc: Color) -> void:
 		_ring(st, p + Vector3(0, 2.3, 0), w * 0.25, 0.06, trim, true, 16)
 	_b(st, Vector3(-w * 0.26, 1.95, w * 0.78), Vector3(w * 0.6, 0.4, 0.08), tc)
 	_line(st, Vector3(-w * 1.02, 0.2, w * 0.86), Vector3(w * 0.45, 0.2, w * 0.86), 0.07, trim)
+
+
+## Aeródromo (Digital e IA): pista corta a un lado, hangar curvo abierto con un reactor dentro, torre de control y
+## manga de viento. El radar de la torre gira (lo añade `BuildingModel`). Más oscuro y con cian en la época 9.
+static func aerodrome(st: SurfaceTool, w: float, s: int, tc: Color) -> void:
+	var ia := s >= 7
+	var ground := Color(0.2, 0.23, 0.29) if ia else Color(0.4, 0.43, 0.47)
+	var asphalt := Color(0.07, 0.08, 0.11) if ia else Color(0.14, 0.15, 0.17)
+	var shell := Color(0.23, 0.27, 0.36) if ia else STEEL
+	var trim := Color(0.4, 0.45, 0.55) if ia else Color(0.66, 0.7, 0.74)
+	var mark := MeshUtil.glow(CYAN) if ia else Color(0.95, 0.76, 0.16)
+	_pad(st, w, w, ground)
+	# Pista a la derecha, a lo largo de Z
+	var rx := w * 0.56
+	_b(st, Vector3(rx, 0.19, 0), Vector3(w * 0.82, 0.08, w * 2.12), asphalt)
+	for i in 5:   # eje discontinuo
+		_b(st, Vector3(rx, 0.235, -w * 0.5 + w * 0.26 * float(i)), Vector3(0.09, 0.012, w * 0.14), mark)
+	for i in 4:   # umbrales
+		var x := rx - w * 0.27 + w * 0.18 * float(i)
+		for sz in [-1.0, 1.0]:
+			_b(st, Vector3(x, 0.235, sz * w * 0.86), Vector3(0.11, 0.012, w * 0.2), mark)
+	for sx in [-1.0, 1.0]:
+		var x: float = rx + sx * w * 0.38
+		_b(st, Vector3(x, 0.235, 0), Vector3(0.06, 0.012, w * 2.0), MeshUtil.glow(CYAN) if ia else trim)
+		for i in 7:   # balizas
+			_b(st, Vector3(x + sx * 0.1, 0.28, -w + w * 0.333 * float(i)), Vector3(0.09, 0.12, 0.09),
+				MeshUtil.glow(CYAN if ia else Color(1.0, 0.66, 0.15)))
+	# Hangar curvo, abierto hacia delante
+	var hc := Vector3(-w * 0.47, 0.16, -w * 0.4)
+	var hw := w * 0.52
+	var hh := 1.75
+	var depth := w * 1.14
+	_b(st, hc + Vector3(0, 0.03, 0), Vector3(hw * 1.9, 0.06, depth), asphalt)
+	_vault(st, hc, hw, hh, depth, shell, METAL)
+	for i in 4:   # fondo cerrado
+		var k := (float(i) + 0.5) / 4.0
+		_b(st, hc + Vector3(0, hh * k, -depth * 0.47), Vector3(hw * 2.0 * sqrt(1.0 - k * k), hh * 0.26, 0.1), SLATE, METAL)
+	for z in [-0.3, 0.14]:   # bandas del equipo sobre la cubierta
+		_vault(st, hc + Vector3(0, 0.07, depth * z), hw, hh, depth * 0.22, tc, METAL)
+	for z in [-0.5, 0.5]:
+		var c := hc + Vector3(0, 0.02, depth * z)
+		if ia:
+			_vault_edge(st, c, hw + 0.03, hh + 0.05, CYAN, 0.09)
+		else:
+			_vault(st, c, hw + 0.04, hh + 0.04, 0.12, trim, METAL)
+	# Reactor aparcado en la boca del hangar
+	var jet := hc + Vector3(w * 0.14, 0.45, depth * 0.48)
+	_b(st, jet, Vector3(0.3, 0.2, 1.5), trim, METAL)
+	_p(st, "pyr", jet + Vector3(0, 0, 0.94), Vector3(0.3, 0.42, 0.22), trim, METAL, 0.0, Vector3(PI * 0.5, 0, 0))
+	for sx in [-1.0, 1.0]:
+		_b(st, jet + Vector3(sx * 0.4, -0.04, -0.28), Vector3(0.72, 0.06, 0.4), trim, METAL, -0.45 * sx)
+		_b(st, jet + Vector3(sx * 0.13, 0.24, -0.6), Vector3(0.05, 0.3, 0.3), tc, METAL)
+		_b(st, jet + Vector3(sx * 0.16, -0.24, 0), Vector3(0.07, 0.24, 0.1), SLATE, METAL)
+	# Torre de control delante a la izquierda
+	var tp := Vector3(-w * 0.8, 0.16, w * 0.66)
+	_b(st, tp + Vector3(0, 0.18, 0), Vector3(w * 0.52, 0.36, w * 0.52), SLATE, CONC)
+	_p(st, "taper", tp + Vector3(0, 1.55, 0), Vector3(w * 0.34, 2.6, w * 0.34), shell, METAL if ia else CONC)
+	_p(st, "hex", tp + Vector3(0, 2.9, 0), Vector3(w * 0.52, 0.14, w * 0.52), tc, METAL)
+	_p(st, "hex", tp + Vector3(0, 3.22, 0), Vector3(w * 0.46, 0.5, w * 0.46), MeshUtil.glow(Color(0.1, 0.5, 0.62) if ia else Color(0.95, 0.72, 0.3)))
+	_p(st, "hex", tp + Vector3(0, 3.54, 0), Vector3(w * 0.58, 0.14, w * 0.58), SLATE, METAL)
+	_p(st, "hex", tp + Vector3(0, 3.65, 0), Vector3(w * 0.34, 0.08, w * 0.34), tc, METAL)
+	if ia:
+		_ring(st, tp + Vector3(0, 2.3, 0), w * 0.17, 0.07, CYAN, true, 12)
+		_line(st, tp + Vector3(0, 0.4, w * 0.165), tp + Vector3(0, 2.8, w * 0.115), 0.06, CYAN)
+	# Manga de viento en la esquina delantera de la pista
+	var mp := Vector3(w * 0.02, 0.16, w * 0.92)
+	_c(st, mp + Vector3(0, 0.75, 0), 0.035, 1.5, trim, METAL)
+	for i in 3:
+		_c(st, mp + Vector3(-0.14 - 0.2 * float(i), 1.45 - 0.04 * float(i), 0), 0.13 - 0.03 * float(i), 0.2,
+			Color(0.98, 0.45, 0.1) if i % 2 == 0 else SLATE, NONE, Vector3(0, 0, PI * 0.5 - 0.2))
+
+
+## Posición del radar giratorio sobre la torre de control del aeródromo.
+static func radar_pos(w: float) -> Vector3:
+	return Vector3(-w * 0.8, 3.85, w * 0.66)
+
+
+static func radar_mesh(s: int, tc: Color) -> ArrayMesh:
+	return MeshUtil.cached("bfradar:%d:%s" % [s, tc.to_html(false)], func(st: SurfaceTool):
+		_c(st, Vector3(0, 0.03, 0), 0.05, 0.3, SLATE, METAL)
+		_b(st, Vector3(0, 0.3, 0), Vector3(1.35, 0.36, 0.08), Color(0.4, 0.45, 0.55), METAL)
+		_b(st, Vector3(0, 0.3, -0.05), Vector3(1.05, 0.24, 0.04), tc, METAL)
+		_b(st, Vector3(0, 0.3, 0.05), Vector3(0.95, 0.06, 0.02), MeshUtil.glow(CYAN if s >= 7 else Color(1.0, 0.45, 0.2))))
 
 
 ## Silo de misiles: collar de hormigón con la compuerta entreabierta, franjas de peligro y el misil asomando.

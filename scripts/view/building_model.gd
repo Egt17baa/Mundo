@@ -18,13 +18,13 @@ const HEIGHTS := {
 	"centro": 5.2, "casa": 3.0, "granja": 1.0, "almacen": 2.8, "cuartel": 4.2,
 	"templo": 5.0, "fabrica": 6.8, "torre": 7.5, "establo": 3.6, "taller": 4.6,
 	"puerto": 3.2, "arbol_madre": 14.0, "arca": 26.0, "campamento_kharo": 3.6, "santuario": 6.0,
-	"centro_datos": 4.6, "silo": 2.8, "antena": 11.2,
+	"centro_datos": 4.6, "silo": 2.8, "antena": 11.2, "aerodromo": 4.4,
 }
 ## Edificios sin fase de obra visible (siempre terminados).
 const SOLID := ["arbol_madre", "santuario", "campamento_kharo", "silo", "antena"]
 ## Edificios con farola o antorcha que se enciende de noche.
 const LAMP_KINDS := ["centro", "casa", "almacen", "cuartel", "templo", "fabrica", "torre", "establo", "taller", "puerto",
-	"centro_datos"]
+	"centro_datos", "aerodromo"]
 const NO_FLAG := ["arbol_madre", "arca", "santuario", "granja"]
 
 const WOOD := Color(0.45, 0.31, 0.17)
@@ -287,6 +287,8 @@ static func _body_mesh(kind: String, team: int, epoch: int, r_px: float) -> Arra
 		match kind:
 			"centro_datos":
 				BuildingFuture.datacenter(st, w, s, tc)
+			"aerodromo":
+				BuildingFuture.aerodrome(st, w, s, tc)
 			"silo":
 				BuildingFuture.silo(st, w, tc)
 			"antena":
@@ -1134,6 +1136,7 @@ class Rig extends Node3D:
 	var _extras_ready := false
 	var _ignited := false
 	var _light: OmniLight3D
+	var _radar: MeshInstance3D    # antena giratoria del aeródromo
 	var _ember_a: MeshInstance3D
 	var _ember_b: MeshInstance3D
 	var _t := 0.0
@@ -1221,7 +1224,7 @@ class Rig extends Node3D:
 		if epoch >= 8 and BuildingFuture.KINDS.has(kind) and kind != "puerto":
 			pos = Vector3(w * 1.12, 0.0, w * 0.82)
 			fh = BuildingModel.height_of(kind) * 0.45 + 2.4
-		elif kind == "centro_datos" or kind == "silo" or kind == "antena":
+		elif kind == "centro_datos" or kind == "silo" or kind == "antena" or kind == "aerodromo":
 			pos = Vector3(-w * 1.12, 0.0, w * 0.95)
 			fh = 3.6
 		flag.position = pos
@@ -1266,6 +1269,7 @@ class Rig extends Node3D:
 			c.queue_free()
 		_extras_ready = false
 		_light = null
+		_radar = null
 
 	func _rebuild_extras() -> void:
 		if _extras_ready:
@@ -1294,6 +1298,11 @@ class Rig extends Node3D:
 			"taller":
 				if BuildingModel.style_of(epoch) >= 1 and epoch < 8:
 					FxView.fire(extras, Vector3(w * 0.85, 0.9, -w * 0.47), 0.3)
+			"aerodromo":
+				_radar = MeshUtil.instance(BuildingFuture.radar_mesh(BuildingModel.style_of(epoch), Materials.team_color(team)), false)
+				_radar.position = BuildingFuture.radar_pos(w)
+				extras.add_child(_radar)
+				set_process(true)
 			"centro_datos":
 				for k in 2:   # vapor de las torres de refrigeración
 					FxView.smoke(extras, Vector3(w * 0.74, 3.9, -w * 0.42 + w * 0.84 * float(k)), 0.5)
@@ -1413,6 +1422,8 @@ class Rig extends Node3D:
 
 	func _process(delta: float) -> void:
 		_t += delta
+		if _radar != null and is_instance_valid(_radar):
+			_radar.rotation.y = _t * 1.7
 		if _light != null and is_instance_valid(_light):
 			if kind == "santuario":
 				_light.light_energy = 1.0 + 0.35 * sin(_t * 1.6)

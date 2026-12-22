@@ -14,7 +14,7 @@ const COOLDOWN := {
 	"sling": 0.08, "crossbow": 0.08, "musket": 0.08, "rifle": 0.06, "rifle_bolt": 0.06, "mg": 0.05,
 	"assault": 0.05, "rocket": 0.1, "tank_gun": 0.12, "tank_gun2": 0.12, "fieldgun": 0.12,
 	"howitzer": 0.15, "missile": 0.15, "smartrifle": 0.07, "laser": 0.06, "plasma": 0.14, "rail": 0.2,
-	"swarm": 0.3, "guided": 0.15, "drone_buzz": 1.6, "walker_step": 0.45,
+	"swarm": 0.3, "guided": 0.15, "rotor_gun": 0.25, "jet_gun": 0.18, "bomb_drop": 0.4, "drone_buzz": 1.6, "walker_step": 0.45,
 	"collapse": 0.2, "alert": 1.0, "error": 0.2,
 }
 # Formas de onda
@@ -507,6 +507,14 @@ static func attack_sound(u_kind: String, u_cls: String, tier: int, ranged: bool)
 			return "plasma"
 		"riel", "leviatan":
 			return "rail"
+		"helicoptero":
+			return "rotor_gun"
+		"caza", "halcon":
+			return "jet_gun"
+		"bombardero", "espectro":
+			return "bomb_drop"
+		"nodriza":
+			return "plasma"
 	if tier >= 8:
 		return "laser" if ranged else "clang"
 	if u_cls == "siege":
@@ -544,6 +552,18 @@ func _generate_future_effects() -> void:
 	sounds["drone_buzz"] = _to_wav(_mix(bz, _synth(0.9, 263, 252, SAW, 0.0, 0.0, 0.3, 0.8, 0.045), 0.0))
 	var ws := _mix(_synth(0.2, 85, 40, SINE, 0.25, 0.15, 0.001, 2.0, 0.45), _synth(0.16, 300, 520, TRIANGLE, 0.0, 0.0, 0.03, 1.5, 0.07), 0.08)
 	sounds["walker_step"] = _to_wav(ws)
+	# Aviación: ráfaga grave sobre el batido del rotor, cañón rápido de reactor y silbido de bomba.
+	var rg := _synth(0.45, 90, 80, TRIANGLE, 0.5, 0.08, 0.02, 1.0, 0.16)
+	for k in 5:
+		rg = _mix(rg, _synth(0.05, 0, 0, SINE, 1.0, 0.7, 0.001, 4.0, 0.36), 0.065 * k)
+		rg = _mix(rg, _synth(0.04, 130, 70, SINE, 0.0, 0.0, 0.001, 2.0, 0.22), 0.065 * k)
+	sounds["rotor_gun"] = _to_wav(rg)
+	var jg := _synth(0.45, 0, 0, SINE, 1.0, 0.18, 0.1, 1.4, 0.16)
+	for k in 8:
+		jg = _mix(jg, _synth(0.03, 320, 150, SQUARE, 0.7, 0.85, 0.001, 3.0, 0.22), 0.028 * k)
+	sounds["jet_gun"] = _to_wav(jg)
+	var bd := _mix(_synth(0.55, 1750, 520, SINE, 0.0, 0.0, 0.06, 0.6, 0.16), _synth(0.55, 1762, 528, TRIANGLE, 0.0, 0.0, 0.08, 0.6, 0.05), 0.0)
+	sounds["bomb_drop"] = _to_wav(_mix(bd, _synth(0.12, 120, 60, SINE, 0.3, 0.2, 0.001, 2.0, 0.3), 0.0))
 
 
 # ---------------------------------------------------------------- Música por época
