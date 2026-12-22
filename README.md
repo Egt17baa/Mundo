@@ -4,7 +4,7 @@ Juego de estrategia en tiempo real (RTS) gratuito para **Android** y **PC**: rec
 construye tu ciudad, avanza de la **Edad de Piedra** a la **Edad de la Inteligencia Artificial** y destruye el
 Centro Urbano enemigo.
 
-Hecho con [Godot 4.3](https://godotengine.org) (gratis y de código abierto). Los gráficos
+Hecho con [Godot 4.8](https://godotengine.org) (gratis y de código abierto). Los gráficos
 se dibujan por código, así que no hace falta ningún recurso de pago.
 
 ## Cómo jugar en el móvil (Android)
@@ -16,8 +16,8 @@ se dibujan por código, así que no hace falta ningún recurso de pago.
 
 En PC: descarga `RaicesDeAldar-Windows.zip` o `RaicesDeAldar-Linux.zip` desde la misma página.
 
-> **Requisito:** el móvil debe soportar **Vulkan** (Android 7+ con GPU compatible). Con Godot 4.3 el juego no tiene
-> recurso automático a OpenGL: en un móvil sin Vulkan no arrancará.
+> **Requisito:** Android 7 o superior. Lo ideal es un móvil con **Vulkan**; si no lo tiene, Godot 4.8 cambia solo a OpenGL
+> y el juego funciona con menos efectos (comprobado en PC, sin probar en un móvil real).
 
 > El APK va firmado con una clave de depuración: sirve para jugar tú, no para publicarlo en Google Play.
 
@@ -159,7 +159,7 @@ scripts/campaign/      Campaña: datos (chapters.gd), gestor de objetivos y enem
 .github/workflows/build.yml   Prueba automática y exportación a Android, Windows y Linux
 ```
 
-Para editarlo en tu ordenador: instala Godot 4.3 y abre `project.godot`.
+Para editarlo en tu ordenador: instala Godot 4.8 y abre `project.godot`.
 `godot --headless -- --autotest` juega una partida IA contra IA acelerada para comprobar que todo funciona.
 
 ### Modos de prueba

@@ -194,6 +194,11 @@ static func apply(view: Node) -> void:
 		env.glow_enabled = q >= 2 and not is_mobile()   # el glow cuesta ancho de banda en la GPU del móvil
 		env.glow_intensity = 0.5
 		env.adjustment_enabled = true
+		if compat:
+			# En OpenGL la gradación y el contraste salen mucho más fuertes: sin ellos la imagen se parece a la de Vulkan.
+			env.adjustment_color_correction = null
+			env.adjustment_contrast = 1.0
+			env.adjustment_saturation = 0.85
 	# Nitidez: resolución 3D nativa (sin FSR salvo en Baja) y MSAA (barato en las GPU de móvil por mosaicos).
 	# Sin MSAA (Baja, o compatibilidad) se usa FXAA.
 	var scale: float = [0.75, 1.0, 1.0][q]

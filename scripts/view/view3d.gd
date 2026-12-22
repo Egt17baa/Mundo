@@ -194,6 +194,10 @@ func _make_environment() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.35
 	env.glow_bloom = 0.05
+	# Fijados a mano: Godot 4.6 cambió los valores por defecto (mezcla y niveles) y el brillo saldría distinto.
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	for i in 7:
+		env.set_glow_level(i, 1.0 if i == 2 or i == 4 else 0.0)
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.82, 0.82, 0.8)
 	env.fog_density = 0.0   # la neblina de distancia la pintan los shaders (`g_fog`, ver `weather_common.gdshaderinc`)

@@ -41,6 +41,7 @@ func bind(p) -> void:
 			_mi.material_override = Materials.unlit(Color(0.55, 1.0, 0.95))
 			_add_glow(0.42)
 			_trails.append(FxView.plasma_trail(self, Vector3(0, 0, -0.4), 0.8))
+			_trails.append(FxView.ribbon(self, Vector3(0, 0, -0.3), 0.4, 0.22, Color(0.6, 1.0, 1.0, 0.9), Color(0.1, 0.5, 1.0), true))
 		"rail":
 			_mi.mesh = MeshUtil.cached("pj:rail", func(st: SurfaceTool):
 				MeshUtil.box(st, Vector3(0, 0, -0.6), Vector3(0.14, 0.14, 1.8), Color.WHITE))
@@ -58,6 +59,7 @@ func bind(p) -> void:
 			_arc = 0.2
 			_add_trail(0.7, false)
 			_trails.append(FxView.plasma_trail(self, Vector3(0, 0, -0.55), 0.55))
+			_trails.append(FxView.ribbon(self, Vector3(0, 0, -0.55), 0.3, 0.45, Color(0.5, 0.95, 1.0, 0.85), Color(0.2, 0.45, 1.0), true))
 		"bullet":
 			# Bala trazadora: línea fina brillante.
 			_mi.mesh = MeshUtil.cached("pj:bullet", func(st: SurfaceTool):
@@ -82,6 +84,7 @@ func bind(p) -> void:
 			_arc = 0.12
 			_add_trail(1.0, false)
 			_add_trail(0.7, true)
+			_trails.append(FxView.ribbon(self, Vector3(0, 0, -0.55), 0.34, 0.4, Color(1.0, 0.75, 0.35, 0.9), Color(0.9, 0.25, 0.1), true))
 		"stone":
 			_mi.mesh = MeshUtil.cached("pj:stone", func(st: SurfaceTool):
 				MeshUtil.sph(st, Vector3.ZERO, Vector3(0.38, 0.32, 0.36), Color(0.45, 0.41, 0.36))

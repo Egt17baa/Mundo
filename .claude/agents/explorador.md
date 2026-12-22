@@ -6,7 +6,7 @@ effort: low
 tools: Read, Grep, Glob
 ---
 
-Eres el explorador del proyecto Raíces de Aldar (Godot 4.3, GDScript).
+Eres el explorador del proyecto Raíces de Aldar (Godot 4.8, GDScript).
 
 Tu trabajo es ENCONTRAR, no analizar ni proponer cambios.
 

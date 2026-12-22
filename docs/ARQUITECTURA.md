@@ -1,6 +1,6 @@
 # Arquitectura técnica — Raíces de Aldar
 
-RTS en **Godot 4.3** (GDScript) para Android y PC. Todo se genera por código: no hay recursos de pago ni ficheros de modelos o de audio.
+RTS en **Godot 4.8** (GDScript) para Android y PC. Todo se genera por código: no hay recursos de pago ni ficheros de modelos o de audio.
 
 ## 1. Principio: simulación en 2D, presentación en 3D
 Es el patrón clásico de los RTS: la lógica vive en un plano lógico 2D y la escena 3D solo la representa.
@@ -105,7 +105,7 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
 - `Sfx`: el sonido posicional usa `cam.focus`.
 
 ## 7. Renderizado, calidad y rendimiento
-**Renderizador.** `forward_plus` en escritorio y `mobile` en Android (`project.godot`), con `import_etc2_astc` activo para exportar texturas a Android. Todo funciona también con `--rendering-driver opengl3` (compatibilidad), que degrada sin errores (sin SSAO, SSIL, SDFGI ni niebla volumétrica). En Godot 4.3 no existe un ajuste de recurso a OpenGL cuando falta Vulkan (solo `fallback_to_vulkan` y `fallback_to_d3d12` en el sentido contrario), así que un móvil sin Vulkan necesitaría un APK con `gl_compatibility`.
+**Renderizador.** `forward_plus` en escritorio y `mobile` en Android (`project.godot`), con `import_etc2_astc` activo para exportar texturas a Android. Todo funciona también con `--rendering-driver opengl3` (compatibilidad), que degrada sin errores (sin SSAO, SSIL, SDFGI ni niebla volumétrica). Si falta Vulkan, Godot 4.8 cambia solo a OpenGL (`rendering_device/fallback_to_opengl3`, activo por defecto; comprobado en Linux, sin probar en un móvil real). Los valores de glow se fijan a mano en `View3D` porque la 4.6 cambió los que trae por defecto. Las estelas de plasma, misiles y guiados suman una cinta `Trail3D` (`FxView.ribbon`) a sus partículas. El suelo en Media y Baja gira y ondula la tesela y baja su contraste con la cámara lejos, sin lecturas de textura extra.
 
 **Calidad** (`scripts/settings/graphics.gd`, `GraphicsSettings`, estático, persistido en `user://ajustes.cfg`): 0 Baja, 1 Media, 2 Alta (por defecto Alta en PC y Media en Android). Además hay un tope de FPS (`set_fps(30|60)`, 30 por defecto en móvil y 60 en PC; en headless y en las pruebas automáticas no hay tope). `GraphicsSettings.apply(view3d)` ajusta el tope de FPS, sombras (atlas, filtro y modo; la distancia la fija `View3D` cada 0,25 s según la cámara: solo cubre lo que se ve), SSAO, SSIL, SDFGI (solo Alta, Forward+ y con GPU real), niebla volumétrica, glow (solo Alta, no en móvil), MSAA o FXAA, escala 3D, densidad de hierba, partículas, luces nocturnas, resolución de las texturas y el modo de los shaders. Para los ajustes del HUD: `set_quality(q, view3d)`, `set_fps(v)`, `set_vibration(on)`, `get_quality()`, `get_fps()`, `is_vibration()`, `vibrate(ms)`.
 

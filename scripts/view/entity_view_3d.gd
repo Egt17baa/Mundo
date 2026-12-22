@@ -288,7 +288,7 @@ func _collect_meshes(n: Node) -> void:
 # ---------------------------------------------------------------- Muerte
 
 func _start_death() -> void:
-	if entity != null and is_instance_valid(entity) and entity.withdrawn:
+	if is_unit and entity != null and is_instance_valid(entity) and entity.withdrawn:
 		queue_free()
 		return
 	if is_building and _kind == "granja":

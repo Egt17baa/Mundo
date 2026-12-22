@@ -226,6 +226,28 @@ static func trail(parent: Node, pos: Vector3, size: float = 1.0, fiery: bool = f
 	return p
 
 
+## Cinta de estela continua (Trail3D, Godot 4.8) detrás de un proyectil: se afina y se apaga hacia la cola.
+static func ribbon(parent: Node3D, pos: Vector3, width: float, life: float, head: Color, tail: Color, additive: bool) -> Trail3D:
+	var t := Trail3D.new()
+	t.position = pos
+	t.lifetime = life
+	t.width = width
+	t.min_section_length = 0.35
+	t.material_mode = LineBase3D.MATERIAL_MODE_ADD if additive else LineBase3D.MATERIAL_MODE_MIX
+	t.tiling_mode = LineBase3D.TILING_MODE_STRETCH
+	var g := Gradient.new()
+	g.set_color(0, head)
+	g.set_color(1, Color(tail.r, tail.g, tail.b, 0.0))
+	t.color_gradient = g
+	var c := Curve.new()
+	c.add_point(Vector2(0.0, 1.0))
+	c.add_point(Vector2(1.0, 0.15))
+	t.width_curve = c
+	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(t)
+	return t
+
+
 ## Estela de energía de los proyectiles de plasma y los guiados.
 static func plasma_trail(parent: Node, pos: Vector3, size: float = 1.0) -> CPUParticles3D:
 	var p := _emitter(parent, pos, 12, 0.35, "cyan", "shrink", true)

@@ -830,6 +830,8 @@ func _update_env() -> void:
 	if t >= T_STARS:
 		var k := _sm((t - T_STARS) / 1.2)
 		env.tonemap_exposure = lerpf(0.9, 1.3, k)
+	elif GraphicsSettings.is_compat():
+		env.tonemap_exposure *= 0.62   # OpenGL sale más claro (igual que en `Atmosphere`); el valor base se fija cada fotograma
 	_drive_dome()
 
 
