@@ -46,3 +46,5 @@ export_credentials.cfg
 
 # Clave de depuración fija (pública a propósito) para que las actualizaciones se instalen encima
 !android/debug.keystore
+# Local secrets written by `elevenlabs onboard`
+/.env
