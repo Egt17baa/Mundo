@@ -1,8 +1,9 @@
 class_name LobbyUi
 extends CanvasLayer
-## Interfaz del multijugador por internet (servidor de relevo), en red local o por VPN (ver docs/ARQUITECTURA.md §8b):
-## pantalla «Multijugador» (con el selector «¿Dónde jugáis?»), «Crear partida» (código, direcciones, sala y ajustes),
-## «Unirse» (partidas encontradas, dirección y código; por internet, un único código) y sala de espera del invitado. Durante la partida muestra un indicador de conexión y los nombres de los jugadores.
+## Interfaz del multijugador en red local o por VPN, por ejemplo Tailscale (ver docs/ARQUITECTURA.md §8b):
+## pantalla «Multijugador», «Crear partida» (código, direcciones, sala y ajustes), «Unirse» (partidas encontradas,
+## dirección y código) y sala de espera del invitado. Durante la partida muestra un indicador de conexión y los nombres
+## de los jugadores.
 ## Solo presentación: usa `NetSession` (creado por main.gd) y `LanDiscovery`; no toca la simulación.
 ##
 ## Parámetros que entrega a `NetSession.begin_game(params)`:
@@ -16,10 +17,6 @@ const GOLD := Color(1, 0.85, 0.4)
 const SOFT := Color(0.95, 0.85, 0.6)
 const ERROR_COLOR := Color(1.0, 0.58, 0.48)
 const CONNECT_TIMEOUT := 10.0
-const ONLINE_TIMEOUT := 15.0   ## por internet hay que pasar por el servidor: más margen
-const MSG_SERVER := "No se ha podido conectar con el servidor. Comprueba tu conexión a internet."
-const MSG_CODE := "El código tiene 6 letras o números, un guion y 6 cifras (por ejemplo K7P4QX-123456)."
-const MSG_NO_SERVER := "Juego por internet: servidor aún no configurado"
 const CFG_PATH := "user://ajustes.cfg"
 
 var net: NetSession
@@ -30,9 +27,6 @@ var root: Control
 var screens := {}
 var screen := ""
 var test_addresses: Array = []   ## pruebas: direcciones falsas [{ip, vpn}]
-var test_online_ok := false      ## pruebas: finge que hay servidor configurado
-var h_fake_code := ""            ## pruebas: código de sala falso (sin conectar de verdad)
-var use_online := false          ## «Por internet» (true) o «En la misma WiFi / VPN» (false)
 var _closing := false
 
 # Ajustes guardados
@@ -43,9 +37,6 @@ var port := NetSession.DEFAULT_PORT
 # Pantalla de inicio
 var name_edit: LineEdit
 var adv_box: Control
-var m_net_btn: Button
-var m_lan_btn: Button
-var m_note: Label
 var port_edit: LineEdit
 
 # Crear partida
@@ -65,14 +56,9 @@ var h_addr_box: VBoxContainer
 var h_room: VBoxContainer
 var h_start: Button
 var h_hint: Label
-var h_share: Label
-var h_wait := 0.0
 var h_error: Label
 
 # Unirse
-var j_lan_box: VBoxContainer
-var j_net_box: VBoxContainer
-var j_net_code: LineEdit
 var j_list: VBoxContainer
 var j_empty: Label
 var j_addr: LineEdit
@@ -112,7 +98,6 @@ func _ready() -> void:
 	add_child(disco)
 	disco.games_changed.connect(_rebuild_games)
 	_load_cfg()
-	use_online = RelayConfig.available()
 	_build_home()
 	_build_host()
 	_build_join()
@@ -133,7 +118,6 @@ func setup(n: NetSession, h, s) -> void:
 	net.disconnected.connect(_on_disconnected)
 	net.roster_changed.connect(_on_roster_changed)
 	net.pin_changed.connect(_on_pin_changed)
-	net.online_room_ready.connect(_on_room_ready)
 	net.start_game.connect(_on_start_game)
 
 
@@ -226,7 +210,7 @@ func _show(key: String) -> void:
 		screens[k].visible = (k == key)
 	if root != null:
 		root.visible = key != ""
-	if key == "join" and not use_online:
+	if key == "join":
 		disco.start_listening()
 		_rebuild_games()
 	else:
@@ -308,7 +292,7 @@ func _digits(e: LineEdit, allow_dot := false) -> void:
 # ---------------------------------------------------------------- Inicio
 
 func _build_home() -> void:
-	var p := _make_screen("home", "Multijugador", "Juega con tus amigos por internet, en tu WiFi o en tu VPN")
+	var p := _make_screen("home", "Multijugador", "Juega con tus amigos en tu WiFi o, desde lejos, con una VPN")
 	var vb: VBoxContainer = p[1]
 	vb.custom_minimum_size = Vector2(520, 0)
 	vb.add_theme_constant_override("separation", 14)
@@ -320,24 +304,6 @@ func _build_home() -> void:
 	name_edit.text_changed.connect(func(_t): _name_changed())
 	nrow.add_child(name_edit)
 	vb.add_child(nrow)
-	var mrow := VBoxContainer.new()
-	mrow.add_theme_constant_override("separation", 6)
-	mrow.add_child(_lbl("¿Dónde jugáis?", 17, SOFT))
-	var mb := HBoxContainer.new()
-	mb.alignment = BoxContainer.ALIGNMENT_CENTER
-	mb.add_theme_constant_override("separation", 10)
-	var mgrp := ButtonGroup.new()
-	m_net_btn = _btn("Por internet", func(): _set_mode(true), Vector2(240, 60), 20, true)
-	m_net_btn.button_group = mgrp
-	m_lan_btn = _btn("En la misma WiFi / VPN", func(): _set_mode(false), Vector2(270, 60), 20, true)
-	m_lan_btn.button_group = mgrp
-	mb.add_child(m_net_btn)
-	mb.add_child(m_lan_btn)
-	mrow.add_child(mb)
-	m_note = _lbl("", 16, Color(0.85, 0.9, 1.0))
-	m_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	mrow.add_child(m_note)
-	vb.add_child(mrow)
 	var r1 := CenterContainer.new()
 	r1.add_child(_btn("Crear partida", _open_host, Vector2(380, 76), 30))
 	vb.add_child(r1)
@@ -345,7 +311,9 @@ func _build_home() -> void:
 	r2.add_child(_btn("Unirse", _open_join, Vector2(380, 76), 30))
 	vb.add_child(r2)
 	vb.add_child(_lbl("Crea una partida y dile el código a tus amigos, o únete a la suya.", 16, Color(0.85, 0.85, 0.8)))
-	_refresh_mode()
+	var far := _lbl("¿Tu amigo está lejos? Instalad Tailscale (gratis) en los dos móviles, con la misma cuenta o compartiendo el dispositivo, y que escriba la dirección 100.x del anfitrión.", 16, Color(0.85, 0.9, 1.0))
+	far.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(far)
 	# Opciones avanzadas
 	var adv := _btn("Opciones avanzadas", func(): adv_box.visible = not adv_box.visible, Vector2(240, 40), 15)
 	var ar := CenterContainer.new()
@@ -364,30 +332,6 @@ func _build_home() -> void:
 	var br := CenterContainer.new()
 	br.add_child(_btn("Volver", _back, Vector2(200, 48), 20))
 	vb.add_child(br)
-
-
-func _online_ok() -> bool:
-	return test_online_ok or RelayConfig.available()
-
-
-func _set_mode(on: bool) -> void:
-	use_online = on and _online_ok()
-	_refresh_mode()
-
-
-func _refresh_mode() -> void:
-	if not _online_ok():
-		use_online = false
-	m_net_btn.disabled = not _online_ok()
-	m_net_btn.set_pressed_no_signal(use_online)
-	m_lan_btn.set_pressed_no_signal(not use_online)
-	if not _online_ok():
-		m_note.text = MSG_NO_SERVER
-		m_note.add_theme_color_override("font_color", ERROR_COLOR)
-	else:
-		m_note.text = "Con un código, desde cualquier sitio, también con datos móviles." if use_online \
-			else "Solo para amigos que estén en tu misma WiFi o en tu misma VPN."
-		m_note.add_theme_color_override("font_color", Color(0.85, 0.9, 1.0))
 
 
 func _name_changed() -> void:
@@ -495,9 +439,6 @@ func _build_host() -> void:
 	cols.add_child(right)
 	h_code = _lbl("Código: ----", 54, GOLD)
 	right.add_child(h_code)
-	h_share = _lbl("Pásaselo a tus amigos: con él entran desde cualquier sitio, también con datos móviles.", 17, Color(0.85, 0.9, 1.0))
-	h_share.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(h_share)
 	h_addr_box = VBoxContainer.new()
 	h_addr_box.add_theme_constant_override("separation", 0)
 	right.add_child(h_addr_box)
@@ -530,22 +471,6 @@ func _open_host() -> void:
 
 func _start_hosting() -> void:
 	net.player_name = _my_name()
-	h_wait = 0.0
-	if use_online:
-		if test_mode and (h_fake_code != "" or test_online_ok):
-			_refresh_host_settings()   # pruebas: sin servidor
-			return
-		if net.is_host:
-			_closing = true
-			net.close()   # nueva sala con el aforo elegido
-			_closing = false
-		var oerr := net.host_online(h_count)
-		if oerr != OK:
-			_host_online_failed()
-			return
-		h_error.text = ""
-		_refresh_host_settings()
-		return
 	var err := net.host(port, h_count)
 	if err != OK:
 		net.close()
@@ -556,25 +481,6 @@ func _start_hosting() -> void:
 	h_error.text = ""
 	disco.start_announcing(_announce_info())
 	_refresh_host_settings()
-
-
-func _host_online_failed() -> void:
-	_closing = true
-	net.close()
-	_closing = false
-	h_error.text = MSG_SERVER
-	_refresh_host_settings()
-
-
-## El servidor ya ha dado la sala: aparece el código para compartir.
-func _on_room_ready(_code: String) -> void:
-	if screen == "host" and use_online:
-		h_error.text = ""
-		_refresh_host_settings()
-
-
-func _share_code() -> String:
-	return h_fake_code if h_fake_code != "" else net.share_code()
 
 
 func _announce_info() -> Dictionary:
@@ -619,7 +525,7 @@ static func addresses() -> Array:
 				out.append({"ip": s, "vpn": is_vpn, "mobile": mobile and not is_vpn})
 	if out.is_empty():
 		for s in NetSession.local_ips():
-			out.append({"ip": s, "vpn": String(s).begins_with("10.8."), "mobile": false})
+			out.append({"ip": s, "vpn": String(s).begins_with("10.8.") or _is_cgnat_vpn(s, false), "mobile": false})
 	# Primero la VPN (la que sirve para amigos de lejos), después Wi-Fi y al final los datos móviles.
 	out.sort_custom(func(a, b): return _addr_rank(a) < _addr_rank(b))
 	return out
@@ -647,23 +553,6 @@ func _refresh_host_settings() -> void:
 	for c in h_addr_box.get_children():
 		h_addr_box.remove_child(c)
 		c.queue_free()
-	h_share.visible = false
-	if use_online:
-		# Por internet no se muestran direcciones: solo el código que da el servidor.
-		var code := _share_code()
-		if code != "":
-			h_code.text = "Código: " + code
-			h_code.add_theme_font_size_override("font_size", 38)
-			h_share.visible = true
-		elif h_error.text != "":
-			h_code.text = "Código: ----"
-			h_code.add_theme_font_size_override("font_size", 38)
-		else:
-			h_code.text = "Conectando con el servidor…"
-			h_code.add_theme_font_size_override("font_size", 28)
-		_refresh_room()
-		return
-	h_code.add_theme_font_size_override("font_size", 54)
 	h_code.text = "Código: %s" % (net.pin if net.is_host else "----")
 	var addrs: Array = test_addresses if not test_addresses.is_empty() else addresses()
 	if addrs.is_empty():
@@ -677,8 +566,8 @@ func _refresh_host_settings() -> void:
 		any_vpn = any_vpn or a["vpn"]
 		any_mobile = any_mobile or a.get("mobile", false)
 	if not any_vpn:
-		var tip := "Sin VPN: solo pueden unirse amigos de tu misma WiFi." if not any_mobile \
-			else "Con datos móviles nadie puede unirse. Para jugar con amigos de lejos, elige «Por internet»."
+		var tip := "Sin VPN: solo pueden unirse amigos de tu misma WiFi. Si alguno está lejos, usad Tailscale (gratis)." if not any_mobile \
+			else "Con datos móviles nadie puede unirse sin VPN. Instalad Tailscale (gratis) en los dos móviles, con la misma cuenta o compartiendo el dispositivo, y que tu amigo escriba tu dirección 100.x."
 		var tl := _lbl(tip, 16, ERROR_COLOR if any_mobile else Color(0.85, 0.85, 0.75))
 		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		h_addr_box.add_child(tl)
@@ -694,12 +583,10 @@ func _refresh_room() -> void:
 	var guests := net.guests.size()
 	h_start.disabled = guests < 1
 	var hint := "Tus amigos deben estar en tu misma WiFi o en tu VPN."
-	if use_online:
-		hint = "Pasa el código a tus amigos para que entren."
 	h_hint.text = hint if guests < 1 else "Cuando estéis todos, pulsa «Empezar»."
 	if guests < 1:
 		h_hint.text += "\nPara empezar necesitas al menos un amigo en la sala."
-	if not use_online and net.is_host:
+	if net.is_host:
 		disco.update_info(_announce_info())
 
 
@@ -714,8 +601,7 @@ func _on_peer_joined(_id: int, _team: int) -> void:
 
 ## Demasiados intentos con códigos erróneos: el anfitrión recibe un PIN nuevo y se le avisa.
 func _on_pin_changed(new_pin: String) -> void:
-	var shown := (net.room_code + "-" + new_pin) if use_online and net.room_code != "" else new_pin
-	var msg := "Alguien ha intentado entrar con códigos erróneos; código nuevo: %s" % shown
+	var msg := "Alguien ha intentado entrar con códigos erróneos; código nuevo: %s" % new_pin
 	if screen == "host":
 		h_error.text = msg
 		_refresh_host_settings()
@@ -765,20 +651,8 @@ func _build_join() -> void:
 	var p := _make_screen("join", "Unirse a una partida")
 	var vb: VBoxContainer = p[1]
 	vb.custom_minimum_size = Vector2(760, 0)
-	# Por internet: un único campo con el código de la partida.
-	j_net_box = VBoxContainer.new()
-	j_net_box.add_theme_constant_override("separation", 8)
-	j_net_box.add_child(_lbl("Código de la partida", 17, SOFT))
-	j_net_code = _edit("K7P4QX-123456", 13, LineEdit.KEYBOARD_TYPE_DEFAULT)
-	j_net_code.text_changed.connect(func(_t): _clean_net_code(); _join_changed())
-	j_net_code.text_submitted.connect(func(_t): _on_enter())
-	j_net_box.add_child(j_net_code)
-	var nh := _lbl("Te lo da el anfitrión. Da igual si escribes mayúsculas o minúsculas.", 16, Color(0.85, 0.85, 0.8))
-	nh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	j_net_box.add_child(nh)
-	vb.add_child(j_net_box)
-	# En la misma WiFi / VPN: lista de partidas, dirección y código.
-	j_lan_box = VBoxContainer.new()
+	# Lista de partidas, dirección y código.
+	var j_lan_box := VBoxContainer.new()
 	j_lan_box.add_theme_constant_override("separation", 10)
 	vb.add_child(j_lan_box)
 	j_lan_box.add_child(_lbl("Partidas encontradas en tu red", 17, SOFT))
@@ -790,7 +664,7 @@ func _build_join() -> void:
 	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inner.add_theme_constant_override("separation", 6)
 	sc.add_child(inner)
-	j_empty = _lbl("Buscando partidas…\nSi no aparece la de tu amigo, escribe su dirección abajo.", 17, Color(0.75, 0.75, 0.7))
+	j_empty = _lbl("Buscando partidas…\nSi no aparece la de tu amigo, escribe su dirección abajo\n(si está lejos, con Tailscale, la que empieza por 100).", 17, Color(0.75, 0.75, 0.7))
 	inner.add_child(j_empty)
 	j_list = VBoxContainer.new()
 	j_list.add_theme_constant_override("separation", 6)
@@ -834,9 +708,6 @@ func _open_join() -> void:
 	j_status.add_theme_color_override("font_color", ERROR_COLOR)
 	j_addr.text = last_ip
 	j_code.text = ""
-	j_net_code.text = ""
-	j_lan_box.visible = not use_online
-	j_net_box.visible = use_online
 	_show("join")
 	_join_changed()
 
@@ -887,49 +758,10 @@ func _join_changed() -> void:
 		j_sel = {}
 		for b in j_list.get_children():
 			(b as Button).set_pressed_no_signal(false)
-	if use_online:
-		j_enter.disabled = j_connecting or j_net_code.text.length() < 12
-		return
 	j_enter.disabled = j_connecting or not j_addr.text.is_valid_ip_address() or j_code.text.length() != 4
 
 
-## Deja solo letras, cifras y guion, en mayúsculas.
-func _clean_net_code() -> void:
-	var out := ""
-	for ch in j_net_code.text.to_upper():
-		if (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "-":
-			out += ch
-	if out != j_net_code.text:
-		var pos := j_net_code.caret_column
-		j_net_code.text = out
-		j_net_code.caret_column = mini(pos, out.length())
-
-
-func _on_enter_online() -> void:
-	if j_connecting:
-		return
-	if RelayProtocol.parse_join_code(j_net_code.text).is_empty():
-		_join_failed(MSG_CODE)
-		return
-	net.player_name = _my_name()
-	var err := net.join_online(j_net_code.text)
-	if err == ERR_INVALID_PARAMETER:
-		_join_failed(MSG_CODE)
-		return
-	if err != OK:
-		_join_failed(MSG_SERVER)
-		return
-	j_connecting = true
-	j_wait = 0.0
-	j_status.add_theme_color_override("font_color", Color(0.85, 0.95, 1.0))
-	j_status.text = "Conectando…"
-	_join_changed()
-
-
 func _on_enter() -> void:
-	if use_online:
-		_on_enter_online()
-		return
 	if j_connecting or not j_addr.text.is_valid_ip_address() or j_code.text.length() != 4:
 		return
 	net.player_name = _my_name()
@@ -962,10 +794,6 @@ static func friendly_reason(reason: String) -> String:
 		return "La partida está llena."
 	if reason.contains("ya ha empezado"):
 		return "La partida ya ha empezado."
-	if reason.contains("Sala no encontrada"):
-		return "No hay ninguna partida con ese código. Revisa que esté bien escrito y que el anfitrión siga con la partida abierta."
-	if reason.contains("anfitrión ha cerrado"):
-		return "El anfitrión ha cerrado la partida."
 	if reason.contains("Versiones"):
 		return "Tu juego y el del anfitrión son de versiones distintas. Los dos debéis tener la misma versión."
 	if reason.contains("Red no permitida"):
@@ -988,14 +816,6 @@ func _on_connected() -> void:
 
 func _on_disconnected(reason: String) -> void:
 	if not is_open() or _closing:
-		return
-	if screen == "host" and use_online:
-		# El servidor ha fallado o se ha cortado la conexión: se queda en la pantalla, con el aviso.
-		_closing = true
-		net.close()
-		_closing = false
-		h_error.text = MSG_SERVER
-		_refresh_host_settings()
 		return
 	var msg := friendly_reason(reason)
 	if screen == "wait":
@@ -1030,7 +850,7 @@ func _build_wait() -> void:
 
 func _open_wait() -> void:
 	_show("wait")
-	w_title.text = "Te has unido a la partida" if use_online else "Te has unido a la partida de %s" % String(j_addr.text)
+	w_title.text = "Te has unido a la partida de %s" % String(j_addr.text)
 	_on_roster_changed()
 
 
@@ -1154,13 +974,9 @@ func _update_indicator() -> void:
 func _process(delta: float) -> void:
 	if j_connecting:
 		j_wait += delta
-		if j_wait > (ONLINE_TIMEOUT if use_online else CONNECT_TIMEOUT):
+		if j_wait > CONNECT_TIMEOUT:
 			net.close()
-			_join_failed(MSG_SERVER if use_online else friendly_reason("No se ha podido conectar con el anfitrión"))
-	if screen == "host" and use_online and not test_mode and net != null and _share_code() == "" and h_error.text == "":
-		h_wait += delta
-		if h_wait > ONLINE_TIMEOUT:
-			_host_online_failed()
+			_join_failed(friendly_reason("No se ha podido conectar con el anfitrión"))
 	_ind_t -= delta
 	if _ind_t <= 0.0:
 		_ind_t = 0.5
@@ -1241,32 +1057,6 @@ func _test_guest(ip: String, pin: String) -> void:
 	get_parent()._quit(0)
 
 
-## Pantallas por internet con datos falsos: no hace falta servidor ni conexión.
-func _test_online_screens(base: String) -> void:
-	test_online_ok = true
-	_set_mode(true)
-	open()
-	await _shot(base, "8_internet_inicio")
-	_open_join()
-	j_net_code.text = "k7p4q-12"
-	_clean_net_code()
-	_join_changed()
-	_join_failed(MSG_CODE)
-	await _shot(base, "9_internet_unirse_error")
-	_back()
-	_open_host()   # sin sala todavía: «Conectando con el servidor…» (test_mode evita llamar al servidor)
-	h_wait = 0.0
-	await _shot(base, "10_internet_conectando")
-	h_fake_code = "K7P4QX-123456"
-	_refresh_host_settings()
-	await _shot(base, "11_internet_codigo")
-	h_fake_code = ""
-	_back()
-	_set_mode(false)
-	test_online_ok = false
-	_refresh_mode()
-
-
 func _test_host(base: String) -> void:
 	player_name = "Ana"
 	await _frames(10)
@@ -1298,7 +1088,6 @@ func _test_host(base: String) -> void:
 	for an in anns:
 		an.queue_free()
 	_back()
-	await _test_online_screens(base)
 	# Crear partida
 	test_addresses = [{"ip": "100.101.7.12", "vpn": true, "mobile": false}, {"ip": "192.168.1.20", "vpn": false, "mobile": false}]
 	_open_host()

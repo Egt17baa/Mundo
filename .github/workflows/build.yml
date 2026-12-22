@@ -78,17 +78,6 @@ jobs:
           fi
           grep -q "AUTOTEST MP OK" mp3.log || { echo "::error::La prueba del multijugador de 3 falló"; grep "AUTOTEST MP" mp3.log; exit 1; }
 
-      - name: Prueba automática del multijugador por internet (relevo local WebSocket, 3 jugadores)
-        run: |
-          timeout 900 godot --headless -- --autotest-mp-online=3 2>&1 | tee mpo.log || true
-          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" mpo.log; then
-            echo "::error::Hay errores de script en el multijugador por internet"; exit 1
-          fi
-          if grep -q "handle_crash" mpo.log; then
-            echo "::error::Godot se ha caído en el multijugador por internet"; exit 1
-          fi
-          grep -q "AUTOTEST MP OK" mpo.log || { echo "::error::La prueba del multijugador por internet falló"; grep "AUTOTEST MP" mpo.log; exit 1; }
-
       - name: Prueba automática de la partida libre de 3 equipos (todos contra todos)
         run: |
           timeout 700 godot --headless -- --autotest-ffa=3 2>&1 | tee ffa3.log || true

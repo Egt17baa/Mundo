@@ -9,12 +9,6 @@ extends Node
 ## órdenes sobre entidades del otro equipo ignoradas, órdenes sobre objetivos que el equipo no conoce (unidad oculta,
 ## granja ajena) ignoradas, órdenes mal formadas descartadas, límite de ritmo, filtro de IPs, cambio de PIN tras 20 fallos y
 ## que el invitado NO reciba edificios ajenos que nunca ha visto (ni su cola o punto de reunión) ni unidades que no ve.
-
-## Variante por internet (`--autotest-mp-online[=N]`): el anfitrión lanza antes un relevo local (subproceso, ws://127.0.0.1:7790;
-## con `--relay=URL` usa ese relevo) y los invitados entran con el código `SALA-PIN`. En vez del filtro de IP, se comprueba
-## que un PIN incorrecto es rechazado, que una sala inexistente da «Sala no encontrada», que con la partida empezada la sala
-## no admite a nadie y que el relevo aguanta un cliente que envía basura y un DATA de 2 MB sin afectar a la partida.
-
 const DURATION := 300.0   ## segundos de juego
 const SETTLE := 3.5       ## segundos reales de espera antes de comparar (las instantáneas llegan solas)
 const MAX_KBS := 80.0
@@ -40,11 +34,6 @@ var house_at := -1.0
 var extra_fails: Array = []
 var scouts: Array = []
 var scouts_done := false
-## Pruebas por internet
-const RELAY_PORT := 7790
-static var relay_pid := -1
-var raw_results := {}   # "b", "c", "abuse1", "abuse2" -> true/false (se rellenan al terminar cada comprobación)
-var raw_started := {}
 
 
 func setup(m, client: bool) -> void:
@@ -81,12 +70,6 @@ func _self_tests() -> void:
 	net.pin_changed.disconnect(cb)
 	if got.size() != 1 or got[0] != net.pin or net.pin.length() != old_pin.length():
 		extra_fails.append("el PIN no cambió tras %d fallos" % NetSession.MAX_ROOM_FAILS)
-	if net.online and (net._lock_until <= 0 or not net.peer.refuse_new_connections):
-		extra_fails.append("tras fallos seguidos la sala no se cerró temporalmente")
-	if net.online and net.pin.length() != RelayProtocol.PIN_LEN:
-		extra_fails.append("el PIN por internet no tiene %d cifras" % RelayProtocol.PIN_LEN)
-	net._lock_until = 0
-	net._streak_fails = 0
 	if net.peer != null:
 		net.peer.refuse_new_connections = false
 	net.pin = old_pin
@@ -115,34 +98,6 @@ func _probe_guest(g) -> void:
 			ev[r.net_id] = true
 
 
-## Lanza el relevo local en un subproceso y fija la URL de pruebas. Devuelve el pid (< 0 si falla).
-static func start_local_relay() -> int:
-	var args := PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"),
-		"-s", "res://scripts/net/relay_main.gd", "--", "--port=%d" % RELAY_PORT, "--max-conns-ip=24", "--max-seconds=900"])
-	relay_pid = OS.create_process(OS.get_executable_path(), args)
-	RelayConfig.set_override("ws://127.0.0.1:%d" % RELAY_PORT, false)
-	print("AUTOTEST MP: relevo local lanzado (pid %d) en %s" % [relay_pid, RelayConfig.url()])
-	return relay_pid
-
-
-static func stop_local_relay() -> void:
-	if relay_pid > 0:
-		OS.kill(relay_pid)
-		relay_pid = -1
-
-
-## Lanza un invitado o intruso: por LAN (IP y PIN) o por internet (relevo y código `SALA-PIN`).
-static func spawn_for(n: NetSession, port: int, pin: String, mode: String) -> int:
-	if not n.online:
-		return spawn_process(port, pin, mode)
-	var args := PackedStringArray()
-	if DisplayServer.get_name() == "headless":
-		args.append("--headless")
-	args.append_array(["--path", ProjectSettings.globalize_path("res://"), "--", mode, "--online",
-		"--relay=%s" % RelayConfig.url(), "--code=%s-%s" % [n.room_code, pin]])
-	return OS.create_process(OS.get_executable_path(), args)
-
-
 ## Anfitrión: lanza otro proceso del juego (`--autotest-mp-client` o `--autotest-mp-intruder`).
 static func spawn_process(port: int, pin: String, mode: String) -> int:
 	var args := PackedStringArray()
@@ -168,15 +123,7 @@ func _process(delta: float) -> void:
 			if not intruder_done and world.elapsed >= 20.0:
 				# Con la partida empezada y llena, ni siquiera con el PIN correcto se puede entrar.
 				intruder_done = true
-				MpTest.spawn_for(net, main.net_port, net.pin, "--autotest-mp-intruder")
-				if net.online:
-					_raw_join(net.room_code, [RelayProtocol.E_FULL, RelayProtocol.E_STARTED], "c")
-			if net.online and not raw_started.has("wd") and world.elapsed >= 5.0:
-				_watchdog_test()
-			if net.online and not raw_started.has("b") and world.elapsed >= 15.0:
-				_raw_join("K7P4QX", [RelayProtocol.E_NO_ROOM], "b")
-			if net.online and not raw_started.has("abuse1") and world.elapsed >= 25.0:
-				_abuse_test()
+				MpTest.spawn_process(main.net_port, net.pin, "--autotest-mp-intruder")
 			if scouts.is_empty() and world.elapsed >= 100.0 and not scouts_done:
 				_spawn_scouts()
 			if not scouts.is_empty() and world.elapsed >= 130.0:
@@ -201,151 +148,6 @@ func _process(delta: float) -> void:
 			report_wait += delta / maxf(Engine.time_scale, 0.01)
 			if report_wait > 20.0:
 				_fail("el invitado no respondió al recuento")
-
-
-## Entra en el relevo desde este mismo proceso con un RelayPeer suelto (sin SceneMultiplayer) y comprueba el motivo exacto del rechazo.
-func _raw_join(code: String, expect: Array, key: String) -> void:
-	raw_started[key] = true
-	var p := RelayPeer.new()
-	var err := p.start_join(RelayConfig.url(), net._version(), code)
-	if err != OK:
-		raw_results[key] = false
-		extra_fails.append("unión cruda %s: error %s" % [key, error_string(err)])
-		return
-	var t0 := Time.get_ticks_msec()
-	while p.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING and Time.get_ticks_msec() - t0 < 10000:
-		p.poll()
-		await get_tree().process_frame
-	var entered := p.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
-	var ok := not entered and p.last_error in expect
-	raw_results[key] = ok
-	if not ok:
-		extra_fails.append("unión cruda %s: entró=%s, motivo «%s» (esperado %s)" % [key, str(entered), p.last_error, str(expect)])
-	print("AUTOTEST MP: intento %s a la sala: motivo «%s» (%s)" % [key, p.last_error, "ok" if ok else "FALLO"])
-	p.close()
-
-
-## Vigilante de inactividad con RelayPeer sueltos en una sala aparte (anfitrión + 2 invitados): (1) un invitado que deja de
-## responder (se congela, sin cerrar el WebSocket) es dado de baja por el anfitrión en < 20 s; (2) con el anfitrión congelado,
-## el otro invitado da la conexión por perdida en < 20 s.
-func _watchdog_test() -> void:
-	raw_started["wd"] = true
-	var url := RelayConfig.url()
-	var h := RelayPeer.new()
-	var ga := RelayPeer.new()
-	var gb := RelayPeer.new()
-	var left: Array = []
-	var gb_lost: Array = []
-	var joined_n := [0]
-	h.peer_connected.connect(func(_i): joined_n[0] += 1)
-	h.peer_disconnected.connect(func(i): left.append(i))
-	gb.lost.connect(func(r): gb_lost.append(r))
-	if h.start_host(url, net._version(), 2) != OK:
-		extra_fails.append("vigilante: no se pudo abrir la sala de prueba")
-		return
-	var t0 := Time.get_ticks_msec()
-	while h.room_code == "" and Time.get_ticks_msec() - t0 < 8000:
-		h.poll()
-		await get_tree().process_frame
-	if h.room_code == "" or ga.start_join(url, net._version(), h.room_code) != OK or gb.start_join(url, net._version(), h.room_code) != OK:
-		extra_fails.append("vigilante: no se pudo unir a la sala de prueba")
-		h.close()
-		return
-	t0 = Time.get_ticks_msec()
-	while joined_n[0] < 2 and Time.get_ticks_msec() - t0 < 8000:
-		h.poll()
-		ga.poll()
-		gb.poll()
-		await get_tree().process_frame
-	if joined_n[0] < 2:
-		extra_fails.append("vigilante: los invitados de prueba no entraron")
-		h.close()
-		ga.close()
-		gb.close()
-		return
-	# Parte 1: ga se congela
-	ga.test_freeze = true
-	t0 = Time.get_ticks_msec()
-	while left.is_empty() and Time.get_ticks_msec() - t0 < 25000:
-		h.poll()
-		gb.poll()
-		await get_tree().process_frame
-	var dt1 := Time.get_ticks_msec() - t0
-	raw_results["wd1"] = left.size() == 1 and int(left[0]) == ga.get_unique_id() and dt1 < 20000 and gb_lost.is_empty()
-	print("AUTOTEST MP: vigilante (invitado congelado): baja en %.1f s (%s)" % [float(dt1) / 1000.0, "ok" if raw_results["wd1"] else "FALLO"])
-	# Parte 2: el anfitrión se congela
-	h.test_freeze = true
-	t0 = Time.get_ticks_msec()
-	while gb_lost.is_empty() and Time.get_ticks_msec() - t0 < 25000:
-		gb.poll()
-		await get_tree().process_frame
-	var dt2 := Time.get_ticks_msec() - t0
-	raw_results["wd2"] = gb_lost.size() == 1 and dt2 < 20000 and String(gb_lost[0]).contains("anfitri")
-	print("AUTOTEST MP: vigilante (anfitrión congelado): invitado lo da por perdido en %.1f s (%s)" % [float(dt2) / 1000.0, "ok" if raw_results["wd2"] else "FALLO"])
-	h.close()
-	ga.close()
-	gb.close()
-
-
-## Espera (con el bucle de fotogramas) a que el WebSocket llegue a `state`; true si lo logra en `ms`.
-func _ws_wait(ws: WebSocketPeer, state: int, ms: int) -> bool:
-	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < ms:
-		ws.poll()
-		if ws.get_ready_state() == state:
-			return true
-		await get_tree().process_frame
-	return false
-
-
-func _raw_ws() -> WebSocketPeer:
-	var ws := WebSocketPeer.new()
-	ws.inbound_buffer_size = 1048576
-	ws.outbound_buffer_size = 4194304
-	ws.max_queued_packets = 4096
-	return ws
-
-
-## Abuso del relevo con clientes WebSocket crudos: (1) basura en el protocolo y (2) un DATA de 2 MB de un anfitrión. El relevo debe
-## desconectarlos y seguir funcionando para la partida real.
-func _abuse_test() -> void:
-	raw_started["abuse1"] = true
-	var url := RelayConfig.url().trim_suffix("/")
-	var ws := _raw_ws()
-	ws.connect_to_url(url + "/host")
-	if await _ws_wait(ws, WebSocketPeer.STATE_OPEN, 5000):
-		for i in 8:
-			ws.send(PackedByteArray([250 - i, 1, 2, 3]))
-		var big := PackedByteArray()
-		big.resize(400)
-		big.fill(7)
-		ws.send(big)
-		ws.send_text("hola")
-		raw_results["abuse1"] = await _ws_wait(ws, WebSocketPeer.STATE_CLOSED, 6000)
-	else:
-		raw_results["abuse1"] = false
-	print("AUTOTEST MP: abuso 1 (basura en el protocolo): %s" % ("desconectado" if raw_results["abuse1"] else "NO desconectado"))
-	var ws2 := _raw_ws()
-	ws2.connect_to_url(url + "/host")
-	var got_room := false
-	if await _ws_wait(ws2, WebSocketPeer.STATE_OPEN, 5000):
-		ws2.send(RelayProtocol.hello_host(net._version(), 1))
-		var t0 := Time.get_ticks_msec()
-		while not got_room and Time.get_ticks_msec() - t0 < 5000:
-			ws2.poll()
-			while ws2.get_available_packet_count() > 0:
-				var pk := ws2.get_packet()
-				if pk.size() > 0 and int(pk[0]) == RelayProtocol.ROOM:
-					got_room = true
-			await get_tree().process_frame
-	if got_room:
-		var payload := PackedByteArray()
-		payload.resize(2 * 1024 * 1024)
-		ws2.send(RelayProtocol.data_msg(2, 0, 2, payload))
-		raw_results["abuse2"] = await _ws_wait(ws2, WebSocketPeer.STATE_CLOSED, 8000)
-	else:
-		raw_results["abuse2"] = false
-	print("AUTOTEST MP: abuso 2 (DATA de 2 MB): %s" % ("desconectado" if raw_results["abuse2"] else "NO desconectado (o sin sala)"))
 
 
 ## Aldeano propio e inmóvil del anfitrión: el invitado intentará darle órdenes (deben ignorarse).
@@ -563,10 +365,6 @@ func _compare(all: Dictionary) -> void:
 	print("AUTOTEST MP: seguridad: " + sec)
 	if net.auth_failures < 1:
 		fails.append("el cliente con PIN incorrecto no fue rechazado")
-	if net.online:
-		for k in ["b", "c", "abuse1", "abuse2", "wd1", "wd2"]:
-			if not raw_results.get(k, false):
-				fails.append("comprobación por internet «%s» no superada o sin terminar" % k)
 	if joins != expected:
 		fails.append("se han conectado %d invitados en lugar de %d" % [joins, expected])
 	if net.guests.size() != expected:
@@ -587,7 +385,6 @@ func _compare(all: Dictionary) -> void:
 	if kb.x > MAX_KBS * float(expected):
 		fails.append("demasiado ancho de banda: %.1f KB/s" % kb.x)
 	net.ended = true
-	MpTest.stop_local_relay()
 	if fails.is_empty():
 		print("AUTOTEST MP OK")
 		main._quit(0)
@@ -636,6 +433,5 @@ func _compare_visibility(team: int, rep: Dictionary, fails: Array) -> void:
 
 
 func _fail(reason: String) -> void:
-	MpTest.stop_local_relay()
 	print("AUTOTEST MP FALLO: %s" % reason)
 	main._quit(1)
