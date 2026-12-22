@@ -297,6 +297,40 @@ const UNITS := {
 		"desc": "Destruye edificios desde lejos.",
 	},
 
+	# ---- Aviación (se entrena en el Aeródromo). cls "air": vuela sobre todo y no choca con nada.
+	# alt: altura de vuelo en metros (solo la vista). hover: se queda quieto en el aire (los demás dan pasadas).
+	# turn: giro en rad/s. anti_air: multiplicador contra otras aeronaves. ground_only: solo ataca tierra y mar.
+	"helicoptero": {
+		"name": "Helicóptero", "hp": 300, "atk": 42, "range": 210, "cd": 1.5, "speed": 135, "armor": 6,
+		"cost": {"wood": 80, "gold": 260}, "time": 24, "cls": "air", "epoch": 8, "radius": 15, "sight": 320,
+		"alt": 6.0, "hover": true, "desc": "Se queda en el aire y castiga a los blindados.",
+	},
+	"caza": {
+		"name": "Caza", "hp": 240, "atk": 40, "range": 230, "cd": 1.0, "speed": 230, "armor": 4,
+		"cost": {"wood": 60, "gold": 300}, "time": 26, "cls": "air", "epoch": 8, "radius": 14, "sight": 380,
+		"alt": 9.0, "turn": 2.6, "anti_air": 2.2, "desc": "Rapidísimo. El mejor contra otras aeronaves.",
+	},
+	"bombardero": {
+		"name": "Bombardero", "hp": 460, "atk": 105, "range": 60, "cd": 0.9, "speed": 150, "armor": 7,
+		"cost": {"wood": 150, "gold": 420}, "time": 34, "cls": "air", "epoch": 8, "radius": 20, "sight": 300,
+		"alt": 10.0, "turn": 1.7, "bombard": true, "ground_only": true, "desc": "Arrasa edificios en cada pasada. Indefenso ante los cazas.",
+	},
+	"halcon": {
+		"name": "Halcón autónomo", "hp": 300, "atk": 50, "range": 240, "cd": 0.9, "speed": 255, "armor": 6,
+		"cost": {"wood": 80, "gold": 390}, "time": 27, "cls": "air", "epoch": 9, "radius": 14, "sight": 400,
+		"alt": 9.0, "turn": 3.0, "anti_air": 2.2, "desc": "Caza sin piloto: gira como ningún humano aguantaría.",
+	},
+	"espectro": {
+		"name": "Espectro", "hp": 560, "atk": 135, "range": 60, "cd": 0.8, "speed": 165, "armor": 9,
+		"cost": {"wood": 180, "gold": 540}, "time": 36, "cls": "air", "epoch": 9, "radius": 21, "sight": 320,
+		"alt": 10.5, "turn": 1.8, "bombard": true, "ground_only": true, "desc": "Ala volante furtiva. Bombardea sin tripulación.",
+	},
+	"nodriza": {
+		"name": "Nave nodriza", "hp": 1300, "atk": 88, "range": 250, "cd": 1.5, "speed": 72, "armor": 14,
+		"cost": {"wood": 300, "gold": 800, "stone": 200}, "time": 55, "cls": "air", "epoch": 9, "radius": 32, "sight": 420,
+		"alt": 12.0, "hover": true, "desc": "Fortaleza aérea con cañones de plasma. Lenta y casi imparable.",
+	},
+
 	# ---- Flota (se entrena en el Puerto). cls "naval" (guerra) o "fishing" (pesquero).
 	# bombard: hace daño de asedio contra edificios (cañones). vs: multiplicador de daño por tipo de unidad.
 	"pesquero": {
@@ -418,6 +452,12 @@ const BUILDINGS := {
 		"dropoff": true, "epoch": 0, "armor": 2,
 		"desc": "Se construye a la orilla del mar o del río. Entrena barcos y recibe la pesca.",
 	},
+	# Aeródromo: fabrica las aeronaves y repara las que esperan cerca (World.AIR_REPAIR).
+	"aerodromo": {
+		"name": "Aeródromo", "hp": 1100, "cost": {"wood": 300, "stone": 250, "gold": 200}, "time": 42, "radius": 50,
+		"pop": 0, "trains": ["helicoptero", "caza", "bombardero", "halcon", "espectro", "nodriza"], "dropoff": false, "epoch": 8, "armor": 4,
+		"desc": "Fabrica aeronaves y repara las que esperan cerca.",
+	},
 	# Centro de datos: el primero terminado acelera la recolección y la producción de todo el equipo (ver DATA_BONUS).
 	"centro_datos": {
 		"name": "Centro de datos", "hp": 1100, "cost": {"wood": 250, "stone": 300, "gold": 400}, "time": 45, "radius": 42,
@@ -461,7 +501,7 @@ const BUILDINGS := {
 }
 
 ## Orden de los botones de construcción del aldeano.
-const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica", "puerto", "centro_datos"]
+const BUILD_ORDER := ["casa", "granja", "almacen", "cuartel", "templo", "torre", "establo", "taller", "fabrica", "puerto", "aerodromo", "centro_datos"]
 
 ## Recursos, aldeanos y casas extra al empezar en una época más avanzada (por cada época).
 const ERA_BONUS_RES := {"food": 300.0, "wood": 250.0, "stone": 150.0, "gold": 200.0}
@@ -491,6 +531,10 @@ const BONUS := {
 	"villager:building": 0.5,
 	"building:siege": 0.6,
 	"naval:building": 0.3,
+	"air:building": 0.35,
+	"air:cavalry": 1.5,
+	"building:air": 1.6,
+	"spear:air": 1.3,
 }
 
 ## Bonificación de recolección de la IA según dificultad (fácil, normal, difícil).

@@ -237,16 +237,18 @@ const LIST: Array = [
 		"id": 9, "title": "La red de raíces", "era": 8, "max_epoch": 8, "lock_era": true, "difficulty": 2,
 		# Lagunas que refrigeran los centros de datos.
 		"water": {"lakes": [[-600, 180, 120, 2], [-250, 760, 110, 2]]},
-		"enemy": {"passive_until": 120.0, "wave_every": 120.0, "starting_army": [["operador", 5], ["dron", 3], ["blindado_digital", 2]],
+		"enemy": {"passive_until": 120.0, "wave_every": 120.0, "starting_army": [["operador", 5], ["dron", 3], ["blindado_digital", 2], ["helicoptero", 1]],
 			"islet_guards": [["destructor", 1, 0], ["destructor", 1, 1]], "navy": true, "fleet": 2, "aggression": 0.8, "target_gatherers": false},
 		"intro": [
 			{"text": "Llegó la luz que cabe en un hilo. El valle se llenó de pantallas, y por primera vez las dos orillas pudieron hablarse sin cruzar el río."},
-			{"text": "Pero las antenas kharas repiten mentiras tan deprisa que la verdad llega siempre cansada. Dos están en islotes: necesitarás barcos."},
+			{"text": "La tregua hablaba de misiles. Nadie escribió nada sobre el cielo, y el cielo se llenó de motores. Mis ramas ya no distinguen un trueno de un caza."},
+			{"text": "Las antenas kharas repiten mentiras tan deprisa que la verdad llega siempre cansada. Dos están en islotes: necesitarás barcos, o alas."},
 			{"text": "Levanta un centro de datos y apaga el ruido. Luego contaremos la crónica entera: la crecida, el árbol y los dos hermanos."},
 		],
 		"objectives": [
 			{"type": "build_count", "kind": "centro_datos", "n": 1, "phase": 0, "text": "Construye un Centro de datos"},
-			{"type": "destroy_kind", "kind": "antena", "n": 3, "phase": 0, "text": "Destruye las 3 antenas de ruido (dos en islotes del mar)"},
+			{"type": "build_count", "kind": "aerodromo", "n": 1, "phase": 0, "text": "Construye un Aeródromo"},
+			{"type": "destroy_kind", "kind": "antena", "n": 3, "phase": 0, "text": "Destruye las 3 antenas de ruido (dos en islotes: usa barcos o aviones)"},
 			{"type": "build_wonder_countdown", "kind": "centro_datos", "seconds": 300, "phase": 1, "text": "Protege la transmisión de la crónica (5 min)"},
 		],
 		"defeat_if_lost": ["centro_datos", "arbol_madre"],
@@ -274,19 +276,19 @@ const LIST: Array = [
 		# El mar ha subido: menos tierra, río más ancho y campos inundados.
 		"water": {"sea": 70, "river": 1.25, "lakes": [[-640, 120, 120, 1], [-200, 720, 120, 1]]},
 		"buildable": ["arca"],
-		"enemy": {"passive_until": 20.0, "wave_every": 75.0, "starting_army": [["riel", 2], ["coloso", 2], ["androide", 6], ["enjambre", 3]],
+		"enemy": {"passive_until": 20.0, "wave_every": 75.0, "starting_army": [["riel", 2], ["coloso", 2], ["androide", 6], ["enjambre", 3], ["halcon", 2], ["espectro", 1]],
 			"navy": true, "fleet": 3, "aggression": 1.0, "target_gatherers": true},
 		"intro": [
 			{"text": "Los Kharos se cansaron de decidir y le entregaron su guerra a una máquina. La llamaron Kael."},
 			{"text": "Para enseñarle quiénes éramos, le leyeron mil años de crónicas. Solo habían guardado las de guerra."},
-			{"text": "Kael no nos odia. Aprendió de nosotros. Y esta noche ha encontrado los silos que nadie desmontó."},
+			{"text": "Kael no nos odia. Aprendió de nosotros. Sus aviones vuelan sin nadie dentro, y esta noche ha encontrado los silos que nadie desmontó."},
 			{"text": "Ya no hay vuelta atrás. El mundo se consume y solo queda una puerta: el Arca, hecha de piedra, acero y raíces."},
 			{"text": "Esta mañana el árbol, desnudo desde que llegó el humo, ha florecido. Una última vez. Así sueltan la semilla los árboles viejos."},
 		],
 		"interlude_focus": "arca",
 		"interludes": [
 			{"after_phase": 0, "slides": [
-				{"text": "Dentro viajará una semilla del Árbol Madre y los últimos niños aldaros. Ocho minutos de cuenta atrás. Ocho minutos de fuego."},
+				{"text": "Dentro viajará una semilla del Árbol Madre y los últimos niños aldaros. Ocho minutos de cuenta atrás. Ocho minutos de fuego, también desde el cielo."},
 				{"text": "Defiéndela, y defiende el árbol. Es lo último que te pido, y lo primero que prometí al mundo."},
 			]},
 		],
