@@ -71,7 +71,7 @@ var notified := {}
 var campaign_mode := false
 ## Última época (índice) a la que se puede avanzar (campaña); 99 = sin límite.
 var max_epoch := 99
-## Edificios de campaña construibles por el jugador además de BUILD_ORDER (p. ej. "arca" en el capítulo 8).
+## Edificios de campaña construibles por el jugador además de BUILD_ORDER (p. ej. "arca" en el capítulo 10).
 var buildable_extra: Array = []
 ## Multiplicador de alcance de las torres de cada equipo.
 var tower_mult := [1.0, 1.0]

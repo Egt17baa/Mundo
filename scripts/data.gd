@@ -431,7 +431,7 @@ const BUILDINGS := {
 		"trains": [], "dropoff": false, "epoch": 0, "armor": 2, "campaign": true, "team": 0,
 		"desc": "Las raíces de tu pueblo. Si cae, el capítulo se pierde. Crece con cada época.",
 	},
-	# El Arca: solo se puede construir en el capítulo 8.
+	# El Arca: solo se puede construir en el capítulo 10.
 	"arca": {
 		"name": "El Arca", "hp": 2500, "cost": {"wood": 800, "stone": 500, "gold": 700}, "time": 120, "radius": 56,
 		"pop": 0, "trains": [], "dropoff": false, "epoch": 9, "armor": 6, "campaign": true, "team": 0,

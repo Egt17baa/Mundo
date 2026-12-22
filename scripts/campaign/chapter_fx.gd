@@ -1,5 +1,5 @@
 extends Node
-## Efectos de los momentos de guion del capítulo 8 (solo presentación):
+## Efectos de los momentos de guion del capítulo 10 (solo presentación):
 ##   warm_light           → la luz del sol se vuelve más cálida y rojiza.
 ##   sirens_orange_petals → sirenas sintetizadas, cielo anaranjado y pétalos que caen del Árbol Madre.
 ## Trabaja sobre el sol y el entorno de View3D; no modifica la simulación.
