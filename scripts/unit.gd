@@ -72,6 +72,8 @@ var fly_dir := Vector2.RIGHT
 var fly_home := Vector2.INF
 ## Aviones: ya ha pasado sobre el objetivo y se aleja para dar la vuelta.
 var fly_out := false
+## Suspendidas: menor distancia al destino alcanzada en este viaje.
+var fly_best := INF
 var repair_t := 0.0
 ## Los barcos con papel de bombardeo (galeón, fragata, crucero) hacen daño de asedio contra todo.
 var bombard := false
@@ -151,6 +153,7 @@ func order_move(p: Vector2, aggressive: bool = false) -> void:
 	state = State.MOVE
 	move_target = world.clamp_pos(p) if is_air else world.reachable_point(p, radius, is_ship)
 	fly_home = move_target
+	fly_best = INF
 	fly_out = false
 	near_t = 0.0
 	target = null
@@ -177,6 +180,7 @@ func order_attack(e) -> void:
 	target = e
 	attack_move = false
 	fly_out = false
+	fly_home = e.position   # los aviones esperan donde han combatido
 
 
 func order_gather(r) -> void:
@@ -292,7 +296,14 @@ func _on_damaged(attacker) -> void:
 	if not world.can_attack(self, attacker):
 		return
 	if state == State.IDLE or (state == State.MOVE and attack_move):
+		# A las aeronaves solo se les responde si están a tiro: perseguirlas detendría la marcha.
+		if attacker is Unit and attacker.is_air and not is_air and not _in_reach(attacker, attack_range):
+			return
+		var marching := state == State.MOVE
+		var post := fly_home
 		order_attack(attacker)
+		attack_move = marching   # al acabar, sigue hacia donde iba
+		fly_home = post
 
 
 func _scan_for_enemy() -> bool:
@@ -318,8 +329,20 @@ func _do_move(delta: float) -> void:
 	if attack_move and _scan_for_enemy():
 		return
 	if is_air:
-		if _fly_to(move_target, delta, 6.0 if hover else 70.0):
+		# El margen de los aviones supera su radio de giro: con menos podrían dar vueltas al destino sin llegar.
+		var arrived := _fly_to(move_target, delta, 6.0 if hover else maxf(70.0, _turn_radius() * 1.3))
+		if hover and not arrived:
+			# En grupo se empujan y no caben todas en el punto: si deja de acercarse durante 1 s, ha llegado.
+			var left := position.distance_to(move_target)
+			if left < fly_best - 1.0:
+				fly_best = left
+				near_t = 0.0
+			else:
+				near_t += delta
+				arrived = near_t >= 1.0
+		if arrived:
 			state = State.IDLE
+			near_t = 0.0
 		return
 	if _step_to(move_target, delta, 6.0):
 		state = State.IDLE
@@ -372,6 +395,11 @@ func _do_attack(delta: float) -> void:
 
 # ---------------------------------------------------------------- Vuelo
 
+## Radio de giro (px) de los aviones.
+func _turn_radius() -> float:
+	return speed / float(def.get("turn", 2.0))
+
+
 ## Avanza hacia dest sin obstáculos. Las aeronaves que no se quedan quietas giran poco a poco (turn, rad/s).
 ## Devuelve true al llegar (a tolerance o menos).
 func _fly_to(dest: Vector2, delta: float, tolerance: float) -> bool:
@@ -394,11 +422,9 @@ func _fly_idle(delta: float) -> void:
 		return   # acaba de encontrar un enemigo
 	if fly_home.x == INF:
 		fly_home = position
-	if hover:
-		_fly_to(fly_home, delta, 6.0)
-	else:
+	if not hover:   # las suspendidas se quedan donde están
 		var rel := position - fly_home
-		var ring: float = speed / float(def.get("turn", 2.0)) * 1.25
+		var ring: float = _turn_radius() * 1.25
 		var ahead := rel.normalized().rotated(0.7) if rel.length() > 1.0 else fly_dir
 		_fly_to(fly_home + ahead * ring, delta, 0.0)
 	repair_t -= delta
@@ -412,7 +438,7 @@ func _fly_idle(delta: float) -> void:
 func _do_pass(delta: float) -> void:
 	var to: Vector2 = target.position - position
 	var d := to.length()
-	var away: float = speed / float(def.get("turn", 2.0)) * 2.2
+	var away: float = _turn_radius() * 2.2
 	if fly_out:
 		_fly_to(position + fly_dir * 100.0, delta, 0.0)
 		# En el borde del mapa no hay sitio para alejarse más: da la vuelta ya.
@@ -420,7 +446,8 @@ func _do_pass(delta: float) -> void:
 			fly_out = false
 	else:
 		_fly_to(target.position, delta, 0.0)
-		if d < 26.0:
+		# Demasiado cerca y de lado no puede encararlo (daría vueltas sin fin): se aleja y vuelve.
+		if d < 26.0 or (d < away and absf(fly_dir.angle_to(to)) > 1.0):
 			fly_out = true
 	if cd_timer <= 0.0 and _in_reach(target, attack_range) and (bombard or absf(fly_dir.angle_to(to)) < 0.7):
 		_strike(target)

@@ -1845,8 +1845,8 @@ func find_enemy_near(t: int, p: Vector2, r: float, units_only: bool = false, who
 					continue
 			elif ship_who and water_at(up) == 0 and land_to_water(up) - ur > rng:
 				continue
-		elif u.is_ship:
-			continue
+		elif u.is_ship or u.is_air:
+			continue   # sin `who` se buscan amenazas de tierra
 		bd = d
 		best = u
 	if best != null or units_only:

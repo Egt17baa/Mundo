@@ -25,6 +25,8 @@ var air_wait := 0
 var air_goal := Vector2.INF
 ## Aeronave que está ahorrando para fabricar ("" = por decidir).
 var air_next := ""
+var reserve_t := 0
+var reserve_planes := 0
 var fleet_go := true   # en campaña la flota solo sale a atacar con las oleadas (o el contraataque)
 var fleet_cd := 0.0
 var port_cd := 0.0
@@ -181,6 +183,19 @@ func _think() -> void:
 					if _build("almacen", villagers, r.position, 50.0, 120.0):
 						break
 
+	# 3b. Obras propias sin constructor (los mataron o los reclamaron): se retoman de una en una.
+	for b in world.team_buildings(team):
+		if b.complete:
+			continue
+		var busy := false
+		for v in villagers:
+			if v.state == Unit.State.BUILD and (v.target == b or world.replica):
+				busy = true
+				break
+		if not busy:
+			_assign_builders(b, villagers, 1)
+			break
+
 	# 4. Avanzar de época
 	if world.can_advance(team) and villagers.size() >= 8 + ep * 3:
 		_advance()
@@ -193,6 +208,17 @@ func _think() -> void:
 	# básico hecho y sin enemigos cerca, solo produce el Aeródromo.
 	var reserve: bool = ep >= 8 and army.size() - planes >= 8 and planes < 2 + difficulty \
 		and world.find_enemy_near(team, tc.position, 700.0) == null
+	# Tope: si en 60 s no consigue otra aeronave (falta un recurso, obra parada...), vuelve a producir tropas 90 s.
+	if planes > reserve_planes:
+		reserve_t = 0
+	reserve_planes = planes
+	if reserve_t < 0:
+		reserve_t += 1
+		reserve = false
+	elif reserve:
+		reserve_t += 1
+		if reserve_t > 60:
+			reserve_t = -90
 	if villagers.size() >= 6 and not saving:
 		for b in world.team_buildings(team):
 			if reserve and b.kind != "aerodromo":
@@ -238,6 +264,12 @@ func _think() -> void:
 		for u in army:
 			if (u.state == Unit.State.IDLE or (u.state == Unit.State.MOVE and not u.attack_move)) and world.can_attack(u, threat):
 				_attack(u, threat)
+	# Aeronaves enemigas sobre la base: salen a por ellas las propias (el resto dispara a lo que se le acerca).
+	for u in army:
+		if u.is_air and u.state == Unit.State.IDLE:
+			var raider = world.find_enemy_near(team, tc.position, 900.0, true, u)
+			if raider != null:
+				_attack(u, raider)
 
 	if air_goal.x < INF:
 		air_wait -= 1

@@ -196,7 +196,7 @@ func _symbolic_pos(sym: String, kind: String, idx: int, n: int, sp: Dictionary =
 				p += out * 16.0
 			return p
 		"islet":
-			# Islote del mar número `i` (World.islets: norte, este, oeste, sur): solo se llega en barco.
+			# Islote del mar número `i` (World.islets: norte, este, oeste, sur): solo se llega por mar o por aire.
 			return world.islets[clampi(int(sp.get("i", 0)), 0, world.islets.size() - 1)] if not world.islets.is_empty() else center
 		_:
 			return center

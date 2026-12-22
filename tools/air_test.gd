@@ -113,6 +113,33 @@ func _run() -> void:
 	var tc: float = await _wait(60.0, func(): return w.team_units(1).is_empty())
 	_ok(not _alive(eb) and _alive(caza), "el caza derriba al bombardero en %.0f s" % tc)
 
+	# Objetivos cercanos y de lado: no deben quedarse dando vueltas sin disparar ni sin llegar.
+	for case in [[86.0, 1.73], [70.0, -2.08], [120.0, 1.57], [40.0, 3.0]]:
+		var f = w.spawn_unit(0, "caza", home + Vector2(300, 300))
+		var prey = w.spawn_unit(1, "blindado_digital", f.position + f.fly_dir.rotated(case[1]) * case[0])
+		prey.speed = 0.0
+		f.order_attack(prey)
+		await _wait(20.0)
+		_ok(not _alive(prey) or prey.hp < prey.max_hp * 0.7, "caza contra blindado a %.0f px de lado (vida %.0f)" % [case[0], prey.hp if _alive(prey) else 0.0])
+		if _alive(prey):
+			prey.die()
+		f.order_move(f.position + f.fly_dir.rotated(case[1]) * case[0])
+		await _wait(15.0)
+		_ok(f.state == Unit.State.IDLE, "el caza llega a un destino a %.0f px de lado" % case[0])
+		f.die()
+	var wing: Array = []
+	for i in 4:
+		wing.append(w.spawn_unit(0, "nodriza", home + Vector2(500.0 + 70.0 * float(i), 500.0)))
+	for i in 4:
+		wing[i].order_move(home + Vector2(300, 100) + Commands.formation_offset(i, 4))
+	await _wait(25.0)
+	var moving := 0
+	for u in wing:
+		if u.state != Unit.State.IDLE:
+			moving += 1
+		u.die()
+	_ok(moving == 0, "cuatro nodrizas en formación acaban de llegar (%d en marcha)" % moving)
+
 	# La infantería se defiende del aire y no persigue a los aviones por el mapa.
 	var a = w.spawn_unit(0, "operador", home + Vector2(0, 260))
 	var eh = w.spawn_unit(1, "helicoptero", home + Vector2(0, 400))

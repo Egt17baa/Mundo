@@ -77,13 +77,6 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
   - El submarino solo ataca barcos y solo lo pueden atacar barcos. Además, el enemigo no lo ve salvo a 160 px de uno de sus barcos, torres o puertos (lo resuelve `Fog`).
 - **Flota por época:**
 
-**Aviación** (simulación). Clase `air`, `Unit.is_air`; se entrena en el **Aeródromo** (época 8). Ignora agua, rutas, árboles y edificios, y solo se separa de otras aeronaves.
-- **Suspendidas** (`hover`: helicóptero y nodriza): van en línea recta y disparan quietas. **Aviones**: giran a `turn` rad/s y no paran nunca; atacan en pasadas (`_do_pass`) y esperan en círculo (`_fly_idle`).
-- **Quién alcanza a quién** (`World.can_attack`): al aire le disparan torres, barcos (no submarinos), infantería a distancia y lanzas con alcance, y otras aeronaves salvo los bombarderos (`ground_only`). La infantería no persigue aviones.
-- **Bombas** (`Projectile.look == "bomb"`): caen en `BOMB_FALL` segundos aunque muera el objetivo y dañan alrededor (`World.bomb_splash`, solo a enemigos).
-- **Vista:** `Unit.alt` es la altura en metros; la simulación no la usa. Modelos en `scripts/view/air_model.gd`. No llevan disco de equipo: ya proyectan sombra.
-- **IA:** reserva oro para el Aeródromo y un mínimo de aeronaves; en cada oleada salen más tarde (`_launch_air`) para llegar a la vez que las tropas.
-
 | Época | Barco | Papel |
 |---|---|---|
 | Todas | Pesquero | Pesca |
@@ -97,6 +90,13 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
 | Atómica | Crucero | Misiles de largo alcance contra edificios |
 | Digital | Portadrones | Drones de gran alcance y visión |
 | Inteligencia Artificial | Leviatán | Cañón de riel, sin tripulación |
+
+**Aviación** (simulación). Clase `air`, `Unit.is_air`; se entrena en el **Aeródromo** (época 8). Ignora agua, rutas, árboles y edificios, y solo se separa de otras aeronaves.
+- **Suspendidas** (`hover`: helicóptero y nodriza): van en línea recta y disparan quietas. **Aviones**: giran a `turn` rad/s y no paran nunca; atacan en pasadas (`_do_pass`) y esperan en círculo (`_fly_idle`).
+- **Quién alcanza a quién** (`World.can_attack`): al aire le disparan torres, barcos (no submarinos), infantería a distancia y lanzas con alcance, y otras aeronaves salvo los bombarderos (`ground_only`). La infantería no persigue aviones.
+- **Bombas** (`Projectile.look == "bomb"`): caen en `BOMB_FALL` segundos aunque muera el objetivo y dañan alrededor (`World.bomb_splash`, solo a enemigos).
+- **Vista:** `Unit.alt` es la altura en metros; la simulación no la usa. Modelos en `scripts/view/air_model.gd`. No llevan disco de equipo: ya proyectan sombra.
+- **IA:** reserva oro para el Aeródromo y un mínimo de aeronaves; en cada oleada salen más tarde (`_launch_air`) para llegar a la vez que las tropas.
 
 - **Mapa de 3 y 4 equipos** (partida libre y multijugador; con 2 equipos se conserva el río diagonal, y la campaña siempre usa ese mapa). `World.start(diff, seed, era, lock_era, team_count, ai_teams)`. Mismo tamaño (3840 × 3840): las bases (`ffa_base(i)`) van en un círculo alrededor del centro (radio 1130 px con 3 equipos y 1400 con 4; el equipo 0 al sudoeste y los demás en el sentido de las agujas del reloj en pantalla). El río Aldar sale de la isla central en un **brazo por cada par de bases vecinas** (hasta el mar exterior, con meandros, vado a 900 px del centro y ensanchamiento en la isla) y una **bahía** va del centro a 540 px de cada base. Todo tiene simetría rotacional de orden N: los recursos de cada base salen de la misma semilla con los desplazamientos aleatorios girados (`_gen_rot`), y los bosques, zonas intermedias, comida y peces (`_spawn_fish_ffa`) se generan en el sector de la base 0 y se copian girados a los demás. `river_center(t)` devuelve un punto del brazo 0. El autotest comprueba que hay ruta por tierra entre todos los Centros Urbanos y por agua entre todos los puertos posibles.
 - **Equipos.** `GameData.NEUTRAL = 99` (el Santuario de la campaña) ya no choca con los equipos reales (0 a `MAX_TEAMS - 1`); `GameData.team_color(t)` da el color (azul, rojo, verde, amarillo; neutral para cualquier otro índice) y `team_color_name(t)` su nombre para los mensajes. Todos los arrays por equipo del `World` (`teams`, `stats`, `pop_count`, `cap_cache`, `gathered_res`, `ships_lost`, `warships_*`, `eliminated`) tienen el tamaño `team_count`.

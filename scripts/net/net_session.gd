@@ -65,7 +65,7 @@ const CMD_BURST := 100.0
 const MAX_CMDS_PER_PACKET := 64
 const MAX_PACKET := 400000
 const HIDE_TICKS := 20    ## una unidad que deja de verse se mantiene 2 s en el invitado (evita parpadeos de nacer/morir)
-const PROTO := "MDI3"
+const PROTO := "MDI4"
 
 const EV_SPAWN_UNIT := 1
 const EV_SPAWN_BUILDING := 2
