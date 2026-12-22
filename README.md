@@ -16,6 +16,9 @@ se dibujan por código, así que no hace falta ningún recurso de pago.
 
 En PC: descarga `RaicesDeAldar-Windows.zip` o `RaicesDeAldar-Linux.zip` desde la misma página.
 
+Esa descarga solo se actualiza desde la rama `main`. Las demás ramas pasan las mismas pruebas y dejan sus ejecutables
+en su compilación (pestaña **Actions** → la compilación → **Artifacts** → `RaicesDeAldar`).
+
 > **Requisito:** Android 7 o superior. Lo ideal es un móvil con **Vulkan**; si no lo tiene, Godot 4.8 cambia solo a OpenGL
 > y el juego funciona con menos efectos (comprobado en PC, sin probar en un móvil real).
 

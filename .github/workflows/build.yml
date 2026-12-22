@@ -156,7 +156,9 @@ jobs:
             build/RaicesDeAldar-Windows.zip
             build/RaicesDeAldar-Linux.zip
 
+      # Solo desde main: las demás ramas se prueban y dejan sus ejecutables como artefacto, sin tocar la descarga pública.
       - name: Publicar versión de prueba descargable
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
