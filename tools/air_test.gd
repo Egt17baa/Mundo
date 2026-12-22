@@ -58,6 +58,9 @@ func _run() -> void:
 	var ad = w.spawn_building(0, "aerodromo", m.campaign.find_spot(w, "aerodromo", home + Vector2(220, 0)), true)
 	_ok(ad.trainable_units() == ["helicoptero", "caza", "bombardero"], "Digital entrena %s" % [ad.trainable_units()])
 	var isl: Vector2 = w.islets[0]
+	# Los enemigos que aparecen más abajo le disparan: que aguante hasta la comprobación de la reparación.
+	ad.max_hp = 1.0e6
+	ad.hp = ad.max_hp
 	ad.has_rally = true
 	ad.rally = isl
 	ad.queue.append("helicoptero")
