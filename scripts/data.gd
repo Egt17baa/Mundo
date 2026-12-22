@@ -349,6 +349,12 @@ const UNITS := {
 		"cost": {"wood": 320, "gold": 420}, "time": 40, "cls": "naval", "epoch": 8, "radius": 32, "sight": 440,
 		"bombard": true, "vs": {"submarino": 1.5}, "desc": "Cubierta de drones: ve y golpea antes que nadie.",
 	},
+	# Mercante kharo del capítulo 8 (no se entrena): lleva misiles a su puerto y no ataca.
+	"carguero": {
+		"name": "Carguero", "hp": 420, "atk": 0, "range": 6, "cd": 1.0, "speed": 48, "armor": 4,
+		"cost": {"wood": 200}, "time": 30, "cls": "naval", "epoch": 7, "radius": 28, "sight": 160,
+		"desc": "Transporta misiles. Si llega a puerto, el enemigo los usará.",
+	},
 	"leviatan": {
 		"name": "Leviatán", "hp": 1100, "atk": 150, "range": 440, "cd": 3.8, "speed": 105, "armor": 13,
 		"cost": {"wood": 340, "gold": 520}, "time": 42, "cls": "naval", "epoch": 9, "radius": 32, "sight": 440,

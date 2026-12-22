@@ -13,13 +13,17 @@ signal building_completed(b)
 ## Se emite al crear cualquier entidad (unidad, edificio, recurso, proyectil o marcador).
 signal entity_spawned(e)
 
-const MAP_SIZE := Vector2(3200, 3200)
+const MAP_SIZE := Vector2(3840, 3840)
+## Distancia (px) de cada Centro Urbano inicial a los dos bordes del mapa más cercanos (partidas de 2 equipos).
+const BASE_IN := 840.0
+## Mar jugable: anchura media (px) de la franja de agua que rodea la isla de Aldar.
+const SEA_W := 300.0
 const CELL := 64.0
 ## Radio del tronco de un árbol para el movimiento (px): las unidades se cuelan entre árboles pero no los atraviesan.
 const TRUNK_R := 9.0
-## Máscara de agua: celdas de 32 px, 100 x 100 (ver «Agua y guerra naval» en docs/ARQUITECTURA.md).
+## Máscara de agua: celdas de 32 px, 120 x 120 (ver «Agua y guerra naval» en docs/ARQUITECTURA.md).
 const WATER_CELL := 32.0
-const WATER_N := 100
+const WATER_N := 120
 ## Distancia a la que un barco, torre o puerto detecta un submarino enemigo (px).
 const DETECT_R := 160.0
 
@@ -49,6 +53,15 @@ var nav_sea: Pathfinder
 ## Máscara de agua: 0 tierra, 1 vado, 2 agua profunda (índice cy * WATER_N + cx).
 var water := PackedByteArray()
 var water_cells := 0
+## 1 en las celdas de agua unidas al mar (las lagunas y el foso no): solo ahí se puede construir un Puerto.
+var open_sea := PackedByteArray()
+## Agua del capítulo (vacío = mapa normal: mar, río con bahías). Se fija antes de `start`. Claves opcionales:
+##   sea: px extra que el mar gana a la tierra · river: factor de anchura del río · dry: río somero (todo vado) y sin bahías
+##   lakes: [[dx, dy, radio, profundidad 1|2], ...] respecto al centro del mapa; cada laguna se repite en el lado opuesto
+##   moat: radio (px) del foso alrededor de la base del jugador, con tres pasos de tierra
+var water_layout := {}
+## Centros de los islotes del mar (solo en mapas de 2 equipos): norte, este, oeste y sur.
+var islets: Array = []
 ## Distancia (px) de cada celda al agua más cercana, y celdas con agua profunda / tierra en el entorno inmediato.
 var shore_d := PackedFloat32Array()
 var deep_near := PackedByteArray()
@@ -162,6 +175,7 @@ func start_replica(era: int, lock_era: bool, p_team_count: int = 2) -> void:
 			t[r] = float(GameData.START_RES[r]) + float(GameData.ERA_BONUS_RES[r]) * start_epoch
 		teams.append(t)
 	_generate_water()
+	_flood_open_sea()
 	fog = Fog.new()
 	fog.name = "Fog"
 	add_child(fog)
@@ -229,13 +243,14 @@ func _process(delta: float) -> void:
 
 func _generate_map() -> void:
 	_generate_water()
+	_flood_open_sea()
 	nav.set_terrain(self, 1)
 	nav_big.set_terrain(self, 1)
 	nav_sea.set_terrain(self, 2)
 	if team_count > 2:
 		_generate_map_ffa()
 		return
-	var bases := [Vector2(520, MAP_SIZE.y - 520), Vector2(MAP_SIZE.x - 520, 520)]
+	var bases := [base_pos(0), base_pos(1)]
 	for t in 2:
 		_spawn_base(t, bases[t])
 	# Oro y piedra en la isla central (antes que los bosques; a la misma distancia de las dos bases)
@@ -247,20 +262,20 @@ func _generate_map() -> void:
 	var tries := 0
 	while placed < 16 and tries < 400:
 		tries += 1
-		var c := Vector2(randf_range(150, MAP_SIZE.x - 150), randf_range(150, MAP_SIZE.y - 150))
+		var c := Vector2(randf_range(SEA_W + 150, MAP_SIZE.x - SEA_W - 150), randf_range(SEA_W + 150, MAP_SIZE.y - SEA_W - 150))
 		if c.distance_to(bases[0]) < 480.0 or c.distance_to(bases[1]) < 480.0:
 			continue
 		_forest(c, randi_range(10, 24), randf_range(70.0, 150.0))
 		placed += 1
 	# Zonas intermedias (simétricas)
 	for k in 3:
-		var p := _land_pick(Rect2(700, 1500, 600, 1000), 70.0)
+		var p := _land_pick(Rect2(1020, 1820, 600, 1000), 70.0)
 		var mirrored := MAP_SIZE - p
 		var rt := "gold" if k % 2 == 0 else "stone"
 		_cluster(rt, p, 3, 26.0, 400.0)
 		_cluster(rt, mirrored, 3, 26.0, 400.0)
 	for k in 4:
-		var p3 := _land_pick(Rect2(400, 1600, 1100, 1200), 70.0)
+		var p3 := _land_pick(Rect2(720, 1920, 1100, 1200), 70.0)
 		_cluster("food", p3, 5, 45.0, 150.0)
 		_cluster("food", MAP_SIZE - p3, 5, 45.0, 150.0)
 	_spawn_fish()
@@ -282,11 +297,13 @@ func _land_clear(p: Vector2, r: float) -> bool:
 		and water_at(p + Vector2(0, r)) == 0 and water_at(p - Vector2(0, r)) == 0
 
 
-## Bancos de peces (300 de comida) en agua profunda: 10, simétricos, en cada bahía y en el río.
+## Bancos de peces (300 de comida) en agua profunda, simétricos: en el mar, en cada bahía y en el río.
 func _spawn_fish() -> void:
-	var base_a := Vector2(520, MAP_SIZE.y - 520)
+	var base_a := base_pos(0)
 	var dir_a := (MAP_SIZE * 0.5 - base_a).normalized()
-	var spots: Array = []
+	# En el mar: frente a cada base (dos costas) y junto a los islotes.
+	var spots: Array = [base_a + Vector2(-690, 60), base_a + Vector2(-60, 690), Vector2(150, MAP_SIZE.y * 0.5 + 190),
+		Vector2(MAP_SIZE.x * 0.5 - 190, MAP_SIZE.y - 150)]
 	for d in [560.0, 760.0, 980.0]:
 		spots.append(base_a + dir_a * d)
 	for t in [0.2, 0.4]:
@@ -343,6 +360,81 @@ func _ffa_rot(p: Vector2, k: int) -> Vector2:
 	return c + (p - c).rotated(float(k) * TAU / float(team_count))
 
 
+## Metros de mar (px) en el punto p: negativo en tierra, 0 en la costa. La costa ondula con armónicos pares (2 equipos)
+## o múltiplos de N, así que el mapa sigue siendo simétrico y la réplica de red calcula exactamente la misma.
+func _sea_depth(p: Vector2) -> float:
+	var rel := p - MAP_SIZE * 0.5
+	var ang := rel.angle()
+	var extra := float(water_layout.get("sea", 0.0))
+	if team_count > 2:
+		var k := float(team_count)
+		return rel.length() + 24.0 * sin(k * 2.0 * ang + 0.8) + 14.0 * sin(k * 4.0 * ang + 2.1) - (MAP_SIZE.x * 0.5 - 190.0 - extra)
+	# Rectángulo redondeado
+	var r := 560.0
+	var h := MAP_SIZE.x * 0.5 - SEA_W - extra - r
+	var q := Vector2(absf(rel.x) - h, absf(rel.y) - h)
+	var d := Vector2(maxf(q.x, 0.0), maxf(q.y, 0.0)).length() + minf(maxf(q.x, q.y), 0.0) - r
+	d += 24.0 * sin(6.0 * ang + 1.0) + 16.0 * sin(10.0 * ang + 2.3) + 9.0 * sin(18.0 * ang)
+	# Ensenadas en el centro de cada costa: ahí están los islotes.
+	for i in islets:
+		d = maxf(d, 330.0 - p.distance_to(i))
+	return d
+
+
+## Agua del mar en p, sobre la que ya había (w).
+func _sea_at(p: Vector2, w: int) -> int:
+	var d := _sea_depth(p)
+	if d <= 0.0:
+		return w
+	for i in islets:
+		var di := p.distance_to(i) + 9.0 * sin(4.0 * (p - i).angle())
+		if di < 70.0:
+			return 0
+		if di < 105.0:
+			return 1
+	return maxi(w, 2 if d > 42.0 else 1)
+
+
+func _place_islets() -> void:
+	islets = []
+	if team_count == 2 and not bool(water_layout.get("no_sea", false)):
+		var c := MAP_SIZE * 0.5
+		islets = [Vector2(c.x, 200.0), Vector2(MAP_SIZE.x - 200.0, c.y), Vector2(200.0, c.y), Vector2(c.x, MAP_SIZE.y - 200.0)]
+
+
+## Lagunas y foso del capítulo en p, sobre el agua que ya había (w).
+func _inner_water_at(p: Vector2, w: int) -> int:
+	var c := MAP_SIZE * 0.5
+	for l in water_layout.get("lakes", []):
+		var o := Vector2(float(l[0]), float(l[1]))
+		for s in [1.0, -1.0]:
+			var v: Vector2 = (p - c) * s - o
+			var d := v.length() + 0.12 * float(l[2]) * sin(3.0 * v.angle() + o.x)
+			if d < float(l[2]):
+				w = maxi(w, int(l[3]) if d < float(l[2]) - 36.0 else 1)
+	var moat := float(water_layout.get("moat", 0.0))
+	if moat > 0.0:
+		var b := base_pos(0)
+		var rel := p - b
+		if absf(rel.length() - moat) < 40.0:
+			var dir := (c - b).angle()
+			for a in MOAT_PASSES:
+				var u := Vector2.from_angle(dir + float(a))
+				if rel.dot(u) > 0.0 and absf(rel.dot(Vector2(-u.y, u.x))) < 62.0:
+					return w   # paso de tierra
+			w = 2
+	return w
+
+
+## Ángulos (rad, desde la dirección al centro del mapa) de los pasos de tierra del foso.
+const MOAT_PASSES := [0.0, 1.95, -1.95]
+
+
+## Centro Urbano inicial del equipo t en el mapa de 2 equipos (0 al sudoeste, 1 al nordeste).
+static func base_pos(t: int) -> Vector2:
+	return Vector2(BASE_IN, MAP_SIZE.y - BASE_IN) if t == 0 else Vector2(MAP_SIZE.x - BASE_IN, BASE_IN)
+
+
 func _generate_water_ffa() -> void:
 	var n := WATER_N
 	water.resize(n * n)
@@ -385,7 +477,7 @@ func _generate_water_ffa() -> void:
 				w = 0
 			elif dc < 260.0 and w == 2:
 				w = 1
-			water[cy * n + cx] = w
+			water[cy * n + cx] = _sea_at(p, w)
 	_build_water_derived()
 	Coords.set_water(water, WATER_CELL, n)
 
@@ -453,12 +545,12 @@ func _generate_map_ffa() -> void:
 	_spawn_fish_ffa()
 
 
-## Bancos de peces simétricos: tres en la bahía de cada base y dos en cada brazo del río.
+## Bancos de peces simétricos: uno en el mar y tres en la bahía de cada base, y dos en cada brazo del río.
 func _spawn_fish_ffa() -> void:
 	var center := MAP_SIZE * 0.5
 	var base0 := ffa_base(0)
 	var dir0 := (center - base0).normalized()
-	var spots: Array = []
+	var spots: Array = [center - dir0 * 1830.0]
 	for d in [560.0, 760.0, 980.0]:
 		spots.append(base0 + dir0 * d)
 	var u := _ffa_arm_dir(0)
@@ -491,16 +583,17 @@ func _river_half(s: float) -> float:
 func river_center(t: float) -> Vector2:
 	if team_count > 2:
 		# 3 y 4 equipos: un punto del eje del brazo del río entre la base 0 y la 1 (t = 0 junto a la isla, t = 1 en el borde).
-		var sd := lerpf(300.0, 1500.0, t)
+		var sd := lerpf(300.0, 1700.0, t)
 		var u := _ffa_arm_dir(0)
 		return clamp_pos(MAP_SIZE * 0.5 + u * sd + Vector2(-u.y, u.x) * _arm_off(sd))
 	var v := _river_off(t - 0.5)
 	return Vector2(MAP_SIZE.x * t + v * 0.70710678, MAP_SIZE.y * t - v * 0.70710678)
 
 
-## Genera la máscara de agua: el río Aldar en diagonal con meandros, una isla central rodeada de vado,
+## Genera la máscara de agua: el mar que rodea la isla (con islotes), el río Aldar en diagonal con meandros, una isla central rodeada de vado,
 ## dos vados que cruzan el río y una bahía por base. Simétrica respecto al centro del mapa.
 func _generate_water() -> void:
+	_place_islets()
 	if team_count > 2:
 		_generate_water_ffa()
 		return
@@ -508,7 +601,9 @@ func _generate_water() -> void:
 	water.resize(n * n)
 	water.fill(0)
 	var center := MAP_SIZE * 0.5
-	var base_a := Vector2(520, MAP_SIZE.y - 520)
+	var base_a := base_pos(0)
+	var dry := bool(water_layout.get("dry", false))
+	var river_k := float(water_layout.get("river", 1.0))
 	var tip_a := base_a + (center - base_a).normalized() * 540.0
 	var tip_b := MAP_SIZE - tip_a
 	var inv_sum := 1.0 / (MAP_SIZE.x + MAP_SIZE.y)
@@ -518,15 +613,15 @@ func _generate_water() -> void:
 			var s := (p.x + p.y) * inv_sum - 0.5
 			var v := (p.x - p.y) * 0.70710678
 			var dd := absf(v - _river_off(s))
-			var half := _river_half(s)
+			var half := _river_half(s) * river_k
 			var w := 0
 			if dd < half:
 				w = 2 if dd < half - 45.0 else 1
 				# Vados: el agua profunda se hace somera a un tercio y a dos tercios del recorrido
 				# y alrededor de la isla central (todo el ensanchamiento es vado).
-				if w == 2 and (absf(s + 1.0 / 6.0) < 0.035 or absf(s - 1.0 / 6.0) < 0.035 or absf(s) < 0.05):
+				if w == 2 and (dry or absf(s + 1.0 / 6.0) < 0.035 or absf(s - 1.0 / 6.0) < 0.035 or absf(s) < 0.05):
 					w = 1
-			else:
+			elif not dry:
 				# Bahías: desde el río hacia cada base (dentro del río manda el río)
 				for tip in [tip_a, tip_b]:
 					var q := Geometry2D.get_closest_point_to_segment(p, center, tip)
@@ -539,6 +634,8 @@ func _generate_water() -> void:
 				w = 0
 			elif dc < 175.0 and w == 2:
 				w = 1
+			if dc >= 175.0:
+				w = _sea_at(p, _inner_water_at(p, w))
 			water[cy * n + cx] = w
 	_build_water_derived()
 	Coords.set_water(water, WATER_CELL, n)
@@ -706,12 +803,31 @@ func _deep_within(p: Vector2, rad: float) -> bool:
 	var y1 := clampi(int((p.y + lim) / WATER_CELL), 0, WATER_N - 1)
 	for cy in range(y0, y1 + 1):
 		for cx in range(x0, x1 + 1):
-			if water[cy * WATER_N + cx] != 2:
+			if water[cy * WATER_N + cx] != 2 or (not open_sea.is_empty() and open_sea[cy * WATER_N + cx] == 0):
 				continue
 			var c := Vector2((float(cx) + 0.5) * WATER_CELL, (float(cy) + 0.5) * WATER_CELL)
 			if c.distance_to(p) <= lim:
 				return true
 	return false
+
+
+## Marca el agua unida al mar, partiendo de la esquina del mapa (siempre es mar).
+func _flood_open_sea() -> void:
+	var n := WATER_N
+	open_sea.resize(n * n)
+	open_sea.fill(0)
+	if water.is_empty() or water[0] == 0:
+		return
+	var stack := PackedInt32Array([0])
+	open_sea[0] = 1
+	while not stack.is_empty():
+		var c := stack[stack.size() - 1]
+		stack.resize(stack.size() - 1)
+		var x := c % n
+		for k in [c - 1 if x > 0 else -1, c + 1 if x < n - 1 else -1, c - n, c + n]:
+			if k >= 0 and k < n * n and water[k] != 0 and open_sea[k] == 0:
+				open_sea[k] = 1
+				stack.append(k)
 
 
 ## Punto de la orilla más cercano a near donde se puede construir un Puerto (Vector2.INF si no hay).
@@ -756,7 +872,7 @@ func can_attack(att, e) -> bool:
 	var ship_att: bool = att is Unit and att.is_ship
 	var ship_e: bool = e is Unit and e.is_ship
 	if att is Unit:
-		if att.cls == "fishing":
+		if att.cls == "fishing" or att.kind == "carguero":
 			return false
 		if att.kind == "submarino" and not ship_e:
 			return false
@@ -944,6 +1060,18 @@ func _register(e) -> void:
 
 
 ## La entidad deja el mundo (muerte, agotamiento, granja terminada): libera el identificador y avisa a la red.
+## Retira una unidad del mapa sin contarla como baja (el carguero que llega a puerto).
+func withdraw_unit(u) -> void:
+	if u.dead:
+		return
+	u.dead = true
+	u.visible = false
+	units.erase(u)
+	pop_count[u.team] -= 1
+	_unregister(u, true)
+	u.queue_free()
+
+
 func _unregister(e, silent: bool = false) -> void:
 	if e.net_id == 0 or replica:
 		return
@@ -1288,7 +1416,7 @@ func _ai_bonus(t: int) -> float:
 
 
 func gather_mult(t: int) -> float:
-	return (1.0 + 0.12 * epoch(t)) * _ai_bonus(t)
+	return (1.0 + 0.12 * epoch(t)) * _ai_bonus(t) * data_mult(t)
 
 
 func build_mult(t: int) -> float:
@@ -1296,7 +1424,25 @@ func build_mult(t: int) -> float:
 
 
 func train_mult(t: int) -> float:
-	return _ai_bonus(t)
+	return _ai_bonus(t) * data_mult(t)
+
+
+## Bonificación del Centro de datos: basta uno terminado y no se acumula. La réplica de red también la calcula.
+func data_mult(t: int) -> float:
+	if epoch(t) < 8:
+		return 1.0
+	if data_frame != Engine.get_process_frames():
+		data_frame = Engine.get_process_frames()
+		data_teams = []
+		for b in buildings:
+			if b.kind == "centro_datos" and b.complete and not b.dead:
+				data_teams.append(b.team)
+	return GameData.DATA_BONUS if data_teams.has(t) else 1.0
+
+
+## Equipos con un Centro de datos terminado (se recalcula como mucho una vez por fotograma).
+var data_teams: Array = []
+var data_frame := -1
 
 
 func is_advancing(t: int) -> bool:

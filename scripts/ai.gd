@@ -151,6 +151,8 @@ func _think() -> void:
 		_build("taller", villagers, tc.position)
 	if ep >= 5 and _count("fabrica") == 0:
 		_build("fabrica", villagers, tc.position)
+	if ep >= 8 and _count("centro_datos") == 0 and not _building_in_progress("centro_datos"):
+		_build("centro_datos", villagers, tc.position, 150.0, 420.0)
 	if navy_on and _count("puerto") == 0 and not _building_in_progress("puerto") \
 			and villagers.size() >= (6 if difficulty >= 2 else 8) and world.res(team, "wood") >= 190.0:
 		port_cd -= 1.0

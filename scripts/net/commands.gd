@@ -24,7 +24,7 @@ extends RefCounted
 ## llega después como mensaje del anfitrión).
 
 const MAX_IDS := 400
-const MAP := Vector2(3200, 3200)
+const MAP := World.MAP_SIZE
 
 static var world = null
 static var team := 0

@@ -9,7 +9,7 @@ signal chapter_lost(reason: String)
 signal objective_completed(text: String)
 ## Un interludio pide pausar la partida y mostrar sus diapositivas; la interfaz debe llamar a interlude_closed().
 signal interlude_requested(slides: Array)
-## Momento de guion (capítulo 8): texto y efecto.
+## Momento de guion (capítulo final): texto y efecto.
 signal beat_fired(text: String, fx: String)
 signal warning(text: String)
 
@@ -40,6 +40,13 @@ var counter_done := false
 var capture_blocked := false
 var big_countdown_on := false
 var lost_reason := ""
+## Convoy del capítulo 8: cargueros en ruta, hundidos y llegados.
+var cargos: Array = []
+var convoy_t := 0.0
+var convoy_n := 0
+var convoy_sunk := 0
+var convoy_arrived := 0
+var convoy_goal := Vector2.ZERO
 var _tick_acc := 0.0
 var _warn_cd := 0.0
 var _pending_win := false
@@ -55,7 +62,7 @@ static func get_chapter(i: int) -> Dictionary:
 
 # ---------------------------------------------------------------- Progreso guardado
 
-## Devuelve {"unlocked": índice del último capítulo accesible (0..7), "done": [ids completados]}.
+## Devuelve {"unlocked": índice del último capítulo accesible (desde 0), "done": [ids completados]}.
 static func read_progress(path: String = SAVE_PATH) -> Dictionary:
 	var cfg := ConfigFile.new()
 	var out := {"unlocked": 0, "done": []}
@@ -104,6 +111,8 @@ func begin() -> void:
 	_spawn_army(enemy.get("starting_army", []), 0)
 	_spawn_fleet(enemy.get("starting_fleet", []), false)
 	_spawn_fleet(enemy.get("sentries", []), true)
+	_spawn_guards(enemy.get("islet_guards", []))
+	convoy_t = float((enemy.get("convoy", {}) as Dictionary).get("first", 240.0))
 	if ai != null:
 		ai.apply_campaign(enemy)
 	for k in chapter.get("defeat_if_lost", []):
@@ -137,7 +146,7 @@ func _place_specials() -> void:
 		seen[kind] = i + 1
 		var def: Dictionary = GameData.BUILDINGS[kind]
 		var team := GameData.ENEMY if bool(sp.get("enemy", false)) else int(def.get("team", GameData.PLAYER))
-		var want := _symbolic_pos(String(sp.get("pos", "map_center")), kind, i, int(counts[kind]))
+		var want := _symbolic_pos(String(sp.get("pos", "map_center")), kind, i, int(counts[kind]), sp)
 		var p := find_spot(world, kind, want)
 		var sb = world.spawn_building(team, kind, p, true)
 		sb.set_meta("campaign_special", true)
@@ -150,22 +159,34 @@ func _symbolic_pos(sym: String, kind: String, idx: int, n: int, sp: Dictionary =
 	var etc = world.get_tc(GameData.ENEMY)
 	match sym:
 		"near_player_tc":
-			var base: Vector2 = ptc.position if ptc != null else Vector2(520, 2680)
+			var base: Vector2 = ptc.position if ptc != null else World.base_pos(0)
 			return base + (center - base).normalized() * 135.0
 		"enemy_side":
-			var base2: Vector2 = etc.position if etc != null else Vector2(2680, 520)
+			var base2: Vector2 = etc.position if etc != null else World.base_pos(1)
 			var dir := (center - base2).normalized()
 			var spread := (float(idx) - float(n - 1) * 0.5) * 0.62
 			var dist := 320.0
 			match kind:
 				"torre":
 					dist = 330.0
-				"fabrica":
+				"fabrica", "silo", "antena":
 					dist = 300.0
 				"campamento_kharo":
 					dist = 560.0
 					spread = 0.75
 			return base2 + dir.rotated(spread) * dist
+		"enemy_shore":
+			# Orilla kharo del río a la altura `t` (0 noroeste, 1 sudeste): del eje del río hacia el nordeste hasta tierra firme.
+			var p: Vector2 = world.river_center(float(sp.get("t", 0.5)))
+			var out := Vector2(0.70710678, -0.70710678)
+			for i in 40:
+				if world.is_land(p) and world.can_place(kind, p):
+					break
+				p += out * 16.0
+			return p
+		"islet":
+			# Islote del mar número `i` (World.islets: norte, este, oeste, sur): solo se llega en barco.
+			return world.islets[clampi(int(sp.get("i", 0)), 0, world.islets.size() - 1)] if not world.islets.is_empty() else center
 		_:
 			return center
 
@@ -209,7 +230,7 @@ func _spawn_fleet(list: Array, sentry: bool) -> void:
 		return
 	var center := World.MAP_SIZE * 0.5
 	var etc = world.get_tc(GameData.ENEMY)
-	var home: Vector2 = etc.position if etc != null else Vector2(2680, 520)
+	var home: Vector2 = etc.position if etc != null else World.base_pos(1)
 	var anchor: Vector2 = world.nearest_water(home + (center - home).normalized() * 470.0, true)
 	var axis := Vector2(0.70710678, 0.70710678)
 	var i := 0
@@ -224,6 +245,71 @@ func _spawn_fleet(list: Array, sentry: bool) -> void:
 			if sentry:
 				u.ai_ignore = true   # centinelas: no salen con las oleadas
 			i += 1
+
+
+## Barcos fijos que vigilan islotes: [[tipo, n, islote], ...]. La IA no los usa.
+func _spawn_guards(list: Array) -> void:
+	for e in list:
+		if world.islets.is_empty():
+			return
+		var c: Vector2 = world.islets[clampi(int(e[2]), 0, world.islets.size() - 1)]
+		var inward: Vector2 = (World.MAP_SIZE * 0.5 - c).normalized()
+		for k in int(e[1]):
+			var side := (float(k) - float(int(e[1]) - 1) * 0.5) * 80.0
+			var u = world.spawn_unit(GameData.ENEMY, String(e[0]), world.nearest_water(c + inward * 160.0 + inward.orthogonal() * side, true))
+			u.ai_ignore = true
+
+
+## Convoy del capítulo 8: cada `every` s zarpa un carguero (con escolta) del sudeste o del noroeste hacia el puerto kharo.
+## Si llega, descarga: el enemigo recibe `cargo` y el carguero se retira. Se detiene al hundir los que pide el objetivo.
+func _tick_convoy(dt: float) -> void:
+	var cv: Dictionary = chapter.get("enemy", {}).get("convoy", {})
+	if cv.is_empty() or not world.has_water():
+		return
+	for c in cargos.duplicate():
+		if not is_instance_valid(c) or c.dead:
+			cargos.erase(c)
+			convoy_sunk += 1
+			continue
+		if c.position.distance_to(convoy_goal) < 90.0:
+			cargos.erase(c)
+			convoy_arrived += 1
+			world.withdraw_unit(c)
+			_spawn_army(cv.get("cargo", []), 0)
+			world.notify_once("convoy_in", "Un carguero kharo ha descargado sus misiles.", 5.0)
+			world.sound("alert")
+		elif c.state == Unit.State.IDLE:
+			c.order_move(convoy_goal)
+	if _convoy_done():
+		return
+	convoy_t -= dt
+	if convoy_t > 0.0:
+		return
+	convoy_t = float(cv.get("every", 80.0))
+	var etc = world.get_tc(GameData.ENEMY)
+	var home: Vector2 = etc.position if etc != null else World.base_pos(1)
+	# Descarga en la costa este (si viene del sur) o en la norte (si viene del oeste): siempre cruza un tramo largo de mar.
+	var south := convoy_n % 2 == 0
+	var start: Vector2 = Vector2(World.MAP_SIZE.x - 420.0, World.MAP_SIZE.y - 150.0) if south else Vector2(150.0, 420.0)
+	convoy_goal = world.nearest_water(Vector2(World.MAP_SIZE.x - 170.0, home.y) if south else Vector2(home.x, 170.0), true)
+	convoy_n += 1
+	var ship = world.spawn_unit(GameData.ENEMY, "carguero", world.nearest_water(start, true))
+	ship.ai_ignore = true
+	ship.order_move(convoy_goal)
+	cargos.append(ship)
+	for esc in cv.get("escort", []):
+		for k in int(esc[1]):
+			var g = world.spawn_unit(GameData.ENEMY, String(esc[0]), world.nearest_water(start + Vector2(50.0 + 40.0 * float(k), 40.0), true))
+			g.ai_ignore = true
+			g.order_move(convoy_goal, true)
+	world.notify_once("convoy", "Un carguero kharo navega por el mar del %s." % ("este" if south else "norte"), 5.0, ship.position)
+
+
+func _convoy_done() -> bool:
+	for o in objs:
+		if o["type"] == "sink_convoy" and not o["done"]:
+			return false
+	return true
 
 
 # ---------------------------------------------------------------- Bucle
@@ -244,6 +330,7 @@ func _tick(dt: float) -> void:
 		return
 	time += dt
 	_scripted_events()
+	_tick_convoy(dt)
 	var cur := current_phase()
 	for o in objs:
 		if o["done"] or o["type"] == "keep_tc":
@@ -401,6 +488,10 @@ func _eval(o: Dictionary, dt: float) -> bool:
 			var need5 := int(d.get("n", 1))
 			o["info"] = "%d/%d" % [mini(sunk, need5), need5]
 			return sunk >= need5
+		"sink_convoy":
+			var need6 := int(d.get("n", 1))
+			o["info"] = "%d/%d" % [mini(convoy_sunk, need6), need6]
+			return convoy_sunk >= need6
 		"destroy_tc":
 			return int(destroyed.get("centro", 0)) >= 1
 		"army_count":
@@ -566,4 +657,8 @@ func _on_building_destroyed(kind: String, team: int, b = null) -> void:
 	elif kind == "arbol_madre":
 		_lose("Sin raíces no hay pueblo.")
 	elif bool(armed.get(kind, false)) and chapter.get("defeat_if_lost", []).has(kind) and (b == null or bool(b.complete)):
+		# Si queda otro en pie (p. ej. un segundo Centro de datos), la partida sigue.
+		for ob in world.team_buildings(GameData.PLAYER, kind):
+			if ob != b and ob.complete and not ob.dead:
+				return
 		_lose("%s ha caído." % String(GameData.BUILDINGS[kind]["name"]))

@@ -2,7 +2,7 @@ extends Node
 ## Punto de entrada: crea el mundo (lógica 2D invisible), la vista 3D, la cámara, la IA, los controles y la interfaz.
 ## Con el argumento "-- --autotest" juega una partida IA contra IA acelerada y sale
 ## (lo usa la integración continua para comprobar que el juego funciona).
-## Otros modos de prueba: "-- --autotest-campaign" (recorre los 8 capítulos de la campaña),
+## Otros modos de prueba: "-- --autotest-campaign" (recorre los 10 capítulos de la campaña),
 ## "-- --finale [--screenshot=/ruta.png]" (cinemática final con una distribución fija)
 ## y "-- --campaign-shot=/ruta.png" (capturas de una diapositiva y del panel de objetivos).
 
@@ -543,7 +543,7 @@ func _take_water_shots(tc) -> void:
 	# El río: isla central y un vado con tropas cruzando (se revela el mapa para ver el cauce entero).
 	if world.fog != null:
 		world.fog._reveal(World.MAP_SIZE * 0.5, 2200.0)
-	var ford := Vector2(31, 34) * World.WATER_CELL + Vector2(16, 16)
+	var ford := world.river_center(1.0 / 3.0)
 	for i in 8:
 		var k := "arquero" if GameData.UNITS.has("arquero") and i % 3 == 0 else ("tanque" if i == 7 and GameData.UNITS.has("tanque") else "soldado")
 		var uu = world.spawn_unit(GameData.PLAYER, k, ford + Vector2(-90 + float(i % 4) * 22, 70 + float(i / 4) * 22))
@@ -1324,7 +1324,8 @@ func _start_chapter(idx: int) -> void:
 	var enemy: Dictionary = ch.get("enemy", {})
 	world.campaign_mode = true
 	world.max_epoch = int(ch["max_epoch"])
-	world.buildable_extra = ["arca"] if idx == 7 else []
+	world.buildable_extra = ch.get("buildable", [])
+	world.water_layout = ch.get("water", {})
 	world.tower_mult = [1.0, float(enemy.get("tower_range_mult", 1.0))]
 	var diff := int(ch["difficulty"])
 	world.start(diff, 12345 if autotest_campaign else 0, int(ch["era"]), bool(ch["lock_era"]))
@@ -1363,7 +1364,7 @@ func _start_chapter(idx: int) -> void:
 	controller.active = true
 	hud.on_game_started()
 	campaign_ui.attach_campaign(campaign)
-	if idx == 7:
+	if idx == campaign_script.chapter_count() - 1:
 		sfx.ensure_finale_audio()   # se genera ahora, mientras se leen las diapositivas
 	# Introducción: la partida espera a que se lean las diapositivas.
 	get_tree().paused = true
@@ -1387,7 +1388,7 @@ func _special_focus(kind: String) -> Vector2:
 func _on_interlude(slides: Array) -> void:
 	controller.cancel_place()
 	get_tree().paused = true
-	var focus := _special_focus("santuario")
+	var focus := _special_focus(String(campaign.chapter.get("interlude_focus", "santuario")))
 	campaign_ui.show_slides(slides, "", focus, func():
 		get_tree().paused = false
 		campaign.interlude_closed())
@@ -1481,9 +1482,9 @@ func _on_finale_finished() -> void:
 func _start_finale_mode() -> void:
 	started = true
 	world.campaign_mode = true
-	world.max_epoch = 7
-	world.start(1, 4242, 7, true)
-	sfx.set_music_era(7)
+	world.max_epoch = 9
+	world.start(1, 4242, 9, true)
+	sfx.set_music_era(9)
 	view.on_game_started()
 	hud.on_game_started()
 	controller.active = false
@@ -1616,7 +1617,7 @@ func _ac_run_chapter() -> void:
 		for b in campaign_ui.chapters_box.get_children():
 			if (b as Button).disabled:
 				locked += 1
-		_ac_check(campaign_ui.chapters_box.get_child_count() == 8 and locked == 7, tag + ": la lista de capítulos debe mostrar 7 candados")
+		_ac_check(campaign_ui.chapters_box.get_child_count() == 10 and locked == 9, tag + ": la lista de capítulos debe mostrar 9 candados")
 		campaign_ui.hide_campaign_menu()
 	_ac_check_specials(idx, tag)
 	await _ac_check_enemy(idx, ch, tag)
@@ -1650,7 +1651,7 @@ func _ac_run_chapter() -> void:
 		print("CAMPAIGN AUTOTEST: %s OK (%s)" % [tag, String(ch["title"])])
 		_ac_reload(idx + 1, "chapters")
 		return
-	# Capítulo 8: cinemática final acelerada hasta la pantalla V2.
+	# Último capítulo: cinemática final acelerada hasta la pantalla V2.
 	guard = 0
 	while finale == null or not finale.v2_emitted:
 		guard += 1
@@ -1681,6 +1682,11 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			_ac_check(hud.build_options().has("puerto"), tag + ": el Puerto debe ser construible")
 		4:
 			_ac_check(world.team_buildings(GameData.ENEMY, "torre").size() >= 4, tag + ": faltan las 4 torres kharas")
+			var river_t := 0
+			for tw in world.team_buildings(GameData.ENEMY, "torre"):
+				if world.land_to_water(tw.position) < 160.0:
+					river_t += 1
+			_ac_check(river_t >= 2, tag + ": dos torres deben estar en la orilla, al alcance de los galeones")
 			_ac_check(is_equal_approx(float(world.tower_mult[GameData.ENEMY]), 1.4), tag + ": alcance de torres +40 %")
 		5:
 			_ac_check(world.team_buildings(GameData.ENEMY, "fabrica").size() >= 3, tag + ": faltan las 3 fábricas kharas")
@@ -1691,10 +1697,23 @@ func _ac_check_specials(idx: int, tag: String) -> void:
 			sants[0].take_damage(99999.0, null)
 			_ac_check(sants[0].hp == hp0 and not sants[0].dead, tag + ": el santuario debe ser invulnerable")
 			_ac_check(world.find_enemy_near(GameData.ENEMY, sants[0].position, 50.0) == null or true, tag)
+			_ac_check(world.water_at(sants[0].position) == 0, tag + ": el santuario debe estar en tierra")
 		7:
+			_ac_check(world.team_buildings(GameData.ENEMY, "silo").size() == 3, tag + ": faltan los 3 silos")
+		8:
+			var ants := world.team_buildings(GameData.ENEMY, "antena")
+			_ac_check(ants.size() == 3, tag + ": faltan las 3 antenas")
+			var on_islet := 0
+			for an in ants:
+				for isl in world.islets:
+					if an.position.distance_to(isl) < 70.0:
+						on_islet += 1
+			_ac_check(on_islet == 2, tag + ": dos antenas deben estar en islotes")
+			_ac_check(hud.build_options().has("centro_datos"), tag + ": el Centro de datos debe ser construible")
+		9:
 			_ac_check(hud.build_options().has("arca"), tag + ": el arca debe ser construible en el HUD")
-	if idx != 7:
-		_ac_check(not hud.build_options().has("arca"), tag + ": el arca solo se construye en el capítulo 8")
+	if idx != 9:
+		_ac_check(not hud.build_options().has("arca"), tag + ": el arca solo se construye en el capítulo 10")
 
 
 ## Comprueba los parámetros del enemigo y la lógica de la IA de campaña.
@@ -1809,6 +1828,30 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 			for k in int(d.get("n", 1)):
 				var sh = world.spawn_unit(GameData.ENEMY, "piragua", wp + Vector2(30.0 * float(k), 0))
 				sh.die()
+		"sink_convoy":
+			# Un carguero que llega no cuenta como hundido y desaparece sin sumar bajas.
+			campaign.convoy_t = 0.0
+			var gc := 0
+			while campaign.cargos.is_empty() and gc < 200:
+				gc += 1
+				await get_tree().process_frame
+			_ac_check(campaign.cargos.size() == 1, tag + ": debe zarpar un carguero")
+			var lost0: int = world.ships_lost[GameData.ENEMY]
+			campaign.cargos[0].position = campaign.convoy_goal
+			gc = 0
+			while campaign.convoy_arrived == 0 and gc < 200:
+				gc += 1
+				await get_tree().process_frame
+			_ac_check(campaign.convoy_arrived == 1 and campaign.convoy_sunk == 0 and world.ships_lost[GameData.ENEMY] == lost0, tag + ": llegada del carguero")
+			for k in int(d["n"]):
+				campaign.convoy_t = 0.0
+				gc = 0
+				while campaign.cargos.is_empty() and gc < 200:
+					gc += 1
+					await get_tree().process_frame
+				_ac_check(not campaign.cargos.is_empty(), tag + ": debe zarpar otro carguero")
+				campaign.cargos[0].die()
+				await _ac_frames(6)
 		"destroy_tc":
 			var etc = world.get_tc(GameData.ENEMY)
 			if etc != null:
@@ -1874,6 +1917,9 @@ func _ac_capture(o: Dictionary, tag: String) -> bool:
 
 ## Cuenta atrás del Arca: momentos de guion (luz cálida, sirenas y pétalos, cuenta grande).
 func _ac_countdown(o: Dictionary, tag: String) -> void:
+	if (campaign.chapter.get("beats", []) as Array).is_empty():
+		campaign.debug_set_remaining(0.6)
+		return
 	var sun_before: Color = view.sun.light_color
 	campaign.debug_set_remaining(240.8)
 	var g := 0
@@ -1914,9 +1960,9 @@ func _ac_defeat() -> void:
 	_ac_check(campaign.ended and campaign.lost_reason != "", tag + ": la muerte del arbol_madre debe dar derrota")
 	_ac_check(campaign_ui.end_root.visible and campaign_ui.end_title.text == "Derrota", tag + ": debe aparecer el panel de derrota")
 	_ac_check(get_tree().paused and world.game_over, tag + ": la partida debe quedar detenida")
-	# Progreso: el archivo de prueba tiene los 8 capítulos y el real no se ha tocado.
+	# Progreso: el archivo de prueba tiene los 10 capítulos y el real no se ha tocado.
 	var prog: Dictionary = campaign_script.read_progress(AC_FILE)
-	_ac_check((prog["done"] as Array).size() == 8 and int(prog["unlocked"]) == 7, "progreso guardado incompleto: " + str(prog))
+	_ac_check((prog["done"] as Array).size() == 10 and int(prog["unlocked"]) == 9, "progreso guardado incompleto: " + str(prog))
 	var real := ProjectSettings.globalize_path(campaign_script.SAVE_PATH)
 	var mt: int = FileAccess.get_modified_time(real) if FileAccess.file_exists(real) else 0
 	_ac_check(mt == int(Engine.get_meta("ac_real_mtime", 0)), "el autotest no debe escribir en user://campana.cfg")

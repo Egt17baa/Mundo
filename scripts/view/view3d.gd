@@ -266,7 +266,7 @@ func _make_terrain() -> void:
 	var col_noise2 := FastNoiseLite.new()
 	col_noise2.seed = 5
 	col_noise2.frequency = 0.17
-	var bases := [Coords.to3(Vector2(520, World.MAP_SIZE.y - 520)), Coords.to3(Vector2(World.MAP_SIZE.x - 520, 520))]
+	var bases := [Coords.to3(World.base_pos(0)), Coords.to3(World.base_pos(1))]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for j in nz + 1:
@@ -404,7 +404,7 @@ func _make_decor() -> void:
 	_decor_mat.set_shader_parameter("map_size_m", Coords.map_m())
 	_decor_mat.set_shader_parameter("fog_on", false)
 	var m := Coords.map_m()
-	var bases := [Vector2(520, World.MAP_SIZE.y - 520) / Coords.PX_PER_M, Vector2(World.MAP_SIZE.x - 520, 520) / Coords.PX_PER_M]
+	var bases := [World.base_pos(0) / Coords.PX_PER_M, World.base_pos(1) / Coords.PX_PER_M]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2024
 	var tuft_cols := [Color(0.36, 0.5, 0.22), Color(0.5, 0.6, 0.3), Color(0.58, 0.56, 0.3)]

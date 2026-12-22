@@ -60,8 +60,8 @@ signal app_message(kind: String, data)
 
 const DEFAULT_PORT := 7777
 const TICK_MS := 100
-## Posiciones cuantizadas a 1/20 px (el mapa mide 3200 px: cabe en 16 bits).
-const POS_SCALE := 20.0
+## Posiciones cuantizadas a 1/16 px (el mapa mide 3840 px: 61440 cabe en 16 bits).
+const POS_SCALE := 16.0
 const STYLES := ["arrow", "stone", "bullet", "shell", "missile"]
 const OVERHEAD := 50   ## estimación de bytes de cabecera (UDP, ENet y RPC) por paquete
 const AUTH_TIMEOUT := 5.0

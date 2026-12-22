@@ -18,7 +18,7 @@ var campaign
 
 var root: Control
 var menu_root: Control
-var chapters_box: VBoxContainer
+var chapters_box: GridContainer
 var slides_root: Control
 var slide_title: Label
 var slide_text: Label
@@ -142,8 +142,10 @@ func _build_menu() -> void:
 	t.add_theme_font_size_override("font_size", 30)
 	t.add_theme_color_override("font_color", Color(1, 0.85, 0.4))
 	vb.add_child(t)
-	chapters_box = VBoxContainer.new()
-	chapters_box.add_theme_constant_override("separation", 6)
+	chapters_box = GridContainer.new()
+	chapters_box.columns = 2
+	chapters_box.add_theme_constant_override("h_separation", 12)
+	chapters_box.add_theme_constant_override("v_separation", 10)
 	vb.add_child(chapters_box)
 	var back_row := CenterContainer.new()
 	back_row.add_child(_button("Volver", func(): menu_back.emit(), Vector2(200, 46), 20))
@@ -168,7 +170,7 @@ func show_campaign_menu(progress: Dictionary) -> void:
 			label += "   [bloqueado]"
 		elif done.has(i + 1):
 			label += "   (completado)"
-		var b := _button(label, func(): chapter_selected.emit(idx), Vector2(560, 50), 20)
+		var b := _button(label, func(): chapter_selected.emit(idx), Vector2(560, 60), 20)
 		b.disabled = locked
 		if locked:
 			b.modulate = Color(0.6, 0.6, 0.6)
