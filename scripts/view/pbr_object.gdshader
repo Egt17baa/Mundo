@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode fog_disabled;   // la neblina es propia (wx_fog_amount): empieza más allá del mapa
 // Material PBR de edificios, unidades y recursos. Las mallas llevan color por vértice (el color "de diseño":
 // paleta de la época, tinte del equipo) y, en UV, el material real: UV.x = capa de la textura + 1 (0 = ninguna),
-// UV.y = densidad de teselas por metro. UV2.x = peso del viento (follaje), UV2.y = factor de metálico. La textura se proyecta en triplanar
+// UV.y = densidad de teselas por metro. UV2.x = peso del viento (follaje; -1 = luminoso), UV2.y = factor de metálico. La textura se proyecta en triplanar
 // sobre el espacio del objeto, así que no hace falta desenvolver UV. El albedo es: color de vértice x detalle
 // de la textura normalizado a su media (los colores y el tinte del equipo se conservan).
 // Calidad: 0 (Baja) solo color por vértice con un detalle barato; 1 (Media) una lectura de textura por la cara
@@ -51,6 +51,7 @@ varying vec3 wpos;
 varying flat float vid;
 varying float vdens;
 varying float metal_mul;
+varying float glow;      // 1 en las piezas luminosas (UV2.x = -1)
 varying float cshade;   // sombra de las nubes en el origen del objeto (constante por objeto)
 
 void vertex() {
@@ -59,6 +60,7 @@ void vertex() {
 	vid = UV.x - 1.0;
 	vdens = UV.y;
 	metal_mul = UV2.y;
+	glow = step(UV2.x, -0.5);
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	cshade = wx_cloud_shade(MODEL_MATRIX[3].xz, TIME);
 	if (UV2.x > 0.0) {
@@ -125,7 +127,7 @@ void fragment() {
 	c *= cshade;
 	float fa = wx_fog_amount(length(VERTEX));
 	ALBEDO = c * (1.0 - fa);
-	EMISSION = g_fog.rgb * fa;
+	EMISSION = g_fog.rgb * fa + c * glow * (0.9 + 1.4 * g_night) * (1.0 - fa);
 	ROUGHNESS = rough;
 	METALLIC = metal * metal_mul * (1.0 - g_wet * 0.2);
 	SPECULAR = 0.4 - 0.12 * g_wet;

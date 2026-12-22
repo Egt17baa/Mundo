@@ -130,6 +130,9 @@ static func _ramp(name: String) -> Gradient:
 		"blue":
 			offs = [0.0, 0.4, 1.0]
 			cols = [Color(0.8, 0.95, 1.0, 0.9), Color(0.3, 0.6, 1.0, 0.7), Color(0.2, 0.3, 0.9, 0.0)]
+		"cyan":
+			offs = [0.0, 0.3, 1.0]
+			cols = [Color(0.9, 1.0, 1.0, 0.95), Color(0.3, 0.95, 1.0, 0.75), Color(0.1, 0.5, 0.9, 0.0)]
 		"rose":
 			cols = [Color(1.0, 0.8, 0.88, 0.9), Color(1.0, 0.7, 0.8, 0.0)]
 		"leaf":
@@ -221,6 +224,61 @@ static func trail(parent: Node, pos: Vector3, size: float = 1.0, fiery: bool = f
 	p.scale_amount_min = 0.35 * size
 	p.scale_amount_max = 0.6 * size
 	return p
+
+
+## Estela de energía de los proyectiles de plasma y los guiados.
+static func plasma_trail(parent: Node, pos: Vector3, size: float = 1.0) -> CPUParticles3D:
+	var p := _emitter(parent, pos, 12, 0.35, "cyan", "shrink", true)
+	p.preprocess = 0.0
+	p.spread = 10.0
+	p.initial_velocity_min = 0.0
+	p.initial_velocity_max = 0.3
+	p.gravity = Vector3.ZERO
+	p.scale_amount_min = 0.35 * size
+	p.scale_amount_max = 0.55 * size
+	return p
+
+
+## Impacto de energía: destello cian y chispas.
+static func zap(parent: Node, pos: Vector3, size: float = 1.0) -> void:
+	var b := _burst(parent, pos, 0.9)
+	var f := _emitter(b, Vector3.ZERO, 1, 0.22, "cyan", "shrink", true)
+	f.initial_velocity_min = 0.0
+	f.initial_velocity_max = 0.0
+	f.gravity = Vector3.ZERO
+	f.scale_amount_min = 1.5 * size
+	f.scale_amount_max = 1.5 * size
+	_oneshot(f, 1.0)
+	var p := _emitter(b, Vector3.ZERO, 8, 0.35, "cyan", "shrink", true)
+	p.spread = 180.0
+	p.initial_velocity_min = 2.0 * size
+	p.initial_velocity_max = 4.5 * size
+	p.gravity = Vector3(0, -6, 0)
+	p.scale_amount_min = 0.1 * size
+	p.scale_amount_max = 0.18 * size
+	_oneshot(p)
+
+
+## Rayo del cañón de riel: haz recto que se estrecha hasta desaparecer.
+static func beam(parent: Node, from: Vector3, to: Vector3) -> void:
+	var d := to - from
+	var ln := d.length()
+	if ln < 0.5 or not parent.is_inside_tree():
+		return
+	var root := Node3D.new()
+	parent.add_child(root)
+	var up := Vector3.UP if absf(d.y / ln) < 0.98 else Vector3.RIGHT
+	root.global_transform = Transform3D(Basis.looking_at(d / ln, up), (from + to) * 0.5)
+	var mesh := MeshUtil.cached("pj:beam", func(st: SurfaceTool): MeshUtil.box(st, Vector3.ZERO, Vector3.ONE, Color.WHITE))
+	for layer in [[0.09, Color(0.9, 1.0, 1.0)], [0.34, Color(0.3, 0.9, 1.0, 0.4)]]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = Materials.unlit(layer[1])
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.scale = Vector3(layer[0], layer[0], ln)
+		root.add_child(mi)
+		mi.create_tween().tween_property(mi, "scale", Vector3(0.001, 0.001, ln), 0.45)
+	root.get_tree().create_timer(0.5).timeout.connect(root.queue_free)
 
 
 ## Pétalos o hojas que caen (árbol en flor o con hojas secas).

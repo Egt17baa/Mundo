@@ -19,8 +19,9 @@ const STYLES := {
 	"espadachin": "sword", "jinete": "lance", "caballero": "lance", "ballestero": "gun", "rodelero": "sword",
 	"piquero": "thrust", "arcabucero": "gun", "coracero": "sword", "granadero": "throw", "fusilero": "gun",
 	"husar": "sword", "soldado": "gun", "ametrallador": "gun", "antitanque": "gun", "comando": "gun",
-	"bazuca": "gun",
+	"bazuca": "gun", "operador": "gun", "androide": "gun", "dron": "control",
 }
+const SWARM_N := 13
 
 
 const VEHICLE_SCALE := 0.5
@@ -32,6 +33,8 @@ static func scale_of(u) -> float:
 	var s: float = u.radius / 10.0 * 1.2
 	if u.cls == "siege" or (u.cls == "cavalry" and u.epoch_tier >= 6):
 		s *= VEHICLE_SCALE
+	if u.kind == "coloso":
+		s *= 0.8   # las patas abiertas ya ocupan mucho
 	return s
 
 
@@ -98,6 +101,12 @@ class Rig extends Node3D:
 	var _phase := 0.0
 	var _barrel_rest := Vector3.ZERO
 	var _turret_yaw := 0.0
+	var walker_legs: Array = []   # coloso: [nodo de la pata, posición de reposo, fase]
+	var sensor: Node3D            # blindado digital
+	var drones: Array = []        # escuadra de drones: [nodo, fase]
+	var swarm: MultiMesh          # enjambre
+	var swarm_core: Node3D
+	var _lunge := 0.0
 
 	func setup(u) -> void:
 		cls = u.cls
@@ -110,6 +119,10 @@ class Rig extends Node3D:
 		add_child(body)
 		if cls == "siege":
 			_build_siege(u)
+		elif kind == "coloso":
+			_build_walker(u)
+		elif kind == "enjambre":
+			_build_swarm(u)
 		elif cls == "cavalry" and tier >= 6:
 			_build_tank(u)
 		elif CharacterLibrary.is_supported(u) and CharacterLibrary.available(u):
@@ -120,6 +133,10 @@ class Rig extends Node3D:
 				body.scale = Vector3(0.85, 0.85, 0.85)
 				_build_horse(u)
 			_build_person(u, 1.3 if rider else 0.8)
+		if kind == "dron":
+			_build_drones(u)
+		elif kind == "mediador":
+			_build_halo(u)
 		if cls == "religious":
 			_build_aura()
 		set_process(actor != null)
@@ -243,6 +260,17 @@ class Rig extends Node3D:
 
 	func _build_tank(u) -> void:
 		tank = true
+		if kind == "blindado_digital":
+			_mi(UnitFuture.digital_hull(u.team), body)
+			turret = _node(body, Vector3(0, 1.1, -0.1))
+			_mi(UnitFuture.digital_turret(u.team), turret)
+			barrel = _node(turret, Vector3(0, 0.3, 0.6))
+			_mi(UnitFuture.digital_barrel(), barrel)
+			sensor = _node(turret, Vector3(-0.18, 0.55, -0.4))
+			_mi(UnitFuture.sensor_mesh(u.team), sensor)
+			_barrel_rest = barrel.position
+			flash = _make_flash(barrel, Vector3(0, 0, 2.45), 1.6, true)
+			return
 		_mi(UnitParts.tank_hull(u), body)
 		var modern: bool = tier >= 7
 		turret = _node(body, Vector3(0, 1.05, 0.15 if not modern else 0.0))
@@ -253,10 +281,92 @@ class Rig extends Node3D:
 		var ln := 2.1 if not modern else 2.7
 		flash = _make_flash(barrel, Vector3(0, 0, ln + 0.1), 1.6)
 
-	func _make_flash(parent: Node3D, pos: Vector3, sc: float) -> MeshInstance3D:
+	func _build_walker(u) -> void:
+		tank = true
+		_mi(UnitFuture.walker_body(u.team), body)
+		var hips := UnitFuture.walker_hips()
+		for h in hips:
+			var p: Vector3 = h[0]
+			var leg := _node(self, p)
+			_mi(UnitFuture.walker_leg(u.team, signf(p.x), signf(p.z)), leg)
+			walker_legs.append([leg, p, float(h[1])])
+		turret = _node(body, Vector3(0, UnitFuture.HIP_Y + 0.6, 0.0))
+		_mi(UnitFuture.walker_turret(u.team), turret)
+		barrel = _node(turret, Vector3(0, 0.34, 0.45))
+		_mi(UnitFuture.walker_barrel(), barrel)
+		_barrel_rest = barrel.position
+		flash = _make_flash(barrel, Vector3(0, 0, 2.05), 1.8, true)
+
+	## Nube de microdrones: un MultiMesh (una sola llamada de dibujo) alrededor de un nodo central.
+	func _build_swarm(u) -> void:
+		swarm = MultiMesh.new()
+		swarm.transform_format = MultiMesh.TRANSFORM_3D
+		swarm.mesh = UnitFuture.micro_mesh(u.team)
+		swarm.instance_count = UnitModel.SWARM_N
+		var mm := MultiMeshInstance3D.new()
+		mm.multimesh = swarm
+		mm.material_override = Materials.vertex()
+		mm.custom_aabb = AABB(Vector3(-2, 0, -2), Vector3(4, 3, 4))
+		body.add_child(mm)
+		swarm_core = _node(body, Vector3(0, 1.35, 0))
+		_mi(UnitFuture.core_mesh(u.team), swarm_core)
+		flash = _make_flash(swarm_core, Vector3(0, 0, 0.45), 1.2, true)
+		_pose_swarm()
+
+	func _pose_swarm() -> void:
+		for i in UnitModel.SWARM_N:
+			var f := float(i)
+			var ang := f * 2.399 + _t * (1.1 + 0.35 * float(i % 3)) * (1.0 if i % 4 != 0 else -1.0)
+			var r := 0.5 + 0.55 * float((i * 5) % 7) / 6.0
+			var y := 0.85 + 1.1 * float((i * 3) % UnitModel.SWARM_N) / float(UnitModel.SWARM_N) + 0.14 * sin(_t * 3.0 + f)
+			var p := Vector3(cos(ang) * r, y, sin(ang) * r + _lunge * (0.4 + 0.5 * float(i % 2)))
+			var yaw := sin(_t * 1.7 + f) * 0.5
+			swarm.set_instance_transform(i, Transform3D(Basis.from_euler(Vector3(0, yaw, sin(_t * 2.3 + f) * 0.2)), p))
+
+	func _animate_swarm(u, attack_left: float, far: bool) -> void:
+		_lunge = move_toward(_lunge, 0.9 if attack_left > 0.0 else 0.0, _last_delta * 4.0)
+		if flash != null:
+			flash.visible = attack_left > 0.12
+		if far:
+			return
+		swarm_core.position.y = 1.35 + 0.1 * sin(_t * 2.4)
+		swarm_core.position.z = _lunge * 0.4
+		swarm_core.rotation.y = sin(_t * 0.8) * 0.3
+		_pose_swarm()
+
+	## Escuadra de drones: tres cuadricópteros que orbitan sobre su piloto.
+	func _build_drones(u) -> void:
+		for i in 3:
+			var n := _node(self, Vector3.ZERO)
+			_mi(UnitFuture.drone_mesh(u.team), n, Vector3.ZERO, i == 0)
+			drones.append([n, float(i) * TAU / 3.0])
+		_pose_drones(0.0)
+
+	func _pose_drones(att: float) -> void:
+		for i in drones.size():
+			var ph: float = drones[i][1]
+			var a := ph + _t * 0.7
+			var n: Node3D = drones[i][0]
+			n.position = Vector3(cos(a) * 1.05, 2.15 + 0.22 * float(i) + 0.08 * sin(_t * 3.1 + ph), sin(a) * 0.8 + att * 0.9)
+			n.rotation = Vector3(0.1 + att * 0.35, sin(_t * 0.9 + ph) * 0.3, -cos(a) * 0.14)
+
+	## Halo holográfico discreto de la mediadora (anillo translúcido sobre la cabeza).
+	func _build_halo(u) -> void:
+		var halo := MeshInstance3D.new()
+		halo.mesh = UnitParts.aura_ring_mesh()
+		var col := Materials.team_color(u.team).lerp(Color(0.5, 0.95, 1.0), 0.65)
+		col.a = 0.6
+		halo.material_override = Materials.unlit(col)
+		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		halo.position = Vector3(0, 1.93, 0)
+		halo.scale = Vector3(0.24, 0.5, 0.24)
+		add_child(halo)
+		sensor = halo
+
+	func _make_flash(parent: Node3D, pos: Vector3, sc: float, cyan: bool = false) -> MeshInstance3D:
 		var f := MeshInstance3D.new()
 		f.mesh = UnitParts.flash_mesh()
-		f.material_override = Materials.unlit(Color(1.0, 0.85, 0.4))
+		f.material_override = Materials.unlit(Color(0.45, 0.95, 1.0) if cyan else Color(1.0, 0.85, 0.4))
 		f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		f.position = pos
 		f.scale = Vector3(sc, sc, sc)
@@ -270,7 +380,27 @@ class Rig extends Node3D:
 		wheels.append(w)
 
 	func _build_siege(u) -> void:
-		if tier == 3:
+		if kind == "lanzacohetes":
+			cannon = true
+			_mi(UnitFuture.truck_body(u.team), body)
+			for sx in [-0.85, 0.85]:
+				for sz in [1.2, -0.6, -1.55]:
+					_add_wheel("rubber", Vector3(sx, 0.5, sz))
+			rack = _node(body, Vector3(0, 1.15, -1.55))
+			var box := _node(rack, Vector3(0, 0.12, 1.0))
+			_mi(UnitFuture.truck_container(u.team), box)
+			rack.rotation.x = -0.28
+			flash = _make_flash(box, Vector3(0, 0.3, 1.8), 3.0, true)
+		elif kind == "riel":
+			cannon = true
+			_mi(UnitFuture.rail_base(u.team), body)
+			rack = _node(body, Vector3(0, 1.38, 0.05))
+			barrel = _node(rack, Vector3.ZERO)
+			_mi(UnitFuture.rail_gun(u.team), barrel)
+			rack.rotation.x = -0.1
+			_barrel_rest = barrel.position
+			flash = _make_flash(barrel, Vector3(0, 0.08, 3.2), 3.0, true)
+		elif tier == 3:
 			_mi(UnitParts.catapult_base(u), body)
 			for sx in [-0.7, 0.7]:
 				for sz in [-0.85, 0.85]:
@@ -339,12 +469,20 @@ class Rig extends Node3D:
 		var attack_left: float = u.attack_anim
 		if cls == "siege":
 			_animate_siege(u, attack_left, far)
+		elif swarm != null:
+			_animate_swarm(u, attack_left, far)
+		elif not walker_legs.is_empty():
+			_animate_walker(u, attack_left, far)
 		elif tank:
 			_animate_tank(u, attack_left, far)
 		else:
 			_animate_person(u, attack_left, far)
 		if aura != null:
 			_animate_aura(u)
+		if not drones.is_empty() and not far:
+			_pose_drones(clampf(attack_left / 0.25, 0.0, 1.0))
+		if sensor != null and not far:
+			sensor.rotation.y = _t * (0.8 if kind == "mediador" else 2.6)
 
 	func _animate_siege(u, attack_left: float, far: bool) -> void:
 		var att := clampf(attack_left / 0.3, 0.0, 1.0)
@@ -357,6 +495,10 @@ class Rig extends Node3D:
 			var up := -0.18
 			if u.state == Unit.State.ATTACK and not u.is_walking:
 				up = -0.75
+			if kind == "lanzacohetes":
+				up = -0.6 if u.state == Unit.State.ATTACK and not u.is_walking else -0.28
+			elif kind == "riel":
+				up = -0.2 if u.state == Unit.State.ATTACK and not u.is_walking else -0.08
 			rack.rotation.x = lerpf(rack.rotation.x, up, 0.1)
 		if flash != null:
 			flash.visible = attack_left > 0.2
@@ -382,11 +524,38 @@ class Rig extends Node3D:
 				want = angle_difference(global_rotation.y, atan2(d.x, d.y))
 		_turret_yaw = lerp_angle(_turret_yaw, want, 0.12)
 		turret.rotation.y = _turret_yaw
+		_aim_done(u, far)
+
+	func _aim_done(u, far: bool) -> void:
 		if u.is_walking and not far:
 			body.position.y = sin(_t * 18.0) * 0.012
 			body.rotation.x = sin(_t * 5.0) * 0.012
 		else:
 			body.position.y = 0.0
+
+	## Coloso: patas en pares diagonales que se levantan y avanzan; la torreta apunta al objetivo.
+	func _animate_walker(u, attack_left: float, far: bool) -> void:
+		var att := clampf(attack_left / 0.3, 0.0, 1.0)
+		barrel.position.z = _barrel_rest.z - 0.35 * att * att
+		flash.visible = attack_left > 0.2
+		var want := 0.0
+		if u.state == Unit.State.ATTACK and Entity.alive(u.target) and is_inside_tree():
+			var d: Vector2 = u.target.position - u.position
+			if d.length_squared() > 1.0:
+				want = angle_difference(global_rotation.y, atan2(d.x, d.y))
+		_turret_yaw = lerp_angle(_turret_yaw, want, 0.12)
+		turret.rotation.y = _turret_yaw
+		if far:
+			return
+		var walking: bool = u.is_walking
+		var g: float = u.anim * 5.5
+		for l in walker_legs:
+			var leg: Node3D = l[0]
+			var rest: Vector3 = l[1]
+			var s := sin(g + float(l[2]))
+			var c := cos(g + float(l[2]))
+			leg.position = rest + (Vector3(0, maxf(0.0, c) * 0.32, s * 0.28) if walking else Vector3.ZERO)
+		body.position.y = (absf(sin(g)) * 0.09) if walking else sin(_t * 1.6) * 0.025
 
 	func _animate_aura(u) -> void:
 		var mode := 0

@@ -589,6 +589,8 @@ static func muzzle_of(kind: String) -> Vector3:
 		"ballestero": return HAND + Vector3(0, 0.08, 0.6)
 		"antitanque": return HAND + Vector3(0, 0.22, 0.85)
 		"bazuca": return HAND + Vector3(0, 0.22, 1.0)
+		"operador": return HAND + Vector3(0, 0.09, 0.95)
+		"androide": return HAND + Vector3(0, 0.09, 0.9)
 	return HAND + Vector3(0, 0, 0.5)
 
 
@@ -731,6 +733,40 @@ static func _weapon_right(st: SurfaceTool, u) -> void:
 				MeshUtil.sph(st, h + Vector3(cos(a) * 0.24, 1.28 + sin(a) * 0.24, 0.1), Vector3(0.03, 0.03, 0.03), GOLD)
 		"aldeano":
 			pass
+		"operador":
+			# Fusil de precisión con mira digital y piloto cian
+			rod(st, h + Vector3(0, -0.01, -0.34), h + Vector3(0, 0.06, 0.55), 0.09, Color(0.16, 0.18, 0.22), 0.12)
+			rod(st, h + Vector3(0, 0.07, 0.5), h + Vector3(0, 0.09, 0.98), 0.035, DARK)
+			MeshUtil.box(st, h + Vector3(0, 0.18, 0.14), Vector3(0.07, 0.07, 0.24), Color(0.25, 0.28, 0.32))
+			MeshUtil.box(st, h + Vector3(0, 0.18, 0.27), Vector3(0.05, 0.05, 0.02), MeshUtil.glow(Color(0.3, 0.95, 1.0)))
+			MeshUtil.box(st, h + Vector3(0, 0.07, 0.12), Vector3(0.11, 0.025, 0.46), MeshUtil.glow(Color(0.3, 0.95, 1.0)))
+			MeshUtil.box(st, h + Vector3(0, -0.11, 0.14), Vector3(0.055, 0.18, 0.08), DARK)
+		"androide":
+			MeshUtil.box(st, h + Vector3(0, 0.07, 0.16), Vector3(0.13, 0.15, 0.74), Color(0.85, 0.88, 0.92))
+			MeshUtil.box(st, h + Vector3(0, 0.09, 0.66), Vector3(0.075, 0.08, 0.34), Color(0.2, 0.22, 0.27))
+			MeshUtil.box(st, h + Vector3(0, 0.09, 0.2), Vector3(0.14, 0.03, 0.5), MeshUtil.glow(Color(0.3, 0.95, 1.0)))
+			MeshUtil.sph(st, h + Vector3(0, 0.09, 0.86), Vector3(0.035, 0.035, 0.035), MeshUtil.glow(Color(0.3, 0.95, 1.0)))
+			MeshUtil.box(st, h + Vector3(0, -0.06, -0.04), Vector3(0.06, 0.16, 0.09), Color(0.2, 0.22, 0.27))
+		"dron":
+			# Mando de control con antenas y pantalla, sujeto con las dos manos
+			var c := h + Vector3(-0.12, 0.06, 0.12)
+			MeshUtil.box(st, c, Vector3(0.36, 0.07, 0.2), Color(0.18, 0.2, 0.24))
+			MeshUtil.box(st, c + Vector3(0, 0.05, -0.02), Vector3(0.22, 0.02, 0.13), MeshUtil.glow(Color(0.3, 0.95, 1.0)))
+			for sx in [-1.0, 1.0]:
+				rod(st, c + Vector3(0.14 * sx, 0.02, 0.08), c + Vector3(0.2 * sx, 0.3, 0.14), 0.018, DARK)
+				MeshUtil.sph(st, c + Vector3(0.2 * sx, 0.31, 0.14), Vector3(0.022, 0.022, 0.022), team)
+		"oraculo":
+			# Bastón de raíz viva con una semilla de luz
+			var root := Color(0.82, 0.76, 0.62)
+			rod(st, h + Vector3(0, -0.9, -0.1), h + Vector3(0.0, 0.3, 0.02), 0.05, root)
+			rod(st, h + Vector3(0.0, 0.3, 0.02), h + Vector3(0.05, 1.05, 0.09), 0.045, root)
+			rod(st, h + Vector3(0, -0.6, -0.05), h + Vector3(0.02, 0.9, 0.12), 0.016, MeshUtil.glow(Color(0.75, 0.95, 0.35)))
+			for i in 3:
+				var a := TAU * float(i) / 3.0
+				var mid := h + Vector3(0.05 + cos(a) * 0.17, 1.25, 0.09 + sin(a) * 0.17)
+				rod(st, h + Vector3(0.05, 1.02, 0.09), mid, 0.03, root)
+				rod(st, mid, h + Vector3(0.05 + cos(a) * 0.08, 1.45, 0.09 + sin(a) * 0.08), 0.022, root)
+			MeshUtil.sph(st, h + Vector3(0.05, 1.27, 0.09), Vector3(0.11, 0.11, 0.11), MeshUtil.glow(Color(0.7, 1.0, 0.75)))
 
 
 static func _item_left(st: SurfaceTool, u) -> void:
@@ -759,6 +795,13 @@ static func _item_left(st: SurfaceTool, u) -> void:
 		"rodelero":
 			MeshUtil.cyl(st, h + Vector3(-0.08, 0.0, 0.04), 0.2, 0.05, STEEL.darkened(0.1), tilt)
 			MeshUtil.cyl(st, h + Vector3(-0.08, 0.0, 0.07), 0.07, 0.05, team, tilt)
+		"mediador":
+			# Tableta con pantalla y un pequeño holograma del equipo
+			MeshUtil.box(st, h + Vector3(0.02, 0.06, 0.06), Vector3(0.3, 0.03, 0.22), Color(0.18, 0.2, 0.24))
+			MeshUtil.box(st, h + Vector3(0.02, 0.08, 0.06), Vector3(0.26, 0.012, 0.18), MeshUtil.glow(Color(0.35, 0.9, 1.0)))
+			for i in 3:
+				MeshUtil.box(st, h + Vector3(0.02, 0.15 + 0.055 * float(i), 0.06), Vector3(0.2 - 0.05 * float(i), 0.018, 0.012),
+					MeshUtil.glow(team.lightened(0.35)))
 		"arquero":
 			# Arco vertical con cuerda
 			var pts := [Vector3(0, -0.6, -0.1), Vector3(0, -0.3, 0.07), Vector3(0, 0.0, 0.12), Vector3(0, 0.3, 0.07), Vector3(0, 0.6, -0.1)]
@@ -1167,6 +1210,13 @@ static func launcher_rack(u) -> ArrayMesh:
 # ---------------------------------------------------------------- Altura aproximada (m, antes de escalar)
 
 static func base_height(u) -> float:
+	match String(u.kind):
+		"coloso": return 3.6
+		"blindado_digital": return 2.1
+		"lanzacohetes": return 2.5
+		"riel": return 2.1
+		"enjambre": return 2.3
+		"dron": return 2.7
 	if u.cls == "cavalry":
 		return 2.35 if u.epoch_tier < 6 else (1.9 if u.epoch_tier == 6 else 1.8)
 	if u.cls == "siege":
