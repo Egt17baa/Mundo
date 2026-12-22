@@ -1,7 +1,8 @@
 class_name BuildingModel
 extends RefCounted
 ## Modelo 3D de los edificios, por tipo y época: madera y paja (Piedra), adobe (Bronce), piedra (Hierro y Media),
-## estuco (Renacimiento), ladrillo (Industrial) y hormigón (Moderna y Atómica), como en el dibujo 2D antiguo.
+## estuco (Renacimiento), ladrillo (Industrial), hormigón (Moderna y Atómica), y vidrio y acero (Digital) o cerámica con
+## vetas luminosas (Inteligencia Artificial), que dibuja `BuildingFuture`.
 ## Estado en obras: cimientos, andamios y cuerpo que crece con `progress`. Bandera del equipo que ondea.
 ## Chimeneas con humo (fábrica), hogueras (templo de la Piedra, campamento kharo) y escombros al morir (en `FxView`).
 ## API estable:
@@ -17,11 +18,13 @@ const HEIGHTS := {
 	"centro": 5.2, "casa": 3.0, "granja": 1.0, "almacen": 2.8, "cuartel": 4.2,
 	"templo": 5.0, "fabrica": 6.8, "torre": 7.5, "establo": 3.6, "taller": 4.6,
 	"puerto": 3.2, "arbol_madre": 14.0, "arca": 26.0, "campamento_kharo": 3.6, "santuario": 6.0,
+	"centro_datos": 4.6, "silo": 2.8, "antena": 11.2,
 }
 ## Edificios sin fase de obra visible (siempre terminados).
-const SOLID := ["arbol_madre", "santuario", "campamento_kharo"]
+const SOLID := ["arbol_madre", "santuario", "campamento_kharo", "silo", "antena"]
 ## Edificios con farola o antorcha que se enciende de noche.
-const LAMP_KINDS := ["centro", "casa", "almacen", "cuartel", "templo", "fabrica", "torre", "establo", "taller", "puerto"]
+const LAMP_KINDS := ["centro", "casa", "almacen", "cuartel", "templo", "fabrica", "torre", "establo", "taller", "puerto",
+	"centro_datos"]
 const NO_FLAG := ["arbol_madre", "arca", "santuario", "granja"]
 
 const WOOD := Color(0.45, 0.31, 0.17)
@@ -75,8 +78,13 @@ static func _epoch_of(b) -> int:
 	return b.world.epoch(t)
 
 
-## Estilo constructivo: 0 madera y paja, 1 adobe, 2 piedra, 3 estuco, 4 ladrillo, 5 hormigón.
+## Estilo constructivo: 0 madera y paja, 1 adobe, 2 piedra, 3 estuco, 4 ladrillo, 5 hormigón, 6 vidrio y acero
+## (Digital) y 7 cerámica con vetas luminosas (Inteligencia Artificial).
 static func style_of(epoch: int) -> int:
+	if epoch >= 9:
+		return 7
+	if epoch == 8:
+		return 6
 	if epoch >= 6:
 		return 5
 	if epoch == 5:
@@ -93,7 +101,8 @@ static func palette(epoch: int) -> Array:
 	var pal := _palette_colors(epoch)
 	# Material real de paredes y tejados (texturas PBR), por estilo constructivo.
 	var layers: Array = [[MeshUtil.L_MADERA, MeshUtil.L_TELA], [MeshUtil.L_ESTUCO, MeshUtil.L_TEJAS], [MeshUtil.L_PIEDRA, MeshUtil.L_TEJAS],
-		[MeshUtil.L_ESTUCO, MeshUtil.L_TEJAS], [MeshUtil.L_LADRILLO, MeshUtil.L_TEJAS], [MeshUtil.L_HORMIGON, MeshUtil.L_METAL]]
+		[MeshUtil.L_ESTUCO, MeshUtil.L_TEJAS], [MeshUtil.L_LADRILLO, MeshUtil.L_TEJAS], [MeshUtil.L_HORMIGON, MeshUtil.L_METAL],
+		[MeshUtil.L_HORMIGON, MeshUtil.L_METAL], [MeshUtil.L_ESTUCO, MeshUtil.L_METAL]]
 	var l: Array = layers[style_of(epoch)]
 	MeshUtil.hint(pal[0], l[0])
 	MeshUtil.hint(pal[1], l[1])
@@ -112,6 +121,10 @@ static func _palette_colors(epoch: int) -> Array:
 			return [Color(0.9, 0.83, 0.68), Color(0.7, 0.3, 0.2)]
 		4:
 			return [Color(0.62, 0.3, 0.22), Color(0.34, 0.36, 0.4)]
+		6:
+			return [BuildingFuture.PANEL, BuildingFuture.SLATE]
+		7:
+			return [BuildingFuture.CER, BuildingFuture.CER_D]
 	return [Color(0.76, 0.76, 0.74), Color(0.5, 0.52, 0.56)]
 
 
@@ -268,7 +281,16 @@ static func _body_mesh(kind: String, team: int, epoch: int, r_px: float) -> Arra
 		var tc := Materials.team_color(team)
 		var w := _half(r_px)
 		var s := style_of(epoch)
+		if s >= 6 and BuildingFuture.KINDS.has(kind):
+			BuildingFuture.body(st, kind, w, s, tc)
+			return
 		match kind:
+			"centro_datos":
+				BuildingFuture.datacenter(st, w, s, tc)
+			"silo":
+				BuildingFuture.silo(st, w, tc)
+			"antena":
+				BuildingFuture.antenna(st, w, tc)
 			"centro":
 				_b_centro(st, w, s, wall, roof, tc)
 			"casa":
@@ -805,6 +827,13 @@ static func _tree_crown_mesh(state: String) -> ArrayMesh:
 	return MeshUtil.cached("atree:crown:%s" % state, func(st: SurfaceTool):
 		var bark := Color(0.46, 0.31, 0.17)
 		match state:
+			"wired":
+				_twigs(st, bark, 16)
+				for i in 9:
+					var al := float(i) * 2.399
+					var rl := 3.2 + 2.2 * float((i * 5) % 7) / 6.0
+					MeshUtil.shape(st, "lowsph", Vector3(cos(al) * rl, 8.9 + float((i * 3) % 6) * 0.55, sin(al) * rl), Vector3(0.6, 0.42, 0.6), Color(0.92, 0.74, 0.2), al)
+				_tree_wires(st)
 			"bare":
 				_twigs(st, bark, 16)
 				var yel := [Color(0.9, 0.74, 0.2), Color(0.82, 0.55, 0.15), Color(0.75, 0.62, 0.2)]
@@ -835,6 +864,44 @@ static func _tree_crown_mesh(state: String) -> ArrayMesh:
 					k2 += 1
 				MeshUtil.shape(st, "lowsph", Vector3(0.3, 12.6, 0), Vector3(2.0, 1.4, 2.0), g.lightened(0.18))
 	)
+
+
+## Cables y sensores de la Edad Digital: corren por las raíces, rodean el tronco y cuelgan de las ramas.
+static func _tree_wires(st: SurfaceTool) -> void:
+	var cable := Color(0.12, 0.13, 0.17)
+	var cyan := MeshUtil.glow(Color(0.25, 0.92, 1.0))
+	var metal := Color(0.72, 0.75, 0.8)
+	for i in 9:
+		var a := float(i) * TAU / 9.0 + 0.2
+		var reach := 3.5 if i % 2 == 0 else 2.7
+		var dir := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-sin(a), 0, cos(a))
+		var pts := [dir * 1.45 + Vector3(0, 2.55, 0), dir * 2.2 + side * 0.25 + Vector3(0, 1.85, 0),
+			dir * (reach + 0.1) - side * 0.2 + Vector3(0, 0.95, 0), dir * (reach + 0.9) + side * 0.15 + Vector3(0, 0.12, 0)]
+		for k in 3:
+			UnitParts.rod(st, pts[k], pts[k + 1], 0.1, cyan if i % 2 == 0 else cable)
+		for k in [1, 2]:
+			var p: Vector3 = pts[k]
+			MeshUtil.box(st, p, Vector3(0.34, 0.24, 0.34), metal, -a)
+			MeshUtil.sph(st, p + Vector3(0, 0.17, 0), Vector3(0.11, 0.11, 0.11), cyan)
+		# Caja de registro al final del cable
+		MeshUtil.box(st, pts[3] + Vector3(0, 0.15, 0), Vector3(0.55, 0.4, 0.45), Color(0.46, 0.51, 0.58), -a)
+		MeshUtil.box(st, pts[3] + Vector3(0, 0.37, 0), Vector3(0.3, 0.05, 0.25), cyan, -a)
+	for y in [3.0, 4.6]:
+		var r := 1.5 if y < 4.0 else 1.22
+		var cx := 0.0 if y < 4.0 else 0.12
+		for i in 14:
+			var a1 := float(i) * TAU / 14.0
+			var a2 := float(i + 1) * TAU / 14.0
+			UnitParts.rod(st, Vector3(cx + cos(a1) * r, y, sin(a1) * r), Vector3(cx + cos(a2) * r, y, sin(a2) * r), 0.09, cyan if y > 4.0 else metal)
+	for i in 8:
+		var a3 := float(i) * 2.399 + 0.8
+		var rr := 1.7 + 0.4 * float(i % 3)
+		var from := Vector3(cos(a3) * rr, 9.2 + 0.35 * float(i % 3), sin(a3) * rr)
+		var to := from - Vector3(0, 1.6 + 0.4 * float(i % 2), 0)
+		UnitParts.rod(st, from, to, 0.04, cable)
+		MeshUtil.box(st, to, Vector3(0.24, 0.34, 0.24), metal, a3)
+		MeshUtil.sph(st, to - Vector3(0, 0.24, 0), Vector3(0.14, 0.14, 0.14), cyan)
 
 
 # ---------------------------------------------------------------- Arca
@@ -1033,7 +1100,7 @@ static func _find_rig(node: Node) -> Rig:
 	return null
 
 
-## Estado visual del Árbol Madre: "auto" (según la época: hojas, desnudo en 5-6 y en flor en 7),
+## Estado visual del Árbol Madre: "auto" (según la época: hojas, desnudo en 5-7, con cables y sensores en 8 y en flor en 9), "wired",
 ## "normal" (frondoso), "bare", "bloom", "burning" (ardiendo) o "ash" (tronco negro sin copa).
 static func set_tree_state(node: Node, state: String) -> void:
 	var rig := _find_rig(node)
@@ -1095,18 +1162,20 @@ class Rig extends Node3D:
 		flag.position = place[0]
 		var fh: float = place[1]
 		var pole := MeshUtil.instance(BuildingModel._flag_pole_mesh(fh), false)
+		pole.name = "mastil"
 		flag.add_child(pole)
 		var cloth := MeshInstance3D.new()
 		cloth.mesh = BuildingModel._cloth_mesh()
 		cloth.material_override = Materials.flag(team)
 		cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cloth.position = Vector3(0.55, fh - 0.4, 0)
+		cloth.name = "tela"
 		flag.add_child(cloth)
 		add_child(flag)
 		_apply_meshes()
 		if kind == "arbol_madre":
 			_apply_tree()
-		if kind == "santuario" and not preview:
+		if (kind == "santuario" or kind == "silo" or kind == "antena") and not preview:
 			set_process(true)
 		else:
 			set_process(false)
@@ -1114,9 +1183,10 @@ class Rig extends Node3D:
 	func _apply_meshes() -> void:
 		var h := BuildingModel.height_of(kind)
 		top.visible = false
+		_place_flag()
 		match kind:
 			"arbol_madre":
-				var s := (12.0 + 10.0 * clampf(float(epoch) / 7.0, 0.0, 1.0)) / 12.0
+				var s := (12.0 + 12.6 * clampf(float(epoch) / 9.0, 0.0, 1.0)) / 12.0
 				scale = Vector3(s, s, s)
 				return
 			"arca":
@@ -1134,8 +1204,29 @@ class Rig extends Node3D:
 				top.visible = true
 				return
 		body.mesh = BuildingModel._body_mesh(kind, team, epoch, r_px)
+		if kind == "silo" or kind == "antena":
+			top.mesh = BuildingFuture.beacon_mesh(kind, BuildingModel._half(r_px))
+			top.material_override = Materials.emissive(Color(1.0, 0.12, 0.08), 3.0)
+			top.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			top.visible = true
 		scaffold.mesh = BuildingModel._scaffold_mesh(r_px, h * 0.8)
 		found.mesh = BuildingModel._found_mesh(r_px)
+
+	## En las épocas Digital e IA las formas son curvas o de vidrio: el mástil sale del suelo, junto al edificio.
+	func _place_flag() -> void:
+		var w := BuildingModel._half(r_px)
+		var place := BuildingModel._flag_place(kind, w)
+		var pos: Vector3 = place[0]
+		var fh: float = place[1]
+		if epoch >= 8 and BuildingFuture.KINDS.has(kind) and kind != "puerto":
+			pos = Vector3(w * 1.12, 0.0, w * 0.82)
+			fh = BuildingModel.height_of(kind) * 0.45 + 2.4
+		elif kind == "centro_datos" or kind == "silo" or kind == "antena":
+			pos = Vector3(-w * 1.12, 0.0, w * 0.95)
+			fh = 3.6
+		flag.position = pos
+		(flag.get_node("mastil") as MeshInstance3D).mesh = BuildingModel._flag_pole_mesh(fh)
+		(flag.get_node("tela") as Node3D).position = Vector3(0.55, fh - 0.4, 0)
 
 	## Estado de obra: altura del cuerpo según el progreso y andamios mientras no está terminado.
 	func set_progress(frac: float, complete: bool) -> void:
@@ -1192,7 +1283,7 @@ class Rig extends Node3D:
 			extras.add_child(lamp)
 		match kind:
 			"fabrica":
-				for c in BuildingModel.factory_chimneys(w):
+				for c in (BuildingModel.factory_chimneys(w) if epoch < 8 else []):
 					FxView.smoke(extras, c + Vector3(0, 0.3, 0), 0.9, epoch >= 6)
 			"templo":
 				if epoch == 0:
@@ -1201,8 +1292,11 @@ class Rig extends Node3D:
 				if BuildingModel.style_of(epoch) in [3, 4]:
 					FxView.smoke(extras, Vector3(w * 0.7, 4.6, -w * 0.34), 0.45)
 			"taller":
-				if BuildingModel.style_of(epoch) >= 1:
+				if BuildingModel.style_of(epoch) >= 1 and epoch < 8:
 					FxView.fire(extras, Vector3(w * 0.85, 0.9, -w * 0.47), 0.3)
+			"centro_datos":
+				for k in 2:   # vapor de las torres de refrigeración
+					FxView.smoke(extras, Vector3(w * 0.74, 3.9, -w * 0.42 + w * 0.84 * float(k)), 0.5)
 			"campamento_kharo":
 				FxView.fire(extras, Vector3(0, 0.45, 0), 1.0)
 				FxView.smoke(extras, Vector3(0, 1.4, 0), 0.5, true)
@@ -1232,6 +1326,8 @@ class Rig extends Node3D:
 			return tree_state
 		if epoch >= 9:
 			return "bloom"
+		if epoch == 8:
+			return "wired"
 		if epoch >= 5:
 			return "bare"
 		return "normal"
@@ -1244,7 +1340,7 @@ class Rig extends Node3D:
 		body.visible = true
 		top.visible = not ash
 		if not ash:
-			top.mesh = BuildingModel._tree_crown_mesh("bare" if st == "bare" else ("bloom" if st == "bloom" else "normal"))
+			top.mesh = BuildingModel._tree_crown_mesh(st if st == "bare" or st == "bloom" or st == "wired" else "normal")
 		# Brillo de las llamas sobre el modelo.
 		if st == "burning":
 			if _ember_a == null:
@@ -1274,7 +1370,7 @@ class Rig extends Node3D:
 			"bloom":
 				FxView.petals(extras, Vector3(0, 9.5, 0), 4.5, "rose")
 				FxView.petals(extras, Vector3(1.5, 8.5, -1.0), 4.0, "rose")
-			"bare":
+			"bare", "wired":
 				FxView.petals(extras, Vector3(0, 9.0, 0), 4.0, "leaf").amount = 8
 			"burning":
 				for i in 7:
@@ -1322,6 +1418,8 @@ class Rig extends Node3D:
 				_light.light_energy = 1.0 + 0.35 * sin(_t * 1.6)
 			else:
 				_light.light_energy = (3.2 if kind == "arbol_madre" else 4.0) * (0.85 + 0.15 * sin(_t * 17.0) * sin(_t * 7.3))
+		if (kind == "silo" or kind == "antena") and top != null:
+			top.visible = fmod(_t, 1.4) < 0.85
 		if kind == "santuario" and top != null:
 			var k := 1.0 + 0.05 * sin(_t * 1.6)
 			top.scale = Vector3(k, k, k)

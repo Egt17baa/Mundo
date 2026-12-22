@@ -2,7 +2,8 @@ class_name ShipModel
 extends RefCounted
 ## Modelos 3D de los barcos (procedurales, color por vértice y tinte del equipo, cacheados con MeshUtil como los vehículos).
 ## Un modelo por `kind`, con la época visible: canoa (piragua), pesquero, trirreme, galera, galeón (velas y cañones),
-## fragata de vapor, destructor, submarino (casi sumergido) y crucero (lanzamisiles). Cascos de madera: dominio 4 de MeshUtil
+## fragata de vapor, destructor, submarino (casi sumergido), crucero (lanzamisiles), portadrones (cubierta plana
+## con drones), leviatán (casco furtivo sin puente y cañón de riel) y carguero (mercante kharo con contenedores y misiles). Cascos de madera: dominio 4 de MeshUtil
 ## (claves "ushw:"); cascos de acero: dominio 3 ("ushm:"); velas de tela: dominio 1 ("ushs:").
 ## API:  ShipModel.build(unit) -> Node3D (con animate(unit, delta));  height_of(kind);  dims(kind) -> Vector2 (semiancho, semilargo).
 ## El modelo mira a +Z y la línea de flotación es y = 0 (la vista pone el nodo en WATER_Y).
@@ -17,6 +18,9 @@ const SPECS := {
 	"destructor": {"L": 7.8, "W": 1.25, "D": 0.4, "F": 0.7, "stern": 0.78, "bow": 1.5, "sheer": 0.35, "H": 3.0},
 	"submarino": {"L": 7.0, "W": 1.15, "D": 0.5, "F": 0.2, "H": 1.9},
 	"crucero": {"L": 9.0, "W": 1.5, "D": 0.5, "F": 0.8, "stern": 0.8, "bow": 1.5, "sheer": 0.3, "H": 3.6},
+	"portadrones": {"L": 9.6, "W": 1.9, "D": 0.55, "F": 0.85, "stern": 0.9, "bow": 1.8, "sheer": 0.12, "H": 3.6},
+	"carguero": {"L": 9.4, "W": 2.5, "D": 0.7, "F": 0.95, "stern": 0.9, "bow": 2.6, "sheer": 0.22, "H": 4.3},
+	"leviatan": {"L": 10.0, "W": 2.0, "D": 0.6, "F": 0.55, "stern": 0.85, "bow": 1.15, "sheer": 0.28, "H": 2.6},
 }
 const SEGS := 12
 const WOOD_HI := Color(0.45, 0.3, 0.17)
@@ -342,6 +346,153 @@ static func hull_mesh(kind: String, team: int) -> ArrayMesh:
 				MeshUtil.sph(st, Vector3(0, 1.4, 2.25), Vector3(0.3, 0.3, 0.3), Color(0.8, 0.82, 0.84))   # CIWS
 				MeshUtil.sph(st, Vector3(0, 1.1, -1.7), Vector3(0.3, 0.3, 0.3), Color(0.8, 0.82, 0.84))
 				_pennant(st, Vector3(0, 3.2, 1.0), 0.0, tc)
+			"portadrones":
+				_build_carrier(st, s, tc, team)
+			"leviatan":
+				_build_leviathan(st, s, tc)
+			"carguero":
+				_build_freighter(st, s, tc)
+	)
+
+
+## Portadrones: casco gris, cubierta de vuelo ancha con líneas luminosas, isla a estribor y drones aparcados.
+static func _build_carrier(st: SurfaceTool, s: Dictionary, tc: Color, team: int) -> void:
+	var grey := Color(0.6, 0.64, 0.7)
+	var cyan := MeshUtil.glow(Color(0.3, 0.95, 1.0))
+	_hull(st, s, grey, Color(0.3, 0.16, 0.16), tc, Color(0.4, 0.43, 0.47))
+	var y := 1.18
+	MeshUtil.box(st, Vector3(0, y - 0.2, -0.3), Vector3(1.9, 0.3, 7.6), grey.darkened(0.15))
+	MeshUtil.box(st, Vector3(0, y, -0.3), Vector3(2.7, 0.14, 8.8), Color(0.22, 0.24, 0.29))
+	for sx in [-1.0, 1.0]:
+		MeshUtil.box(st, Vector3(sx * 1.36, y, -0.3), Vector3(0.05, 0.16, 8.6), tc)
+		MeshUtil.box(st, Vector3(sx * 1.24, y + 0.08, -0.3), Vector3(0.04, 0.01, 8.4), cyan)
+	for i in 9:
+		MeshUtil.box(st, Vector3(-0.3, y + 0.08, -4.0 + 0.92 * float(i)), Vector3(0.09, 0.01, 0.5), cyan)
+	MeshUtil.box(st, Vector3(0, y + 0.08, -4.35), Vector3(2.0, 0.01, 0.6), tc)   # popa con el color del equipo
+	MeshUtil.box(st, Vector3(-0.3, y + 0.08, 3.4), Vector3(1.0, 0.01, 0.5), tc)
+	# Isla
+	MeshUtil.box(st, Vector3(0.93, y + 0.5, 0.2), Vector3(0.55, 0.85, 1.7), grey)
+	MeshUtil.box(st, Vector3(0.93, y + 1.12, 0.35), Vector3(0.46, 0.4, 1.0), grey.lightened(0.08))
+	MeshUtil.box(st, Vector3(0.93, y + 1.16, 0.86), Vector3(0.44, 0.13, 0.03), cyan)
+	MeshUtil.box(st, Vector3(0.64, y + 1.16, 0.35), Vector3(0.03, 0.13, 0.9), cyan)
+	MeshUtil.box(st, Vector3(0.93, y + 0.65, -0.68), Vector3(0.58, 0.3, 0.06), tc)
+	_mast(st, Vector3(0.93, y + 1.3, 0.1), 0.95, 0.05, STEEL_D)
+	MeshUtil.sph(st, Vector3(0.93, y + 1.55, -0.35), Vector3(0.24, 0.24, 0.24), Color(0.92, 0.93, 0.95))
+	MeshUtil.box(st, Vector3(0.93, y + 2.1, 0.1), Vector3(0.6, 0.18, 0.05), DARK)
+	MeshUtil.sph(st, Vector3(0.93, y + 2.28, 0.1), Vector3(0.07, 0.07, 0.07), MeshUtil.glow(Color(1.0, 0.4, 0.3)))
+	_pennant(st, Vector3(0.93, y + 2.0, -0.2), 0.45, tc)
+	# Drones aparcados en dos filas
+	for i in 3:
+		for k in 2:
+			var c := Vector3(-0.85 + 1.0 * float(k), y + 0.2, -3.2 + 1.15 * float(i) + 0.3 * float(k))
+			MeshUtil.box(st, c, Vector3(0.22, 0.1, 0.55), Color(0.82, 0.84, 0.87))
+			MeshUtil.box(st, c + Vector3(0, 0.0, -0.05), Vector3(0.85, 0.035, 0.2), tc)
+			MeshUtil.box(st, c + Vector3(0, 0.03, 0.29), Vector3(0.1, 0.05, 0.03), cyan)
+			MeshUtil.box(st, c + Vector3(0, 0.1, -0.26), Vector3(0.04, 0.18, 0.12), Color(0.82, 0.84, 0.87))
+
+
+## Leviatán: casco furtivo de facetas cerámicas, sin puente, con vetas luminosas; el cañón de riel va en torreta aparte.
+static func _build_leviathan(st: SurfaceTool, s: Dictionary, tc: Color) -> void:
+	var white := Color(0.84, 0.87, 0.9)
+	var slate := Color(0.24, 0.28, 0.34)
+	var cyan := MeshUtil.glow(Color(0.3, 0.95, 1.0))
+	var leaf := MeshUtil.glow(Color(0.72, 0.95, 0.35))
+	_hull(st, s, white, slate, tc, Color(0.66, 0.7, 0.75))
+	# Carena superior de facetas: popa en cuña y flancos inclinados
+	MeshUtil.box(st, Vector3(0, 0.72, -2.7), Vector3(1.5, 0.42, 2.6), white)
+	MeshUtil.box(st, Vector3(0, 0.98, -2.9), Vector3(1.0, 0.22, 1.7), slate)
+	MeshUtil.box(st, Vector3(0, 0.9, -1.35), Vector3(1.4, 0.14, 0.75), white, 0.0, Vector3(0.45, 0, 0))
+	MeshUtil.box(st, Vector3(0, 0.88, -4.1), Vector3(1.4, 0.14, 0.75), white, 0.0, Vector3(-0.45, 0, 0))
+	for sx in [-1.0, 1.0]:
+		MeshUtil.box(st, Vector3(sx * 0.79, 0.74, -2.7), Vector3(0.12, 0.46, 2.5), white.darkened(0.08), 0.0, Vector3(0, 0, 0.55 * sx))
+		MeshUtil.box(st, Vector3(sx * 0.9, 0.74, -2.7), Vector3(0.05, 0.14, 2.2), tc, 0.0, Vector3(0, 0, 0.55 * sx))
+		MeshUtil.box(st, Vector3(sx * 0.62, 0.66, 0.4), Vector3(0.45, 0.2, 2.8), white, 0.0, Vector3(0, 0, 0.4 * sx))
+		MeshUtil.box(st, Vector3(sx * 0.99, 0.4, -1.0), Vector3(0.03, 0.05, 5.4), cyan)
+		# Raíz luminosa que recorre la cubierta
+		UnitParts.rod(st, Vector3(sx * 0.3, 1.12, -3.6), Vector3(sx * 0.42, 1.11, -2.4), 0.05, leaf)
+		UnitParts.rod(st, Vector3(sx * 0.42, 1.11, -2.4), Vector3(sx * 0.25, 0.7, -0.9), 0.045, leaf)
+		UnitParts.rod(st, Vector3(sx * 0.25, 0.7, -0.9), Vector3(sx * 0.72, 0.76, 1.3), 0.035, leaf)
+		UnitParts.rod(st, Vector3(sx * 0.72, 0.76, 1.3), Vector3(sx * 0.3, 0.72, 3.4), 0.03, leaf)
+	MeshUtil.box(st, Vector3(0, 0.62, 0.5), Vector3(0.8, 0.1, 1.3), tc)
+	MeshUtil.box(st, Vector3(0, 0.64, 2.9), Vector3(0.45, 0.06, 1.0), tc)
+	MeshUtil.sph(st, Vector3(0, 1.14, -3.0), Vector3(0.26, 0.16, 0.26), MeshUtil.glow(Color(0.7, 1.0, 0.75)))
+
+
+## Carguero kharo: mercante ancho con contenedores apilados, dos cápsulas de misil bajo lona, puente a popa y la
+## bandera khara. Va desarmado.
+static func _build_freighter(st: SurfaceTool, s: Dictionary, tc: Color) -> void:
+	_hull(st, s, Color(0.2, 0.22, 0.26), Color(0.42, 0.15, 0.12), tc, Color(0.42, 0.36, 0.3))
+	var y := 1.0
+	# Contenedores apilados a proa
+	var cols := [Color(0.62, 0.25, 0.18), Color(0.2, 0.38, 0.52), Color(0.72, 0.56, 0.2), Color(0.36, 0.42, 0.3), tc.darkened(0.1)]
+	for row in 2:
+		for i in 3:
+			var x := -0.68 + 0.68 * float(i)
+			var z := 1.5 + 1.16 * float(row)
+			var n := 2 if row == 0 or i == 1 else 1
+			for k in n:
+				var c: Color = cols[(row * 3 + i + k * 2) % cols.size()]
+				var p := Vector3(x, y + 0.27 + 0.5 * float(k), z)
+				MeshUtil.box(st, p, Vector3(0.64, 0.47, 1.08), c)
+				for r in 3:
+					MeshUtil.box(st, p + Vector3(0, 0, -0.34 + 0.34 * float(r)), Vector3(0.66, 0.43, 0.05), c.darkened(0.3))
+				MeshUtil.box(st, p + Vector3(0, 0, 0.545), Vector3(0.04, 0.4, 0.02), Color(0.15, 0.15, 0.16))
+	# Dos cápsulas de misil en sus cunas, tapadas a medias con lona (asoman las ojivas)
+	var tarp := Color(0.45, 0.43, 0.27)
+	for sx in [-1.0, 1.0]:
+		var x2: float = sx * 0.55
+		for z2 in [-1.3, 0.0]:
+			MeshUtil.box(st, Vector3(x2, y + 0.12, z2), Vector3(0.66, 0.22, 0.2), DARK)
+		UnitParts.tube(st, Vector3(x2, y + 0.5, -1.8), Vector3(x2, y + 0.5, 0.45), 0.31, Color(0.82, 0.83, 0.8))
+		UnitParts.spike(st, Vector3(x2, y + 0.5, 0.45), Vector3(x2, y + 0.5, 1.05), 0.31, Color(0.82, 0.14, 0.1))
+		UnitParts.tube(st, Vector3(x2, y + 0.5, 0.27), Vector3(x2, y + 0.5, 0.42), 0.33, Color(0.95, 0.75, 0.1))
+		MeshUtil.box(st, Vector3(x2, y + 0.82, -0.75), Vector3(0.62, 0.08, 1.55), tarp)
+		for side in [-1.0, 1.0]:
+			MeshUtil.box(st, Vector3(x2 + side * 0.36, y + 0.6, -0.75), Vector3(0.07, 0.5, 1.55), tarp.darkened(0.08), 0.0, Vector3(0, 0, side * 0.45))
+		for z3 in [-1.35, -0.75, -0.15]:
+			MeshUtil.box(st, Vector3(x2, y + 0.875, z3), Vector3(0.66, 0.025, 0.05), DARK)   # cinchas
+	# Puente a popa
+	var white := Color(0.85, 0.84, 0.78)
+	MeshUtil.box(st, Vector3(0, y + 0.45, -3.15), Vector3(1.9, 0.9, 1.3), white)
+	MeshUtil.box(st, Vector3(0, y + 1.2, -3.2), Vector3(1.6, 0.6, 1.0), white)
+	MeshUtil.box(st, Vector3(0, y + 1.75, -3.15), Vector3(2.3, 0.5, 0.85), white)
+	MeshUtil.box(st, Vector3(0, y + 1.8, -2.72), Vector3(2.15, 0.2, 0.03), Color(0.14, 0.24, 0.32))
+	MeshUtil.box(st, Vector3(0, y + 1.25, -2.69), Vector3(1.4, 0.16, 0.03), Color(0.14, 0.24, 0.32))
+	MeshUtil.box(st, Vector3(0, y + 2.04, -3.15), Vector3(2.4, 0.08, 0.95), tc)
+	UnitParts.tube(st, Vector3(0, y + 0.9, -3.9), Vector3(0, y + 2.45, -3.98), 0.27, Color(0.16, 0.16, 0.18))
+	UnitParts.tube(st, Vector3(0, y + 1.95, -3.955), Vector3(0, y + 2.2, -3.968), 0.3, tc)
+	# Bandera khara: paño granate con franja negra y rombo del equipo
+	_mast(st, Vector3(0, y + 2.05, -2.95), 1.45, 0.045, STEEL_D)
+	MeshUtil.box(st, Vector3(0, y + 3.15, -3.5), Vector3(0.04, 0.66, 1.05), Color(0.34, 0.05, 0.06))
+	MeshUtil.box(st, Vector3(0, y + 2.9, -3.5), Vector3(0.05, 0.14, 1.06), DARK)
+	MeshUtil.box(st, Vector3(0, y + 3.22, -3.45), Vector3(0.06, 0.28, 0.28), tc, 0.0, Vector3(PI * 0.25, 0, 0))
+	# Grúa de cubierta y mástil de proa
+	_mast(st, Vector3(0, y, 3.75), 1.5, 0.06, Color(0.72, 0.56, 0.2))
+	_rod(st, Vector3(0, y + 1.4, 3.75), Vector3(0, y + 1.0, 3.0), 0.05, Color(0.72, 0.56, 0.2))
+
+
+## Torreta del cañón de riel (gira) y sus dos raíles (retroceden).
+static func rail_turret_mesh(team: int) -> ArrayMesh:
+	return MeshUtil.cached("ushm:rt:%d" % team, func(st: SurfaceTool):
+		var tc := Materials.team_color(team)
+		var white := Color(0.84, 0.87, 0.9)
+		MeshUtil.cyl(st, Vector3(0, 0.04, 0), 0.72, 0.14, Color(0.24, 0.28, 0.34))
+		MeshUtil.box(st, Vector3(0, 0.3, -0.2), Vector3(0.95, 0.42, 1.1), white)
+		MeshUtil.box(st, Vector3(0, 0.54, -0.3), Vector3(0.66, 0.1, 0.8), tc)
+		for sx in [-1.0, 1.0]:
+			MeshUtil.box(st, Vector3(sx * 0.52, 0.27, -0.2), Vector3(0.14, 0.36, 0.95), white.darkened(0.1), 0.0, Vector3(0, 0, 0.45 * sx))
+			MeshUtil.box(st, Vector3(sx * 0.5, 0.3, 0.36), Vector3(0.05, 0.14, 0.05), MeshUtil.glow(Color(0.3, 0.95, 1.0))))
+
+
+static func rail_barrel_mesh() -> ArrayMesh:
+	return MeshUtil.cached("ushm:rb", func(st: SurfaceTool):
+		var cyan := MeshUtil.glow(Color(0.3, 0.95, 1.0))
+		for sx in [-1.0, 1.0]:
+			MeshUtil.box(st, Vector3(sx * 0.17, 0.0, 1.45), Vector3(0.13, 0.2, 2.9), Color(0.84, 0.87, 0.9))
+			MeshUtil.box(st, Vector3(sx * 0.095, 0.0, 1.45), Vector3(0.025, 0.08, 2.8), cyan)
+			MeshUtil.box(st, Vector3(sx * 0.17, 0.11, 1.45), Vector3(0.05, 0.02, 2.7), cyan)
+		for i in 4:
+			MeshUtil.box(st, Vector3(0, -0.11, 0.3 + 0.75 * float(i)), Vector3(0.52, 0.08, 0.14), Color(0.24, 0.28, 0.34))
 	)
 
 
@@ -426,6 +577,7 @@ class Rig extends Node3D:
 	var _roll := 0.035
 	var _pitch := 0.02
 	var _smoke: CPUParticles3D
+	var flyers: Array = []      # drones del portadrones: [nodo, fase]
 
 	func setup(u) -> void:
 		kind = u.kind
@@ -444,7 +596,7 @@ class Rig extends Node3D:
 			_bob = 0.025
 			_roll = 0.02
 			_pitch = 0.012
-		elif kind in ["destructor", "crucero", "fragata"]:
+		elif kind in ["destructor", "crucero", "fragata", "portadrones", "leviatan", "carguero"]:
 			_bob = 0.035
 			_roll = 0.022
 			_pitch = 0.014
@@ -452,9 +604,26 @@ class Rig extends Node3D:
 		_build_turrets(u)
 		_build_flashes()
 		_build_wake()
+		if kind == "portadrones":
+			for i in 3:
+				var n := Node3D.new()
+				n.add_child(MeshUtil.instance(UnitFuture.drone_mesh(u.team), false))
+				add_child(n)
+				flyers.append([n, float(i) * TAU / 3.0])
+			_pose_flyers()
 		if kind == "fragata":
 			_smoke = FxView.smoke(hull_root, Vector3(0, 3.15, -0.25), 0.55, true)
+		elif kind == "carguero":
+			_smoke = FxView.smoke(hull_root, Vector3(0, 3.55, -3.98), 0.4, true)
 		set_process(false)
+
+	## Drones que patrullan sobre el portadrones.
+	func _pose_flyers() -> void:
+		for f in flyers:
+			var a: float = float(f[1]) + _t * 0.55
+			var n: Node3D = f[0]
+			n.position = Vector3(cos(a) * 2.1, 3.0 + 0.3 * sin(_t * 1.3 + float(f[1])), sin(a) * 3.4)
+			n.rotation = Vector3(0.1, atan2(-sin(a) * 2.1, cos(a) * 3.4), -0.2)
 
 	func _build_oars() -> void:
 		var cfg := {"piragua": [3, 0.4, 0.42, -0.75, 0.75], "trirreme": [8, 0.58, 0.55, -1.7, 1.5], "galera": [6, 0.75, 0.62, -1.2, 1.4]}
@@ -472,6 +641,18 @@ class Rig extends Node3D:
 				oars.append([n, side, float(i) * 0.55])
 
 	func _build_turrets(u) -> void:
+		if kind == "leviatan":
+			var ln := Node3D.new()
+			ln.position = Vector3(0, 0.66, 1.9)
+			ln.add_child(MeshUtil.instance(ShipModel.rail_turret_mesh(u.team)))
+			hull_root.add_child(ln)
+			var lb := Node3D.new()
+			lb.position = Vector3(0, 0.3, 0.2)
+			lb.add_child(MeshUtil.instance(ShipModel.rail_barrel_mesh()))
+			ln.add_child(lb)
+			turrets.append([ln, lb])
+			_turret_yaw.append(0.0)
+			return
 		var cfgs := {"destructor": [[Vector3(0, 0.78, 2.4), true], [Vector3(0, 0.78, -2.2), true]],
 			"crucero": [[Vector3(0, 0.92, 0.2), false], [Vector3(0, 0.92, -1.45), false]]}
 		if not cfgs.has(kind):
@@ -493,7 +674,7 @@ class Rig extends Node3D:
 	func _flash_node(parent: Node3D, pos: Vector3, sc: float) -> MeshInstance3D:
 		var f := MeshInstance3D.new()
 		f.mesh = UnitParts.flash_mesh()
-		f.material_override = Materials.unlit(Color(1.0, 0.85, 0.4))
+		f.material_override = Materials.unlit(Color(0.45, 0.95, 1.0) if kind in ["portadrones", "leviatan"] else Color(1.0, 0.85, 0.4))
 		f.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		f.position = pos
 		f.scale = Vector3(sc, sc, sc)
@@ -512,6 +693,10 @@ class Rig extends Node3D:
 		elif kind == "destructor":
 			for t in turrets:
 				flashes.append([_flash_node(t[1], Vector3(0, 0.0, 1.3), 0.8), 0.0])
+		elif kind == "leviatan":
+			flashes.append([_flash_node(turrets[0][1], Vector3(0, 0.0, 3.0), 1.2), 0.0])
+		elif kind == "portadrones":
+			flashes.append([_flash_node(hull_root, Vector3(-0.3, 1.45, 4.0), 1.0), 0.0])
 		elif kind == "crucero":
 			flashes.append([_flash_node(turrets[0][0], Vector3(0, 0.6, 0.6), 0.9), 0.0])
 			flashes.append([_flash_node(turrets[1][0], Vector3(0, 0.6, 0.6), 0.9), 0.0])
@@ -535,6 +720,8 @@ class Rig extends Node3D:
 		hull_root.position.y = sin(_t * 1.4 + _ph) * _bob
 		hull_root.rotation.z = sin(_t * 0.95 + _ph * 1.3) * _roll
 		hull_root.rotation.x = sin(_t * 1.2 + _ph * 0.7) * _pitch - (0.025 if moving else 0.0)
+		if not flyers.is_empty():
+			_pose_flyers()
 		# Remos: bogan al avanzar; en reposo cuelgan quietos.
 		for o in oars:
 			var side: int = o[1]

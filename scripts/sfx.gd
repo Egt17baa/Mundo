@@ -13,7 +13,8 @@ const COOLDOWN := {
 	"shot": 0.05, "cannon": 0.12, "club": 0.06, "clang_bronze": 0.06, "clang": 0.06, "sabre": 0.06,
 	"sling": 0.08, "crossbow": 0.08, "musket": 0.08, "rifle": 0.06, "rifle_bolt": 0.06, "mg": 0.05,
 	"assault": 0.05, "rocket": 0.1, "tank_gun": 0.12, "tank_gun2": 0.12, "fieldgun": 0.12,
-	"howitzer": 0.15, "missile": 0.15,
+	"howitzer": 0.15, "missile": 0.15, "smartrifle": 0.07, "laser": 0.06, "plasma": 0.14, "rail": 0.2,
+	"swarm": 0.3, "guided": 0.15, "drone_buzz": 1.6, "walker_step": 0.45,
 	"collapse": 0.2, "alert": 1.0, "error": 0.2,
 }
 # Formas de onda
@@ -37,6 +38,7 @@ var sound_on := true
 var music_on := true
 var world
 var cam: RtsCamera
+var _amb_t := 0.0
 
 
 func _ready() -> void:
@@ -52,7 +54,8 @@ func _ready() -> void:
 	_generate_effects()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_ambient(delta)
 	# Termina la generación en segundo plano
 	if music_task >= 0 and WorkerThreadPool.is_task_completed(music_task):
 		WorkerThreadPool.wait_for_task_completion(music_task)
@@ -66,6 +69,20 @@ func _process(_delta: float) -> void:
 	# Cambia de pista con un fundido
 	if playing_era != wanted_era and music_cache.has(wanted_era):
 		_switch_music(wanted_era)
+
+
+## Ambientes de las máquinas nuevas: zumbido de los drones y pisadas del coloso al moverse en pantalla.
+func _ambient(delta: float) -> void:
+	_amb_t -= delta
+	if _amb_t > 0.0 or not sound_on or world == null or not is_instance_valid(world) or cam == null:
+		return
+	_amb_t = 0.5
+	for u in world.units:
+		if not u.dead and u.is_walking:
+			if u.kind == "dron" or u.kind == "enjambre":
+				play_at("drone_buzz", u.position)
+			elif u.kind == "coloso":
+				play_at("walker_step", u.position)
 
 
 func _exit_tree() -> void:
@@ -429,13 +446,31 @@ func _generate_era_effects() -> void:
 		_synth(0.7, 70, 28, SINE, 0.0, 0.0, 0.001, 1.5, 0.6), 0.0))
 	sounds["missile"] = _to_wav(_mix(_synth(0.7, 0, 0, SINE, 1.0, 0.5, 0.05, 1.2, 0.35),
 		_synth(0.6, 150, 900, SAW, 0.0, 0.0, 0.02, 1.2, 0.07), 0.0))
+	_generate_future_effects()
 	# Fanfarria distinta al llegar a cada época
 	var fan_notes := [392.0, 523.25, 659.25, 783.99]
 	for era in MUSIC_STYLES.size():
 		var st: Dictionary = MUSIC_STYLES[era]
 		var inst: String = st["lead"]
 		var fb := PackedFloat32Array()
-		if era == 0:
+		if era == 8:
+			# Digital: arpegio limpio que asciende y un acorde con pulso.
+			for n in 8:
+				var semis: int = [0, 4, 7, 11, 12, 16, 19, 23][n]
+				fb = _mix(fb, _instrument("glass", 0.5, 523.25 * pow(2.0, float(semis) / 12.0), 0.22, RATE), 0.075 * n)
+			for f4 in [261.63, 329.63, 392.0]:
+				fb = _mix(fb, _instrument("soft", 1.3, f4, 0.14, RATE), 0.6)
+			fb = _mix(fb, _drum("kick", RATE, null), 0.6)
+			fb = _mix(fb, _drum("kick", RATE, null), 0.95)
+		elif era == 9:
+			# IA: coro sintético que se abre sobre el motivo del Árbol.
+			var off := 0.0
+			for note in TREE_MOTIF:
+				fb = _mix(fb, _instrument("glass", 0.8, 440.0 * pow(2.0, float(note[0]) / 12.0), 0.2, RATE), off)
+				off += 0.2 * float(note[1])
+			for f5 in [110.0, 220.0, 261.63, 329.63]:
+				fb = _mix(fb, _instrument("choir", 2.6, f5, 0.11, RATE), 0.3)
+		elif era == 0:
 			for d in 6:
 				fb = _mix(fb, _drum("tom", RATE, null), 0.1 * d)
 			fb = _mix(fb, _instrument("flute", 0.9, 440.0, 0.3, RATE), 0.6)
@@ -460,6 +495,20 @@ static func attack_sound(u_kind: String, u_cls: String, tier: int, ranged: bool)
 			return "crossbow"
 		"ametrallador":
 			return "mg"
+		"operador":
+			return "smartrifle"
+		"androide":
+			return "laser"
+		"dron", "lanzacohetes", "portadrones":
+			return "guided"
+		"enjambre":
+			return "swarm"
+		"blindado_digital", "coloso":
+			return "plasma"
+		"riel", "leviatan":
+			return "rail"
+	if tier >= 8:
+		return "laser" if ranged else "clang"
 	if u_cls == "siege":
 		return ["catapult", "catapult", "catapult", "catapult", "cannon", "fieldgun", "howitzer", "missile"][clampi(tier, 0, 7)]
 	if ranged:
@@ -469,6 +518,32 @@ static func attack_sound(u_kind: String, u_cls: String, tier: int, ranged: bool)
 			return "rocket"
 		return ["bow", "bow", "bow", "bow", "musket", "rifle", "rifle_bolt", "assault"][clampi(tier, 0, 7)]
 	return ["club", "clang_bronze", "clang", "clang", "sabre", "sabre", "clang", "clang"][clampi(tier, 0, 7)]
+
+
+## Disparos y ambientes de las épocas Digital e IA.
+func _generate_future_effects() -> void:
+	sounds["smartrifle"] = _to_wav(_mix(_synth(0.1, 0, 0, SINE, 1.0, 0.9, 0.001, 4.0, 0.45),
+		_synth(0.12, 1500, 500, TRIANGLE, 0.0, 0.0, 0.001, 2.5, 0.18), 0.0))
+	sounds["laser"] = _to_wav(_mix(_synth(0.16, 1900, 340, SAW, 0.0, 0.0, 0.001, 2.0, 0.13),
+		_synth(0.14, 950, 170, SINE, 0.0, 0.0, 0.001, 2.0, 0.28), 0.0))
+	var pl := _mix(_synth(0.45, 620, 70, SINE, 0.0, 0.0, 0.004, 1.6, 0.45), _synth(0.3, 0, 0, SINE, 1.0, 0.25, 0.001, 2.0, 0.35), 0.0)
+	sounds["plasma"] = _to_wav(_mix(pl, _synth(0.25, 1300, 500, SQUARE, 0.0, 0.0, 0.002, 2.0, 0.05), 0.0))
+	# Riel: carga que sube, chasquido seco y retumbo.
+	var rl := _synth(0.18, 200, 2400, SAW, 0.0, 0.0, 0.1, 0.3, 0.07)
+	rl = _mix(rl, _synth(0.12, 0, 0, SINE, 1.0, 0.95, 0.001, 4.0, 0.65), 0.17)
+	rl = _mix(rl, _synth(0.7, 95, 28, SINE, 0.15, 0.2, 0.001, 1.5, 0.6), 0.18)
+	sounds["rail"] = _to_wav(_mix(rl, _synth(0.4, 2900, 2500, SINE, 0.0, 0.0, 0.001, 2.0, 0.07), 0.18))
+	var sw := PackedFloat32Array()
+	for k in 5:
+		sw = _mix(sw, _synth(0.09, 1400.0 + 180.0 * float(k % 3), 700, SQUARE, 0.2, 0.6, 0.005, 2.0, 0.08), 0.045 * k)
+	sounds["swarm"] = _to_wav(sw)
+	var gd := _mix(_synth(0.6, 0, 0, SINE, 1.0, 0.45, 0.05, 1.2, 0.32), _synth(0.55, 240, 1100, SAW, 0.0, 0.0, 0.02, 1.2, 0.05), 0.0)
+	gd = _mix(gd, _synth(0.04, 1760, 1760, SINE, 0.0, 0.0, 0.002, 1.0, 0.2), 0.0)
+	sounds["guided"] = _to_wav(_mix(gd, _synth(0.04, 2349, 2349, SINE, 0.0, 0.0, 0.002, 1.0, 0.2), 0.07))
+	var bz := _synth(0.9, 176, 188, SAW, 0.12, 0.3, 0.25, 0.8, 0.07)
+	sounds["drone_buzz"] = _to_wav(_mix(bz, _synth(0.9, 263, 252, SAW, 0.0, 0.0, 0.3, 0.8, 0.045), 0.0))
+	var ws := _mix(_synth(0.2, 85, 40, SINE, 0.25, 0.15, 0.001, 2.0, 0.45), _synth(0.16, 300, 520, TRIANGLE, 0.0, 0.0, 0.03, 1.5, 0.07), 0.08)
+	sounds["walker_step"] = _to_wav(ws)
 
 
 # ---------------------------------------------------------------- Música por época
@@ -484,7 +559,14 @@ const MUSIC_STYLES := [
 	{"bpm": 116, "root": 233.08, "scale": [0, 2, 4, 5, 7, 9, 11], "prog": [0, 5, -5, 0], "lead": "brass", "bass": "tuba", "drums": "march", "arp": false},
 	{"bpm": 104, "root": 220.0, "scale": [0, 2, 3, 5, 7, 8, 10], "prog": [0, -4, -2, -5], "lead": "horn", "bass": "soft", "drums": "military", "arp": false},
 	{"bpm": 124, "root": 220.0, "scale": [0, 3, 5, 7, 10], "prog": [0, -4, 3, -2], "lead": "synth", "bass": "synthbass", "drums": "electro", "arp": true},
+	# 8 Digital: electrónica serena, arpegios de cristal y un pulso suave.
+	{"bpm": 96, "root": 261.63, "scale": [0, 2, 4, 7, 9, 11], "prog": [0, -3, 5, -5], "lead": "glass", "bass": "soft", "drums": "pulse", "arp": true},
+	# 9 Inteligencia Artificial: coral sintética, tenue e inquietante, con el motivo del Árbol.
+	{"bpm": 66, "root": 220.0, "scale": [0, 2, 3, 5, 7, 8, 11], "prog": [0, -4, 1, -5], "lead": "choir", "bass": "drone", "drums": "heart", "arp": false},
 ]
+
+## Motivo del Árbol Madre: [semitonos sobre la tónica, duración en tiempos].
+const TREE_MOTIF := [[0, 1], [7, 1], [12, 2], [10, 1], [7, 3]]
 
 
 ## Voz de instrumento: onda + armónico, vibrato, filtro paso bajo y envolvente.
@@ -548,6 +630,14 @@ func _instrument(inst: String, dur: float, f: float, vol: float, rate: int) -> P
 			return _voice(dur, f, SQUARE, 0.02, 1.5, vol * 0.6, 0.06, 0.0, rate)
 		"synthbass":
 			return _voice(dur, f, SAW, 0.005, 1.4, vol * 0.7, 0.08, 0.0, rate)
+		"glass":
+			return _mix(_voice(dur, f, SINE, 0.008, 2.2, vol * 0.8, 0.8, 0.0, rate),
+				_voice(dur, f * 3.0, SINE, 0.004, 5.0, vol * 0.18, 1.0, 0.0, rate), 0.0, rate)
+		"choir":
+			# Tres voces ligeramente desafinadas con ataque lento.
+			var c := _voice(dur, f, TRIANGLE, dur * 0.35, 0.7, vol * 0.55, 0.2, 0.004, rate)
+			c = _mix(c, _voice(dur, f * 1.006, SAW, dur * 0.4, 0.7, vol * 0.3, 0.07, 0.005, rate), 0.0, rate)
+			return _mix(c, _voice(dur, f * 0.994, SINE, dur * 0.3, 0.7, vol * 0.45, 1.0, 0.006, rate), 0.0, rate)
 	return _voice(dur, f, SINE, 0.01, 1.0, vol, 1.0, 0.0, rate)
 
 
@@ -569,6 +659,10 @@ func _drum(kind: String, rate: int, rng: RandomNumberGenerator) -> PackedFloat32
 			return _synth(0.5, 92, 80, SINE, 0.1, 0.2, 0.004, 1.8, 0.38, rate, rng)
 		"kick":
 			return _synth(0.2, 140, 40, SINE, 0.0, 0.0, 0.001, 2.5, 0.55, rate, rng)
+		"pulse":
+			return _synth(0.22, 110, 48, SINE, 0.0, 0.0, 0.004, 2.5, 0.34, rate, rng)
+		"tick":
+			return _synth(0.025, 2600, 2400, SINE, 0.3, 0.9, 0.001, 3.0, 0.08, rate, rng)
 		"hat":
 			return _synth(0.04, 0, 0, SINE, 1.0, 0.98, 0.001, 3.0, 0.14, rate, rng)
 	return PackedFloat32Array()
@@ -587,6 +681,10 @@ func _drum_pattern(style: String) -> Array:
 			return [[0.0, "bass"], [1.0, "snare"], [2.0, "bass"], [3.0, "snare"], [3.5, "roll"], [3.75, "roll"]]
 		"military":
 			return [[0.0, "timpani"], [1.0, "snare"], [1.5, "roll"], [2.0, "snare"], [2.75, "roll"], [3.0, "snare"]]
+		"pulse":
+			return [[0.0, "pulse"], [0.5, "tick"], [1.5, "tick"], [2.0, "pulse"], [2.5, "tick"], [3.5, "tick"]]
+		"heart":
+			return [[0.0, "pulse"], [0.35, "pulse"], [3.0, "tick"]]
 		"electro":
 			return [[0.0, "kick"], [0.5, "hat"], [1.0, "kick"], [1.5, "hat"], [2.0, "kick"], [2.5, "hat"],
 				[3.0, "kick"], [3.25, "hat"], [3.5, "hat"]]
@@ -621,8 +719,8 @@ func _generate_music(era: int) -> void:
 			buf = _mix(buf, _instrument("soft", beat * 8.0, bf, 0.06, rate), beat * 8.0 * c, rate)
 	# Arpegio (harpa, clave o sintetizador)
 	if st["arp"]:
-		var arp_inst: String = "synth" if era == 7 else ("harpsichord" if era == 4 else "harp")
-		var step := 0.5 if era != 7 else 0.25
+		var arp_inst: String = "synth" if era == 7 else ("glass" if era == 8 else ("harpsichord" if era == 4 else "harp"))
+		var step := 0.25 if era == 7 else 0.5
 		var n_steps := int(float(beats) / step)
 		for i in n_steps:
 			var c2 := int(float(i) * step / 8.0)
@@ -631,20 +729,32 @@ func _generate_music(era: int) -> void:
 			var semis: int = chord[i % 4]
 			buf = _mix(buf, _instrument(arp_inst, beat * step * 1.6, cf * pow(2.0, float(semis) / 12.0), 0.09, rate),
 				beat * step * i, rate)
+	if era == 9:
+		# Coro: un acorde abierto y frágil por cada tramo de 8 tiempos, y el motivo del Árbol dos veces.
+		for c3 in 4:
+			var cf3 := root * pow(2.0, float(prog[c3]) / 12.0)
+			for semi3 in [0, 3, 7, 14]:
+				buf = _mix(buf, _instrument("choir", beat * 8.5, cf3 * pow(2.0, float(semi3) / 12.0), 0.045, rate), beat * 8.0 * c3, rate)
+		for start in [4.0, 20.0]:
+			var at: float = start
+			for note in TREE_MOTIF:
+				buf = _mix(buf, _instrument("glass", beat * float(note[1]) * 1.6, root * 2.0 * pow(2.0, float(note[0]) / 12.0), 0.1, rate),
+					beat * at, rate)
+				at += float(note[1])
 	# Melodía
 	var lead: String = st["lead"]
 	var idx := 2
 	var b3 := 0
 	while b3 < beats:
 		var len_beats := 1 if rng.randf() < 0.6 else 2
-		if b3 % 8 == 7 or rng.randf() < 0.22:
+		if b3 % 8 == 7 or rng.randf() < (0.6 if era == 9 else 0.22):
 			b3 += 1
 			continue
 		idx = clampi(idx + rng.randi_range(-2, 2), 0, scale.size() + 2)
 		var oct := 1.0 if idx < scale.size() else 2.0
 		var semi: int = scale[idx % scale.size()]
 		var mf := root * oct * pow(2.0, float(semi) / 12.0)
-		buf = _mix(buf, _instrument(lead, beat * float(len_beats) * 1.1, mf, 0.13, rate), beat * b3, rate)
+		buf = _mix(buf, _instrument(lead, beat * float(len_beats) * 1.1, mf, 0.13 if era != 9 else 0.07, rate), beat * b3, rate)
 		b3 += len_beats
 	# Percusión
 	var pattern := _drum_pattern(st["drums"])

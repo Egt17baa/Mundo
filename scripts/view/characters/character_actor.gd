@@ -93,7 +93,7 @@ func build(u, parent: Node3D, sit: bool = false) -> void:
 	body_mi = body
 	_mesh_full = bk.mesh
 	_mesh_lod = bk.lod
-	body.material_override = CharacterLibrary.body_material(model, String(spec.variant), u.epoch_tier, u.team)
+	body.material_override = CharacterLibrary.body_material(model, String(spec.variant), u.epoch_tier, u.team, u.kind)
 	armed = spec.weapon != "none"
 	root = n
 	parent.add_child(n)
@@ -108,7 +108,7 @@ func build(u, parent: Node3D, sit: bool = false) -> void:
 	if style == "gun" and u.kind != "ballestero":
 		flash = _attach(CharacterLibrary.BONE.hand_r, inv * CharacterLibrary.hand_frame(model, false, "gun") * Transform3D(Basis.IDENTITY, UnitParts.muzzle_of(u.kind) - UnitParts.HAND))
 		flash.mesh = UnitParts.flash_mesh()
-		flash.material_override = Materials.unlit(Color(1.0, 0.85, 0.4))
+		flash.material_override = Materials.unlit(Color(0.45, 0.95, 1.0) if u.epoch_tier >= 8 else Color(1.0, 0.85, 0.4))
 		flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flash.visible = false
 	if u.cls == "villager":
@@ -214,7 +214,7 @@ func _attack_key() -> Array:
 		"gun", "sling": return ["shoot", 1.5]
 		"thrust", "lance": return ["thrust", 1.3]
 		"sword": return ["melee", 1.15]
-		"staff": return ["cast", 1.0]
+		"staff", "control": return ["cast", 1.0]
 	return ["punch", 1.3]
 
 

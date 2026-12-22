@@ -11,6 +11,9 @@ var siege := false
 var life := 3.0
 ## arrow, stone, bullet, shell, missile
 var style := "arrow"
+## Aspecto de las épocas Digital e IA ("" = el de `style`): laser, plasma, rail o guided. No viaja por la red:
+## el invitado lo deduce en `setup` igual que el anfitrión.
+var look := ""
 
 
 func setup(src, tgt, dmg: float, is_siege: bool) -> void:
@@ -30,9 +33,30 @@ func setup(src, tgt, dmg: float, is_siege: bool) -> void:
 			style = "shell"
 		if tier >= 7 and (siege or (src is Unit and src.cls == "spear")):
 			style = "missile"
+	if tier >= 8:
+		_future_look(src, tier)
 	apply_style(style)
 	var start: Vector2 = src.position
 	position = start + Vector2(0, -12)
+
+
+func _future_look(src, tier: int) -> void:
+	var k: String = src.kind if src is Unit else ""
+	if k in ["riel", "leviatan"]:
+		style = "shell"
+		look = "rail"
+	elif k in ["lanzacohetes", "portadrones", "dron"]:
+		style = "missile"
+		look = "guided"
+	elif k in ["blindado_digital", "coloso"]:
+		style = "shell"
+		look = "plasma"
+	elif k == "enjambre":
+		style = "bullet"
+		siege = false
+		look = "laser"
+	elif style == "bullet" and tier >= 8:
+		look = "laser"
 
 
 ## Velocidad y bandera de asedio según el estilo (también lo usa el invitado al recrear el proyectil).
@@ -51,6 +75,8 @@ func apply_style(st: String) -> void:
 			speed = 260.0
 		_:
 			speed = 460.0
+	if look == "rail":
+		speed = 2000.0
 
 
 func _process(delta: float) -> void:

@@ -321,10 +321,14 @@ func _take_screenshots() -> void:
 	world.spawn_building(GameData.PLAYER, "templo", show_at + Vector2(-60, -10), true)
 	world.spawn_building(GameData.PLAYER, "fabrica", show_at + Vector2(-60, 120), true)
 	world.spawn_building(GameData.PLAYER, "taller", show_at + Vector2(360, 250), true)
+	world.spawn_building(GameData.PLAYER, "centro_datos", show_at + Vector2(330, -40), true)
+	world.spawn_building(GameData.ENEMY, "silo", show_at + Vector2(430, 30), true)
+	world.spawn_building(GameData.ENEMY, "antena", show_at + Vector2(450, 120), true)
 	var kinds := ["rodelero", "piquero", "arcabucero", "coracero", "canon", "predicador",
 		"granadero", "fusilero", "husar", "artilleria", "misionero", "aldeano",
 		"soldado", "ametrallador", "antitanque", "tanque", "obus", "capellan",
-		"comando", "bazuca", "tanque_moderno", "lanzamisiles", "guia", "monje"]
+		"comando", "bazuca", "tanque_moderno", "lanzamisiles", "guia", "monje",
+		"operador", "dron", "blindado_digital", "lanzacohetes", "mediador", "androide", "enjambre", "coloso", "riel", "oraculo"]
 	var shown: Array = []
 	for i in kinds.size():
 		var u = world.spawn_unit(GameData.PLAYER, kinds[i], show_at + Vector2(30 + (i % 6) * 40, 20 + (i / 6) * 46))
@@ -443,7 +447,8 @@ func _take_water_shots(tc) -> void:
 	world.spawn_building(GameData.PLAYER, "puerto", port_pos, true)
 	# Puntos de agua profunda alrededor del puerto, separados entre sí (los más cercanos, para los barcos pequeños).
 	var order: Array = [[1, "pesquero"], [1, "piragua"], [0, "trirreme"], [1, "trirreme"], [1, "galera"], [0, "galeon"], [1, "galeon"],
-		[1, "fragata"], [0, "destructor"], [1, "destructor"], [1, "submarino"], [0, "submarino"], [1, "crucero"], [0, "crucero"]]
+		[1, "fragata"], [0, "destructor"], [1, "destructor"], [1, "submarino"], [0, "submarino"], [1, "crucero"], [0, "crucero"],
+		[1, "portadrones"], [0, "portadrones"], [1, "leviatan"], [0, "leviatan"]]
 	var spots: Array = []
 	var rr := 130.0
 	while rr < 1500.0 and spots.size() < order.size():
@@ -503,7 +508,7 @@ func _take_water_shots(tc) -> void:
 	# Plano cercano de los barcos grandes (modelos, velas, estelas y destellos).
 	var big: Array = []
 	for u in ships:
-		if Entity.alive(u) and u.kind in ["galeon", "fragata", "destructor", "crucero", "submarino"]:
+		if Entity.alive(u) and u.kind in ["galeon", "fragata", "destructor", "crucero", "submarino", "portadrones", "leviatan"]:
 			big.append(u)
 	if not big.is_empty():
 		var bc := Vector2.ZERO
