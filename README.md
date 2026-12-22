@@ -96,18 +96,23 @@ No hace falta saber de redes.
   Se avanza desde el Centro Urbano.
   En el menú eliges la **época en la que quieres jugar** y si se puede avanzar o te quedas en ella.
 - **4 recursos**: comida (bayas y granjas), madera (árboles), piedra y oro.
-- **57 unidades** (11 de ellas barcos): desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
+- **64 unidades** (11 de ellas barcos y 6 aeronaves): desde garroteros, honderos y catapultas hasta arcabuceros, cañones, fusileros,
   ametralladoras, tanques, bazucas y lanzamisiles; en la Edad Digital, operadores, drones y cohetes guiados; en la de la
   Inteligencia Artificial, androides, enjambres, colosos y cañones de riel. Los menús solo muestran las de la época actual y la anterior.
 - Religiosos del **Templo** en cada época: Chamán, Sacerdote, Profeta, Monje, Predicador, Misionero,
   Capellán, Guía espiritual, Mediadora y Oráculo (curan a los tuyos y convierten enemigos).
-- **12 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio, Fábrica (tanques), Puerto (barcos)
-  y Centro de datos (Edad Digital: +15 % de recolección y de producción para todo tu pueblo; basta con uno).
+- **13 edificios**: Centro Urbano, Casa, Granja, Almacén, Cuartel, Templo, Torre, Establo, Taller de Asedio, Fábrica (tanques), Puerto (barcos),
+  Aeródromo (aeronaves, desde la Edad Digital) y Centro de datos (Edad Digital: +15 % de recolección y de producción para todo tu pueblo; basta con uno).
   Los edificios cambian de aspecto con la época (piedra, estuco, ladrillo, hormigón).
 - **Mar jugable**: el mapa es una isla rodeada de mar navegable, con islotes y bancos de peces frente a cada costa. Puedes
   construir Puertos en la orilla del mar, en tu bahía o en el río. En la campaña el agua cambia con la historia: lagunas tras la
   crecida, un río seco que se cruza a pie, un foso alrededor de la ciudad, embalses y, al final, un mar que ha subido.
 - **Río y guerra naval** (simulación): el río Aldar cruza el mapa; el agua profunda solo la pisan los barcos y el vado (al 60 % de velocidad) los de tierra. El Puerto (en la orilla) entrena pesqueros, piraguas, trirremes, galeras, galeones, fragatas, destructores, submarinos (sigilosos: solo los ven barcos, torres y puertos a 160 px) y cruceros. Los bancos de peces solo los pescan los pesqueros.
+- **Aviación**: en la Edad Digital, helicópteros (se quedan en el aire y castigan blindados), cazas (los mejores contra otras
+  aeronaves) y bombarderos (arrasan edificios en pasadas, pero no se defienden del aire). En la de la Inteligencia Artificial,
+  halcones autónomos, espectros furtivos y la nave nodriza. Vuelan sobre todo, también hasta los islotes. Les disparan la
+  infantería de alcance, las torres, los barcos y otras aeronaves; no los carros, el asedio ni el cuerpo a cuerpo. Se reparan
+  solas esperando cerca de un Aeródromo.
 - **Ventajas entre tipos**: lanceros > caballería > tiradores > infantería; la catapulta destroza edificios.
 - **IA enemiga** con 3 dificultades: gestiona su economía, avanza de época, se defiende y ataca en oleadas.
 - **Niebla de guerra**: el mapa empieza oculto; tus unidades y edificios revelan lo que les rodea.
@@ -185,4 +190,4 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --cam
 
 ## Próximos pasos posibles
 
-Guardar partida, héroes, aviones, mejoras tecnológicas y murallas.
+Guardar partida, héroes, mejoras tecnológicas y murallas.

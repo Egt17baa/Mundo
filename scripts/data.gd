@@ -311,7 +311,7 @@ const UNITS := {
 		"alt": 9.0, "turn": 2.6, "anti_air": 2.2, "desc": "Rapidísimo. El mejor contra otras aeronaves.",
 	},
 	"bombardero": {
-		"name": "Bombardero", "hp": 460, "atk": 105, "range": 60, "cd": 0.9, "speed": 150, "armor": 7,
+		"name": "Bombardero", "hp": 460, "atk": 80, "range": 60, "cd": 0.9, "speed": 150, "armor": 7,
 		"cost": {"wood": 150, "gold": 420}, "time": 34, "cls": "air", "epoch": 8, "radius": 20, "sight": 300,
 		"alt": 10.0, "turn": 1.7, "bombard": true, "ground_only": true, "desc": "Arrasa edificios en cada pasada. Indefenso ante los cazas.",
 	},
@@ -321,7 +321,7 @@ const UNITS := {
 		"alt": 9.0, "turn": 3.0, "anti_air": 2.2, "desc": "Caza sin piloto: gira como ningún humano aguantaría.",
 	},
 	"espectro": {
-		"name": "Espectro", "hp": 560, "atk": 135, "range": 60, "cd": 0.8, "speed": 165, "armor": 9,
+		"name": "Espectro", "hp": 560, "atk": 100, "range": 60, "cd": 0.8, "speed": 165, "armor": 9,
 		"cost": {"wood": 180, "gold": 540}, "time": 36, "cls": "air", "epoch": 9, "radius": 21, "sight": 320,
 		"alt": 10.5, "turn": 1.8, "bombard": true, "ground_only": true, "desc": "Ala volante furtiva. Bombardea sin tripulación.",
 	},

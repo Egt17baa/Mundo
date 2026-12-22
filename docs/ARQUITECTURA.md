@@ -77,6 +77,13 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
   - El submarino solo ataca barcos y solo lo pueden atacar barcos. Además, el enemigo no lo ve salvo a 160 px de uno de sus barcos, torres o puertos (lo resuelve `Fog`).
 - **Flota por época:**
 
+**Aviación** (simulación). Clase `air`, `Unit.is_air`; se entrena en el **Aeródromo** (época 8). Ignora agua, rutas, árboles y edificios, y solo se separa de otras aeronaves.
+- **Suspendidas** (`hover`: helicóptero y nodriza): van en línea recta y disparan quietas. **Aviones**: giran a `turn` rad/s y no paran nunca; atacan en pasadas (`_do_pass`) y esperan en círculo (`_fly_idle`).
+- **Quién alcanza a quién** (`World.can_attack`): al aire le disparan torres, barcos (no submarinos), infantería a distancia y lanzas con alcance, y otras aeronaves salvo los bombarderos (`ground_only`). La infantería no persigue aviones.
+- **Bombas** (`Projectile.look == "bomb"`): caen en `BOMB_FALL` segundos aunque muera el objetivo y dañan alrededor (`World.bomb_splash`, solo a enemigos).
+- **Vista:** `Unit.alt` es la altura en metros; la simulación no la usa. El disco de equipo se dibuja en el suelo, bajo la aeronave.
+- **IA:** reserva oro para el Aeródromo y un mínimo de aeronaves; en cada oleada salen más tarde (`_launch_air`) para llegar a la vez que las tropas.
+
 | Época | Barco | Papel |
 |---|---|---|
 | Todas | Pesquero | Pesca |
@@ -137,6 +144,7 @@ Texturas con mipmaps y anisotropía 4x (`project.godot` + `filter_linear_mipmap_
 
 ## 8. Verificación
 - `godot --headless --editor --quit`: importa y comprueba la sintaxis.
+- `godot --headless -s res://tools/air_test.gd`: comprueba la aviación (vuelo, reglas de combate, pasadas, reparación). Tiene que acabar con `AIR OK`.
 - `godot --headless -- --autotest`: partida IA contra IA acelerada. Tiene que acabar con `AUTOTEST OK` y sin `SCRIPT ERROR` ni `Invalid ...`. Las vistas 3D también se crean en headless, así que también se prueban. `--autotest-ffa=3` y `--autotest-ffa=4`: lo mismo con 3 y 4 equipos todo IA (1500 s de juego acelerado como máximo; imprime el estado de cada equipo y la misma comprobación de agua, rutas y violaciones de medio entre todos los equipos). `--teams=N` en el modo captura genera `_ffa_mapa`, `_ffa_centro` y `_ffa_baseN`.
 - `xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 -- --screenshot=/ruta/captura.png`: genera capturas para revisarlas visualmente (además de `_vehiculos`, `_mapa` y `_pausa`: `_naval`, `_naval_cerca`, `_rio` y `_esquina`; la semilla es fija y se puede añadir `--hour=22`). Con Vulkan por software (lavapipe): `source /opt/lavapipe/use-lavapipe.sh` no sirve como script de shell (es para Chromium); basta exportar `VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json` y usar `--rendering-driver vulkan`.
 

@@ -920,6 +920,14 @@ func can_attack(att, e) -> bool:
 			return false
 		if ship_e and att.is_religious():
 			return false
+	# Aviación: la alcanzan otras aeronaves, torres, barcos e infantería con armas de alcance. Ni el asedio, ni los
+	# carros, ni el cuerpo a cuerpo, ni los religiosos. Los bombarderos solo atacan lo que está en tierra o en el mar.
+	if e is Unit and e.is_air:
+		if not att is Unit:
+			return true
+		if att.is_air:
+			return not bool(att.def.get("ground_only", false))
+		return att.kind != "submarino" and att.cls in ["ranged", "spear", "naval"] and att.attack_range > 40.0
 	if ship_e:
 		if e.kind == "submarino":
 			return ship_att and is_detected(e, att.team)
@@ -930,7 +938,7 @@ func can_attack(att, e) -> bool:
 
 # El mapa generado (o el de la campaña) puede pedir una posición en el otro medio: la unidad nace en el suyo.
 func _own_medium_pos(u: Unit, p: Vector2) -> Vector2:
-	if not has_water():
+	if not has_water() or u.is_air:
 		return p
 	var w := water_at(p)
 	if u.is_ship:
@@ -1329,6 +1337,27 @@ func convert_unit(u, new_team: int) -> void:
 		sound_team(old, "alert")
 
 
+## Vida por segundo que recupera una aeronave en espera junto a un Aeródromo propio, y distancia (px).
+const AIR_REPAIR := 8.0
+const AIR_REPAIR_R := 300.0
+
+
+func near_aerodrome(t: int, p: Vector2) -> bool:
+	for b in buildings:
+		if b.team == t and b.kind == "aerodromo" and b.complete and not b.dead and b.position.distance_to(p) <= AIR_REPAIR_R:
+			return true
+	return false
+
+
+## Onda de una bomba de aviación: la mitad del daño a las demás unidades enemigas de tierra y mar que estén cerca.
+func bomb_splash(p: Vector2, dmg: float, t: int, src, main_target) -> void:
+	for u in units.duplicate():
+		if u.team == t or u.dead or u == main_target or u.is_air or u.kind == "submarino":
+			continue
+		if u.position.distance_to(p) <= 48.0 + u.radius:
+			u.take_damage(dmg, src)
+
+
 ## Retira los recursos que tocan un círculo (para colocar ahí un edificio de la campaña).
 func clear_resources(p: Vector2, rad: float) -> void:
 	for r in resources.duplicate():
@@ -1545,7 +1574,7 @@ func check_place(t: int, k: String, p: Vector2) -> String:
 	if not can_place(k, p):
 		return "No se puede construir ahí"
 	if on_islet(p):
-		return "Al islote solo llegan los barcos"
+		return "Al islote no llegan los constructores"
 	var tf = fog if t == local_team else fogs.get(t)
 	if tf != null and not tf.is_explored_at(p):
 		return "No puedes construir en una zona sin explorar"
@@ -1806,9 +1835,13 @@ func find_enemy_near(t: int, p: Vector2, r: float, units_only: bool = false, who
 		if chk:
 			if u == skip_bad or not can_attack(who, u):
 				continue
-			if u.is_ship:
+			if u.is_air:
+				# Nadie en tierra o mar persigue aeronaves: solo las que están al alcance.
+				if who is Unit and not who.is_air and d > rng + 2.0:
+					continue
+			elif u.is_ship:
 				# Tierra, torres y Centro Urbano no persiguen barcos: solo los que están al alcance.
-				if not ship_who and who is Unit and d > rng + 2.0:
+				if not ship_who and who is Unit and not who.is_air and d > rng + 2.0:
 					continue
 			elif ship_who and water_at(up) == 0 and land_to_water(up) - ur > rng:
 				continue

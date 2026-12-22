@@ -33,6 +33,9 @@ var _disc_sel := false
 var _disc_team := -1
 var _last_p := Vector2(-1e9, -1e9)
 var _is_ship := false
+var _is_air := false
+var _hover := false
+var _air_y := 0.0        # altura absoluta de vuelo, suavizada para no copiar cada bache del terreno
 var _on_water := false   # barcos y bancos de peces: a la altura de la superficie del agua
 var _ripple: MeshInstance3D   # ondas al vadear (solo unidades de tierra)
 
@@ -44,7 +47,7 @@ static var _ripple_mesh: PlaneMesh
 ## Altura aproximada (m) de la parte superior de una entidad lógica; la usa el overlay de barras de vida.
 static func top_height(e) -> float:
 	if e is Unit:
-		return UnitModel.height_of(e) * (1.0 if e.is_ship else UNIT_VIS_SCALE)
+		return e.alt + UnitModel.height_of(e) * (1.0 if e.is_ship or e.is_air else UNIT_VIS_SCALE)
 	if e is Building:
 		return BuildingModel.height_of(e.kind)
 	if e is ResourceNode:
@@ -66,8 +69,10 @@ func bind(e) -> void:
 	is_resource = e is ResourceNode
 	_prev2 = e.position
 	_is_ship = is_unit and e.is_ship
+	_is_air = is_unit and e.is_air
+	_hover = _is_air and e.hover
 	_on_water = _is_ship or (is_resource and e.is_fish)
-	if is_unit and not _is_ship:
+	if is_unit and not _is_ship and not _is_air:
 		scale = Vector3.ONE * UNIT_VIS_SCALE
 	_build_model()
 	_sync_transform(0.0, true)
@@ -149,7 +154,15 @@ func poll() -> void:
 
 func _sync_transform(delta: float, first: bool) -> void:
 	var p: Vector2 = entity.position
-	if first or p != _last_p:
+	if _is_air:
+		var floor_y := Coords.surface_height(p)
+		var want_y: float = floor_y + entity.alt
+		_air_y = want_y if first else lerpf(_air_y, want_y, 1.0 - exp(-2.5 * delta))
+		position = Coords.to3(p, _air_y)
+		_last_pos = position
+		if _disc != null:
+			_disc.position.y = floor_y - _air_y + 0.25   # el disco se queda en el suelo, como su sombra
+	elif first or p != _last_p:
 		_last_p = p
 		# El relieve es estático: solo se recalcula al moverse. Los barcos flotan en la superficie del agua.
 		position = Coords.to3(p, Coords.WATER_Y if _on_water else Coords.ground_height(p))
@@ -161,7 +174,7 @@ func _sync_transform(delta: float, first: bool) -> void:
 		var mv: Vector2 = p - _prev2
 		_prev2 = p
 		var want := _yaw
-		if e.state == Unit.State.ATTACK and Entity.alive(e.target) and not e.is_walking:
+		if e.state == Unit.State.ATTACK and Entity.alive(e.target) and not e.is_walking and not (_is_air and not e.hover):
 			var to: Vector2 = e.target.position - p
 			if to.length_squared() > 1.0:
 				want = atan2(to.x, to.y)
@@ -234,6 +247,8 @@ func _update_ripple(p: Vector2) -> void:
 
 ## Radio (m, sin la escala visual) del anillo de selección y del disco de una unidad.
 func _unit_radius() -> float:
+	if _is_air:
+		return entity.radius / Coords.PX_PER_M * 1.7
 	var f := 0.75
 	if entity.cls == "cavalry":
 		f = 1.5 if entity.epoch_tier >= 6 else 0.9
@@ -263,7 +278,7 @@ func _make_ring() -> void:
 	if _is_ship:
 		var dm := ShipModel.dims(_kind)
 		_ring.scale = Vector3(dm.x + 0.5, 1.0, dm.y + 0.6)
-	_ring.position = Vector3(0, 0.1, 0)
+	_ring.position = Vector3(0, -0.5 if _is_air else 0.1, 0)
 	add_child(_ring)
 
 
@@ -313,6 +328,18 @@ func _do_death(delta: float) -> void:
 	if _is_ship:
 		sink = 2.6
 		rotation.z = k * 0.45
+	if _is_air:
+		# Cae girando, con el impulso que llevaba, y estalla contra el suelo.
+		var fwd := Vector3(sin(_yaw), 0.0, cos(_yaw))
+		var here := _last_pos + fwd * k * (1.5 if _hover else 5.0)
+		var floor_y := Coords.surface_height(Coords.to2(here))
+		position = Vector3(here.x, lerpf(_last_pos.y, floor_y, k * k), here.z)
+		rotation = Vector3(0.7 * k, _yaw + (4.0 * k if _hover else 0.0), 0.9 * k)
+		if k >= 1.0:
+			if visible:
+				FxView.explosion(get_parent(), position, 1.5)
+			queue_free()
+		return
 	if is_resource:
 		sink = 1.0
 	position.y = _last_pos.y - sink * k * k

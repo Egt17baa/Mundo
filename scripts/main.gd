@@ -34,6 +34,7 @@ var in_campaign := false
 var chapter_idx := -1
 var finale_mode := false
 var autotest_campaign := false
+var ac_failed := false
 # Multijugador (scripts/net/)
 var net: NetSession
 var lobby_ui: LobbyUi
@@ -790,7 +791,7 @@ func _water_tick(delta: float) -> void:
 	water_viol_t = 0.0
 	for u in world.units:
 		var w := world.water_at(u.position)
-		if (u.is_ship and w == 0) or (not u.is_ship and w == 2):
+		if (u.is_ship and w == 0) or (not u.is_ship and not u.is_air and w == 2):
 			water_viol += 1
 
 
@@ -1522,6 +1523,9 @@ func _ac_watchdog() -> void:
 
 
 func _ac_fail(msg: String) -> void:
+	if ac_failed:
+		return   # ya se está cerrando
+	ac_failed = true
 	print("CAMPAIGN AUTOTEST FAIL: ", msg)
 	Engine.time_scale = 1.0
 	_quit(1)
@@ -1735,6 +1739,11 @@ func _ac_force(o: Dictionary, idx: int, tag: String) -> bool:
 				if kind == "arca":
 					_ac_check(campaign.armed.get("arca", false) == false and not campaign.ended, tag + ": sin Arca no debe haber derrota")
 				var pos := _ac_spot(kind, i)
+				if world.fog != null and not world.fog.is_explored_at(pos):
+					# El mapa es aleatorio y la costa puede quedar lejos: un aldeano la explora antes, como en una partida.
+					var scout = world.spawn_unit(GameData.PLAYER, "aldeano", pos)
+					world.fog.update_now()
+					scout.die()
 				var reason := String(world.check_place(GameData.PLAYER, kind, pos))
 				_ac_check(reason == "", tag + ": no se puede construir %s: %s" % [kind, reason])
 				var b = world.place_building(GameData.PLAYER, kind, pos)

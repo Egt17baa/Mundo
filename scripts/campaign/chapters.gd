@@ -288,7 +288,7 @@ const LIST: Array = [
 		"interlude_focus": "arca",
 		"interludes": [
 			{"after_phase": 0, "slides": [
-				{"text": "Dentro viajará una semilla del Árbol Madre y los últimos niños aldaros. Ocho minutos de cuenta atrás. Ocho minutos de fuego, también desde el cielo."},
+				{"text": "Dentro viajará una semilla del Árbol Madre y los últimos niños aldaros. Ocho minutos de cuenta atrás. Ocho minutos de fuego."},
 				{"text": "Defiéndela, y defiende el árbol. Es lo último que te pido, y lo primero que prometí al mundo."},
 			]},
 		],

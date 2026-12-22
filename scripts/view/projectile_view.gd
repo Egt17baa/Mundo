@@ -11,6 +11,8 @@ var _style := "arrow"
 var _spin := 0.0
 var _mi: MeshInstance3D
 var _trails: Array = []
+var _h0 := 1.5               # alturas de salida y de llegada sobre el suelo (las aeronaves van altas)
+var _h1 := 1.5
 var _from := Vector3.ZERO     # punto de salida (rayo de riel)
 
 const CYAN := Color(0.4, 0.97, 1.0)
@@ -25,6 +27,10 @@ func bind(p) -> void:
 	if Entity.alive(p.target):
 		tgt_d = p.position.distance_to(p.target.position)
 	_d0 = maxf(tgt_d, 1.0)
+	if Entity.alive(p.source) and p.source is Unit and p.source.is_air:
+		_h0 = p.source.alt - 0.4
+	if Entity.alive(p.target) and p.target is Unit and p.target.is_air:
+		_h1 = p.target.alt + 0.2
 	_arc = 0.0
 	_mi = MeshInstance3D.new()
 	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -34,6 +40,14 @@ func bind(p) -> void:
 				MeshUtil.box(st, Vector3(0, 0, -0.4), Vector3(0.09, 0.09, 1.3), Color.WHITE)
 				MeshUtil.sph(st, Vector3(0, 0, 0.28), Vector3(0.09, 0.09, 0.16), Color.WHITE))
 			_mi.material_override = Materials.unlit(CYAN)
+		"bomb":
+			_h1 = 0.4
+			_mi.mesh = MeshUtil.cached("pj:bomb", func(st: SurfaceTool):
+				MeshUtil.sph(st, Vector3.ZERO, Vector3(0.24, 0.24, 0.6), Color(0.2, 0.23, 0.2))
+				MeshUtil.box(st, Vector3(0, 0, -0.6), Vector3(0.05, 0.5, 0.3), Color(0.3, 0.32, 0.3))
+				MeshUtil.box(st, Vector3(0, 0, -0.6), Vector3(0.5, 0.05, 0.3), Color(0.3, 0.32, 0.3))
+				MeshUtil.cyl(st, Vector3(0, 0, 0.3), 0.23, 0.08, Color(0.85, 0.65, 0.15), Vector3(PI * 0.5, 0, 0)))
+			_mi.material_override = Materials.vertex(0.5)
 		"plasma":
 			_mi.mesh = MeshUtil.cached("pj:plasma", func(st: SurfaceTool):
 				MeshUtil.sph(st, Vector3.ZERO, Vector3(0.2, 0.2, 0.32), Color.WHITE)
@@ -137,7 +151,9 @@ func _update() -> void:
 	if Entity.alive(proj.target):
 		var d: float = p.distance_to(proj.target.position)
 		t = clampf(1.0 - d / _d0, 0.0, 1.0)
-	var h := 1.5 + 4.0 * t * (1.0 - t) * _d0 / Coords.PX_PER_M * _arc
+	if _style == "bomb":
+		t = proj.fall
+	var h := lerpf(_h0, _h1, t * t if _style == "bomb" else t) + 4.0 * t * (1.0 - t) * _d0 / Coords.PX_PER_M * _arc
 	var pos := Coords.to3(p, ground + h)
 	if _from == Vector3.ZERO:
 		_from = pos
@@ -177,6 +193,9 @@ func _impact() -> void:
 			FxView.beam(host, _from, _last)
 			FxView.zap(host, _last, 2.2)
 			FxView.explosion(host, gp, 0.7)
+		"bomb":
+			FxView.explosion(host, gp, 1.9)
+			FxView.dust(host, gp, 1.4)
 		"guided":
 			FxView.explosion(host, gp, 1.2)
 			FxView.zap(host, gp + Vector3(0, 0.6, 0), 1.0)

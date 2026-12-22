@@ -56,6 +56,11 @@ jobs:
 
       - name: Prueba automática de la campaña
         run: |
+          timeout 300 godot --headless -s res://tools/air_test.gd 2>&1 | tee air.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" air.log; then
+            echo "::error::Hay errores de script en la aviación"; exit 1
+          fi
+          grep -q "AIR OK" air.log || { echo "::error::La prueba de la aviación falló"; grep "FALLO" air.log; exit 1; }
           timeout 900 godot --headless -- --autotest-campaign 2>&1 | tee campaign.log || true
           if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid get|Invalid set" campaign.log; then
             echo "::error::Hay errores de script en la campaña"; exit 1
