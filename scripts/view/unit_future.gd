@@ -5,9 +5,9 @@ extends RefCounted
 ## equipo, claves "utk..." = dominio de vehículos). Los colores con `MeshUtil.glow` brillan.
 
 const GRAPHITE := Color(0.23, 0.26, 0.32)
-const GRAPHITE_HI := Color(0.36, 0.4, 0.47)
+const GRAPHITE_HI := Color(0.27, 0.3, 0.37)
 const DARK := Color(0.09, 0.1, 0.12)
-const CERAMIC := Color(0.88, 0.9, 0.92)
+const CERAMIC := Color(0.41, 0.46, 0.54)   # titanio: nada de blancos
 const CYAN := Color(0.3, 0.95, 1.0)
 const LEAF := Color(0.72, 0.95, 0.35)
 
@@ -144,7 +144,7 @@ static func walker_leg(team: int, sx: float, sz: float) -> ArrayMesh:
 		var foot := Vector3(1.1 * sx, -HIP_Y + 0.12, 0.8 * sz)
 		MeshUtil.sph(st, Vector3.ZERO, Vector3(0.26, 0.26, 0.26), DARK)
 		UnitParts.rod(st, Vector3.ZERO, knee, 0.26, CERAMIC)
-		UnitParts.rod(st, Vector3(0, 0.14, 0), knee + Vector3(0, 0.14, 0), 0.16, tc)
+		UnitParts.rod(st, Vector3(0, 0.15, 0), knee + Vector3(0, 0.15, 0), 0.24, tc)
 		MeshUtil.sph(st, knee, Vector3(0.24, 0.24, 0.24), DARK)
 		MeshUtil.sph(st, knee + Vector3(0.14 * sx, 0, 0), Vector3(0.09, 0.09, 0.09), _g(CYAN))
 		UnitParts.rod(st, knee, knee.lerp(foot, 0.55), 0.3, GRAPHITE_HI)
@@ -158,6 +158,9 @@ static func walker_body(team: int) -> ArrayMesh:
 		var tc := _team(team)
 		MeshUtil.shape(st, "lowsph", Vector3(0, HIP_Y + 0.15, 0), Vector3(2.0, 1.05, 2.5), CERAMIC)
 		MeshUtil.box(st, Vector3(0, HIP_Y - 0.05, 0), Vector3(1.55, 0.45, 1.9), GRAPHITE)
+		for sx in [-1.0, 1.0]:   # hombreras anchas del equipo, visibles desde arriba
+			MeshUtil.box(st, Vector3(sx * 0.6, HIP_Y + 0.6, -0.05), Vector3(0.62, 0.1, 1.75), tc, 0.0, Vector3(0, 0, -0.34 * sx))
+		MeshUtil.box(st, Vector3(0, HIP_Y + 0.66, 0.78), Vector3(0.66, 0.1, 0.55), tc, 0.0, Vector3(0.3, 0, 0))
 		MeshUtil.shape(st, "lowsph", Vector3(0, HIP_Y - 0.4, 0.1), Vector3(0.8, 0.45, 1.0), DARK)
 		for sx in [-1.0, 1.0]:
 			MeshUtil.box(st, Vector3(sx * 0.86, HIP_Y + 0.32, -0.05), Vector3(0.22, 0.38, 1.6), tc, 0.0, Vector3(0, 0, 0.5 * sx))
@@ -173,7 +176,7 @@ static func walker_turret(team: int) -> ArrayMesh:
 		var tc := _team(team)
 		MeshUtil.cyl(st, Vector3(0, 0.05, 0), 0.5, 0.16, DARK)
 		MeshUtil.box(st, Vector3(0, 0.35, -0.05), Vector3(0.8, 0.45, 1.0), GRAPHITE_HI)
-		MeshUtil.box(st, Vector3(0, 0.62, -0.1), Vector3(0.62, 0.12, 0.85), tc)
+		MeshUtil.box(st, Vector3(0, 0.62, -0.1), Vector3(0.76, 0.13, 0.95), tc)
 		for sx in [-1.0, 1.0]:
 			MeshUtil.box(st, Vector3(sx * 0.5, 0.33, 0.0), Vector3(0.22, 0.3, 0.7), CERAMIC)
 			MeshUtil.box(st, Vector3(sx * 0.62, 0.33, 0.0), Vector3(0.02, 0.07, 0.5), _g(CYAN))
@@ -247,6 +250,7 @@ static func rail_base(team: int) -> ArrayMesh:
 				MeshUtil.cyl(st, p + Vector3(0, -0.02, 0.45), 0.27, 0.5, DARK, Vector3(0, 0, PI * 0.5))
 				MeshUtil.cyl(st, p + Vector3(0, -0.02, -0.45), 0.27, 0.5, DARK, Vector3(0, 0, PI * 0.5))
 				MeshUtil.box(st, p + Vector3(sx * 0.02, 0.36, 0), Vector3(0.6, 0.14, 1.05), CERAMIC)
+				MeshUtil.box(st, p + Vector3(-sx * 0.03, 0.455, 0), Vector3(0.44, 0.06, 0.86), tc)
 				MeshUtil.box(st, p + Vector3(sx * 0.3, 0.3, 0), Vector3(0.02, 0.05, 0.8), _g(CYAN))
 		# Banco de condensadores atrás
 		for i in 3:
@@ -262,6 +266,7 @@ static func rail_gun(team: int) -> ArrayMesh:
 	return MeshUtil.cached("utkx:rg:%d" % team, func(st: SurfaceTool):
 		var tc := _team(team)
 		MeshUtil.box(st, Vector3(0, -0.02, -0.35), Vector3(0.9, 0.5, 1.0), GRAPHITE_HI)
+		MeshUtil.box(st, Vector3(0, 0.27, -0.42), Vector3(0.82, 0.08, 0.86), tc)
 		for sx in [-1.0, 1.0]:
 			MeshUtil.box(st, Vector3(sx * 0.5, 0.02, -0.35), Vector3(0.12, 0.42, 0.9), tc)
 			MeshUtil.box(st, Vector3(sx * 0.2, 0.08, 1.45), Vector3(0.14, 0.24, 3.1), CERAMIC)
