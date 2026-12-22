@@ -1230,7 +1230,7 @@ class Rig extends Node3D:
 	func _effective_tree_state() -> String:
 		if tree_state != "auto":
 			return tree_state
-		if epoch >= 7:
+		if epoch >= 9:
 			return "bloom"
 		if epoch >= 5:
 			return "bare"

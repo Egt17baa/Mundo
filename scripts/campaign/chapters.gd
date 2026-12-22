@@ -209,7 +209,7 @@ const LIST: Array = [
 		"id": 8, "title": "El invierno de los silos", "era": 7, "max_epoch": 7, "lock_era": true, "difficulty": 2,
 		# El mar gana espacio: es el capítulo del bloqueo naval.
 		"water": {"sea": 30},
-		"enemy": {"passive_until": 90.0, "wave_every": 130.0, "starting_army": [["comando", 5], ["bazuca", 2], ["tanque_moderno", 2]],
+		"enemy": {"passive_until": 120.0, "wave_every": 130.0, "starting_army": [["comando", 5], ["bazuca", 2], ["tanque_moderno", 2]],
 			"navy": true, "fleet": 2, "aggression": 0.75, "target_gatherers": false,
 			"convoy": {"first": 240.0, "every": 100.0, "escort": [["destructor", 1]], "cargo": [["lanzamisiles", 1]]}},
 		"intro": [
@@ -237,7 +237,7 @@ const LIST: Array = [
 		"id": 9, "title": "La red de raíces", "era": 8, "max_epoch": 8, "lock_era": true, "difficulty": 2,
 		# Lagunas que refrigeran los centros de datos.
 		"water": {"lakes": [[-600, 180, 120, 2], [-250, 760, 110, 2]]},
-		"enemy": {"passive_until": 90.0, "wave_every": 120.0, "starting_army": [["operador", 5], ["dron", 3], ["blindado_digital", 2]],
+		"enemy": {"passive_until": 120.0, "wave_every": 120.0, "starting_army": [["operador", 5], ["dron", 3], ["blindado_digital", 2]],
 			"islet_guards": [["destructor", 1, 0], ["destructor", 1, 1]], "navy": true, "fleet": 2, "aggression": 0.8, "target_gatherers": false},
 		"intro": [
 			{"text": "Llegó la luz que cabe en un hilo. El valle se llenó de pantallas, y por primera vez las dos orillas pudieron hablarse sin cruzar el río."},

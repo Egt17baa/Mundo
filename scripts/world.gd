@@ -412,18 +412,24 @@ func _inner_water_at(p: Vector2, w: int) -> int:
 			var d := v.length() + 0.12 * float(l[2]) * sin(3.0 * v.angle() + o.x)
 			if d < float(l[2]):
 				w = maxi(w, int(l[3]) if d < float(l[2]) - 36.0 else 1)
-	var moat := float(water_layout.get("moat", 0.0))
-	if moat > 0.0:
-		var b := base_pos(0)
-		var rel := p - b
-		if absf(rel.length() - moat) < 40.0:
-			var dir := (c - b).angle()
-			for a in MOAT_PASSES:
-				var u := Vector2.from_angle(dir + float(a))
-				if rel.dot(u) > 0.0 and absf(rel.dot(Vector2(-u.y, u.x))) < 62.0:
-					return w   # paso de tierra
-			w = 2
+	if _moat_at(p):
+		w = 2
 	return w
+
+
+## ¿Está p en el foso del capítulo (fuera de sus pasos de tierra)?
+func _moat_at(p: Vector2) -> bool:
+	var moat := float(water_layout.get("moat", 0.0))
+	var b := base_pos(0)
+	var rel := p - b
+	if moat <= 0.0 or absf(rel.length() - moat) >= 40.0:
+		return false
+	var dir := (MAP_SIZE * 0.5 - b).angle()
+	for a in MOAT_PASSES:
+		var u := Vector2.from_angle(dir + float(a))
+		if rel.dot(u) > 0.0 and absf(rel.dot(Vector2(-u.y, u.x))) < 62.0:
+			return false
+	return true
 
 
 ## Ángulos (rad, desde la dirección al centro del mapa) de los pasos de tierra del foso.
@@ -619,7 +625,7 @@ func _generate_water() -> void:
 				w = 2 if dd < half - 45.0 else 1
 				# Vados: el agua profunda se hace somera a un tercio y a dos tercios del recorrido
 				# y alrededor de la isla central (todo el ensanchamiento es vado).
-				if w == 2 and (dry or absf(s + 1.0 / 6.0) < 0.035 or absf(s - 1.0 / 6.0) < 0.035 or absf(s) < 0.05):
+				if w == 2 and (dry or absf(s + 1.0 / 6.0) < 0.035 or absf(s - 1.0 / 6.0) < 0.035 or absf(s) < 0.052):
 					w = 1
 			elif not dry:
 				# Bahías: desde el río hacia cada base (dentro del río manda el río)
@@ -741,7 +747,9 @@ func _nearest_cell(p: Vector2, want: int) -> Vector2:
 	var n := WATER_N
 	var cx := clampi(int(p.x / WATER_CELL), 0, n - 1)
 	var cy := clampi(int(p.y / WATER_CELL), 0, n - 1)
-	if _cell_is(water[cy * n + cx], want):
+	# Las lagunas y el foso no valen para barcos: solo agua unida al mar.
+	var sea := want > 0 and not open_sea.is_empty()
+	if _cell_is(water[cy * n + cx], want) and (not sea or open_sea[cy * n + cx] == 1):
 		return p
 	var best := p
 	var bd := INF
@@ -756,7 +764,7 @@ func _nearest_cell(p: Vector2, want: int) -> Vector2:
 			while dx <= ring:
 				var x := cx + dx
 				var y := cy + dy
-				if x >= 0 and y >= 0 and x < n and y < n and _cell_is(water[y * n + x], want):
+				if x >= 0 and y >= 0 and x < n and y < n and _cell_is(water[y * n + x], want) and (not sea or open_sea[y * n + x] == 1):
 					var c := Vector2((float(x) + 0.5) * WATER_CELL, (float(y) + 0.5) * WATER_CELL)
 					var d := c.distance_squared_to(p)
 					if d < bd:
@@ -825,7 +833,8 @@ func _flood_open_sea() -> void:
 		stack.resize(stack.size() - 1)
 		var x := c % n
 		for k in [c - 1 if x > 0 else -1, c + 1 if x < n - 1 else -1, c - n, c + n]:
-			if k >= 0 and k < n * n and water[k] != 0 and open_sea[k] == 0:
+			if k >= 0 and k < n * n and water[k] != 0 and open_sea[k] == 0 \
+					and not _moat_at(Vector2(float(k % n) + 0.5, float(k / n) + 0.5) * WATER_CELL):
 				open_sea[k] = 1
 				stack.append(k)
 

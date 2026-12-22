@@ -42,6 +42,7 @@ var big_countdown_on := false
 var lost_reason := ""
 ## Convoy del capítulo 8: cargueros en ruta, hundidos y llegados.
 var cargos: Array = []
+var escorts: Array = []
 var convoy_t := 0.0
 var convoy_n := 0
 var convoy_sunk := 0
@@ -288,20 +289,23 @@ func _tick_convoy(dt: float) -> void:
 	convoy_t = float(cv.get("every", 80.0))
 	var etc = world.get_tc(GameData.ENEMY)
 	var home: Vector2 = etc.position if etc != null else World.base_pos(1)
-	# Descarga en la costa este (si viene del sur) o en la norte (si viene del oeste): siempre cruza un tramo largo de mar.
+	# Bordea el sur y descarga en la costa este, o bordea el oeste y descarga en la norte: unos 90 s de travesía.
 	var south := convoy_n % 2 == 0
-	var start: Vector2 = Vector2(World.MAP_SIZE.x - 420.0, World.MAP_SIZE.y - 150.0) if south else Vector2(150.0, 420.0)
+	var start: Vector2 = Vector2(World.MAP_SIZE.x * 0.5 + 260.0, World.MAP_SIZE.y - 90.0) if south else Vector2(90.0, World.MAP_SIZE.y * 0.5 - 260.0)
 	convoy_goal = world.nearest_water(Vector2(World.MAP_SIZE.x - 170.0, home.y) if south else Vector2(home.x, 170.0), true)
 	convoy_n += 1
 	var ship = world.spawn_unit(GameData.ENEMY, "carguero", world.nearest_water(start, true))
 	ship.ai_ignore = true
 	ship.order_move(convoy_goal)
 	cargos.append(ship)
-	for esc in cv.get("escort", []):
+	# Las escoltas que sobreviven se quedan vigilando la costa: como mucho cuatro a la vez.
+	escorts = escorts.filter(func(e): return is_instance_valid(e) and not e.dead)
+	for esc in (cv.get("escort", []) if escorts.size() < 4 else []):
 		for k in int(esc[1]):
 			var g = world.spawn_unit(GameData.ENEMY, String(esc[0]), world.nearest_water(start + Vector2(50.0 + 40.0 * float(k), 40.0), true))
 			g.ai_ignore = true
 			g.order_move(convoy_goal, true)
+			escorts.append(g)
 	world.notify_once("convoy", "Un carguero kharo navega por el mar del %s." % ("este" if south else "norte"), 5.0, ship.position)
 
 
