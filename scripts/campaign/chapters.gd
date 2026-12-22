@@ -248,7 +248,7 @@ const LIST: Array = [
 		"objectives": [
 			{"type": "build_count", "kind": "centro_datos", "n": 1, "phase": 0, "text": "Construye un Centro de datos"},
 			{"type": "build_count", "kind": "aerodromo", "n": 1, "phase": 0, "text": "Construye un Aeródromo"},
-			{"type": "destroy_kind", "kind": "antena", "n": 3, "phase": 0, "text": "Destruye las 3 antenas de ruido (dos en islotes: usa barcos o aviones)"},
+			{"type": "destroy_kind", "kind": "antena", "n": 3, "phase": 0, "text": "Destruye las 3 antenas (dos en islotes: barcos o aviones)"},
 			{"type": "build_wonder_countdown", "kind": "centro_datos", "seconds": 300, "phase": 1, "text": "Protege la transmisión de la crónica (5 min)"},
 		],
 		"defeat_if_lost": ["centro_datos", "arbol_madre"],

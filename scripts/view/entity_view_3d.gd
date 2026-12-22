@@ -35,6 +35,7 @@ var _last_p := Vector2(-1e9, -1e9)
 var _is_ship := false
 var _is_air := false
 var _hover := false
+var _is_machine := false
 var _air_y := 0.0        # altura absoluta de vuelo, suavizada para no copiar cada bache del terreno
 var _on_water := false   # barcos y bancos de peces: a la altura de la superficie del agua
 var _ripple: MeshInstance3D   # ondas al vadear (solo unidades de tierra)
@@ -71,6 +72,7 @@ func bind(e) -> void:
 	_is_ship = is_unit and e.is_ship
 	_is_air = is_unit and e.is_air
 	_hover = _is_air and e.hover
+	_is_machine = is_unit and (_is_air or _is_ship or e.cls == "siege" or (e.cls == "cavalry" and e.epoch_tier >= 6))
 	_on_water = _is_ship or (is_resource and e.is_fish)
 	if is_unit and not _is_ship and not _is_air:
 		scale = Vector3.ONE * UNIT_VIS_SCALE
@@ -100,7 +102,7 @@ func _build_model() -> void:
 	else:
 		model = ResourceModel.build(e)
 	add_child(model)
-	if is_unit:
+	if is_unit and not _is_air:   # las aeronaves ya tienen sombra propia
 		_update_disc()
 
 
@@ -131,7 +133,8 @@ func _process(delta: float) -> void:
 			_progress = e.progress
 			model.refresh(e)
 	_update_selection(e.selected)
-	_update_flash(e.hit_flash > 0.0)
+	# Las máquinas no se tiñen al recibir golpes (parecían de otro color): ya saltan chispas y explosiones.
+	_update_flash(e.hit_flash > 0.0 and not _is_machine)
 
 
 ## Actualización lenta de los recursos (varias veces por segundo en lugar de cada fotograma).
@@ -160,8 +163,6 @@ func _sync_transform(delta: float, first: bool) -> void:
 		_air_y = want_y if first else lerpf(_air_y, want_y, 1.0 - exp(-2.5 * delta))
 		position = Coords.to3(p, _air_y)
 		_last_pos = position
-		if _disc != null:
-			_disc.position.y = floor_y - _air_y + 0.25   # el disco se queda en el suelo, como su sombra
 	elif first or p != _last_p:
 		_last_p = p
 		# El relieve es estático: solo se recalcula al moverse. Los barcos flotan en la superficie del agua.
@@ -247,8 +248,6 @@ func _update_ripple(p: Vector2) -> void:
 
 ## Radio (m, sin la escala visual) del anillo de selección y del disco de una unidad.
 func _unit_radius() -> float:
-	if _is_air:
-		return entity.radius / Coords.PX_PER_M * 1.7
 	var f := 0.75
 	if entity.cls == "cavalry":
 		f = 1.5 if entity.epoch_tier >= 6 else 0.9
@@ -275,8 +274,8 @@ func _make_ring() -> void:
 	_ring.material_override = Materials.unlit(col)
 	var r: float = _unit_radius() if is_unit else entity.radius / Coords.PX_PER_M + 0.5
 	_ring.scale = Vector3(r, 1.0, r)
-	if _is_ship:
-		var dm := ShipModel.dims(_kind)
+	if _is_ship or _is_air:
+		var dm := ShipModel.dims(_kind) if _is_ship else AirModel.dims(_kind)
 		_ring.scale = Vector3(dm.x + 0.5, 1.0, dm.y + 0.6)
 	_ring.position = Vector3(0, -0.5 if _is_air else 0.1, 0)
 	add_child(_ring)

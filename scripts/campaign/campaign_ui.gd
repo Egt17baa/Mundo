@@ -690,6 +690,7 @@ func _rebuild_objective_rows() -> void:
 		cb.button_pressed = bool(o["done"])
 		cb.focus_mode = Control.FOCUS_NONE
 		cb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cb.size_flags_vertical = Control.SIZE_SHRINK_BEGIN   # que no se estire con textos de varias líneas
 		row.add_child(cb)
 		var col := VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -709,6 +710,7 @@ func _rebuild_objective_rows() -> void:
 			col.add_child(bar)
 		_obj_refs.append({"o": o, "label": lbl, "bar": bar})
 	obj_panel.reset_size()
+	obj_panel.reset_size.call_deferred()   # el alto de los textos partidos solo se conoce tras colocarlos
 
 
 func _update_countdown() -> void:

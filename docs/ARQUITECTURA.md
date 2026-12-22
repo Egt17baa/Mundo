@@ -81,7 +81,7 @@ Sustituye a `Camera2D` en todo el código. Su API trabaja en coordenadas lógica
 - **Suspendidas** (`hover`: helicóptero y nodriza): van en línea recta y disparan quietas. **Aviones**: giran a `turn` rad/s y no paran nunca; atacan en pasadas (`_do_pass`) y esperan en círculo (`_fly_idle`).
 - **Quién alcanza a quién** (`World.can_attack`): al aire le disparan torres, barcos (no submarinos), infantería a distancia y lanzas con alcance, y otras aeronaves salvo los bombarderos (`ground_only`). La infantería no persigue aviones.
 - **Bombas** (`Projectile.look == "bomb"`): caen en `BOMB_FALL` segundos aunque muera el objetivo y dañan alrededor (`World.bomb_splash`, solo a enemigos).
-- **Vista:** `Unit.alt` es la altura en metros; la simulación no la usa. El disco de equipo se dibuja en el suelo, bajo la aeronave.
+- **Vista:** `Unit.alt` es la altura en metros; la simulación no la usa. Modelos en `scripts/view/air_model.gd`. No llevan disco de equipo: ya proyectan sombra.
 - **IA:** reserva oro para el Aeródromo y un mínimo de aeronaves; en cada oleada salen más tarde (`_launch_air`) para llegar a la vez que las tropas.
 
 | Época | Barco | Papel |
